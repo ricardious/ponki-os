@@ -1,0 +1,5 @@
+# Local secrets for `pywrangler dev` (copy to apps/api/.dev.vars, git-ignored).
+# Never commit real values. In Cloudflare these are `wrangler secret put` secrets.
+PONKI_TOKEN_PEPPER=CHANGE_ME
+PONKI_ADMIN_TOKEN_HASH=CHANGE_ME
+PONKI_ADMIN_USER_ID=00000000-0000-0000-0000-000000000000

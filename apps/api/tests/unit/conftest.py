@@ -450,6 +450,11 @@ def other_user_id() -> UUID:
 
 
 @pytest.fixture
+def repo_factory(store: FakeStore) -> Callable[[], Any]:
+    return fake_factory(store)
+
+
+@pytest.fixture
 def client(settings: Settings, store: FakeStore) -> TestClient:
     app = create_app(settings=settings, repository_factory=fake_factory(store))
     return TestClient(app, raise_server_exceptions=False)

@@ -43,7 +43,7 @@ Tiempo de pared: p50 163 ms, p90 380 ms, máx. 658 ms.
 ## Incidencias
 
 1. **404 transitorio tras el primer deploy.** `wrangler secret put` se ejecutó antes del primer `deploy`, lo que creó una versión `Upload` provisional del Worker (anterior al deploy, según `wrangler versions list`) seguida de tres versiones `Secret Change`. La primera E2E, lanzada nada más desplegar, recibió un 404 sin el sobre de error de la API (formato que la app nunca produce), coherente con una petición atendida por la versión provisional durante la propagación. Siete ejecuciones posteriores pasaron sin errores. **Regla:** en un Worker nuevo, `deploy` primero y `secret put` después, y esperar a que la versión esté activa antes de probar.
-2. **Push a GitHub bloqueado:** el token OAuth de `gh` no tiene el scope `workflow`, necesario para subir `.github/workflows/ci.yml`. Requiere `gh auth refresh -h github.com -s workflow` por parte del propietario.
+2. **Push a GitHub bloqueado (resuelto):** el token OAuth de `gh` no tenía el scope `workflow`. El propietario lo renovó; PR #2 se abrió y su CI pasó.
 
 ## Pendiente
 

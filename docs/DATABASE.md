@@ -1,6 +1,6 @@
 # PonkiOS — Database Specification
 
-**Estado:** diseño propuesto, sin migraciones implementadas ni pruebas ejecutadas.
+**Estado:** diseño aceptado para Fase 1; sin migraciones implementadas. Primitivas de cola validadas con PostgreSQL 18 real ([evidencia 0001](evidence/0001-runtime-feasibility.md)). Interfaces de repositorio en `apps/api/src/ponki_api/repositories/interfaces.py`; contratos en [CONTRACTS.md](CONTRACTS.md).
 
 ## Motor y acceso
 
@@ -94,6 +94,14 @@ Definir CHECK de coherencia: RUNNING requiere worker y reserva completa; fuera d
 | created_at | TIMESTAMPTZ | NOT NULL |
 
 Eventos append-only para transiciones y auditoría. Escribirlos en la misma transacción que el cambio de trabajo. Definir política de retención y borrado sin eliminar historial accidentalmente.
+
+### Decisiones de Foundation (ADR-0006)
+
+- `jobs.required_capabilities`: array JSONB de strings; elegibilidad con `required_capabilities <@ $worker_capabilities::jsonb`.
+- Reserva por defecto 120 s, heartbeat recomendado 40 s; reintento `min(30 s · 2^(attempts-1), 15 min)`.
+- El evento terminal guarda `lease_token_sha256` en `metadata` para finalizaciones idempotentes; el token en claro no sale de `jobs.lease_token`.
+- `worker_tokens.token_hash` = HMAC-SHA256 hex con `PONKI_TOKEN_PEPPER` (ADR-0005).
+- Sin estados de aprobación en el CHECK de Fase 1.
 
 ## Índices iniciales propuestos
 

@@ -27,6 +27,8 @@ Mejor coordinación transaccional y flexibilidad relacional, con un único motor
 
 ## Validación pendiente
 
+> Actualización 2026-11-30: asyncpg 0.31 (Pyodide) con transacción y `FOR UPDATE SKIP LOCKED` validado en workerd local contra PostgreSQL 18; concurrencia, reserva obsoleta y recuperación validadas con conexiones reales. Hyperdrive/Neon reales pendientes. Ver [evidencia 0001](../evidence/0001-runtime-feasibility.md).
+
 - Probar asyncpg + Hyperdrive + FastAPI con una instancia autorizada, y transacciones reales.
 - Comprobar permisos, cifrado, cierre de conexiones, migraciones y compatibilidad del empaquetado.
 - Validar adquisición concurrente, rollback, idempotencia y expiración.

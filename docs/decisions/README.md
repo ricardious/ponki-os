@@ -8,6 +8,12 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 |---|---|---|
 | [0001](0001-hybrid-architecture.md) | Arquitectura híbrida y FastAPI | Aceptada; hosting pendiente de validación |
 | [0002](0002-database-selection.md) | PostgreSQL y estrategia de persistencia | Aceptada; proveedor y conectividad pendientes de validación |
+| [0003](0003-runtime-and-packaging.md) | Runtime Python 3.14, empaquetado y viabilidad Cloudflare | Aceptada; validada en local, cloud pendiente |
+| [0004](0004-monorepo-and-ownership.md) | Monorepo uv, límites de dependencias y propiedad | Aceptada |
+| [0005](0005-authentication-and-authorization.md) | Autenticación y autorización de Fase 1 | Aceptada |
+| [0006](0006-job-lifecycle-leases-idempotency.md) | Ciclo de vida, reservas, reintentos, idempotencia y errores | Aceptada |
+
+Evidencia de validación: [`docs/evidence/`](../evidence/).
 
 ## Estados
 

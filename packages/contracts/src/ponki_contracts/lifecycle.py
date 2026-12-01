@@ -145,11 +145,15 @@ def resolve_failure(
     """Decide the trigger for a RUNNING job that failed or whose lease expired.
 
     ``attempts`` already includes the attempt that just ended (incremented on claim).
-    A lease expiry is treated as retryable: the worker may simply have gone offline.
+
+    ``retryable`` must already combine every veto: for a worker failure pass
+    ``error.retryable and handler.retryable``; for a lease expiry pass ``handler.retryable``
+    (the worker may have gone offline mid-way, so a handler with irreversible side effects
+    is never auto-retried — ADR-0006).
     """
     if deadline_passed:
         return JobTrigger.DEADLINE_EXCEEDED
-    can_retry = (retryable or lease_expired) and attempts < max_attempts
+    can_retry = retryable and attempts < max_attempts
     if lease_expired:
         return JobTrigger.LEASE_EXPIRED_RETRY if can_retry else JobTrigger.LEASE_EXPIRED_FINAL
     return JobTrigger.FAIL_RETRY if can_retry else JobTrigger.FAIL_FINAL

@@ -1,10 +1,31 @@
-// Foundation packaging check only. Nothing is deployed from this file without owner approval.
-// The infrastructure workstream adds the real Hyperdrive binding (created with
-// `wrangler hyperdrive create ... --caching-disabled`) and secrets.
+// Cloudflare Python Worker for the PonkiOS API.
+// Nothing is deployed from this file without owner approval (see infrastructure/docs/cloudflare.md).
+// Always run Pywrangler through infrastructure/scripts/pywrangler.sh (forces UV_NO_EDITABLE=1,
+// ADR-0003).
 {
   "name": "ponki-api",
   "main": "src/worker.py",
   // Hyperdrive + Python Workers requires >= 2026-09-08. Pyodide/CPython 3.14 at this date.
   "compatibility_date": "2026-11-30",
-  "compatibility_flags": ["python_workers"]
+  "compatibility_flags": ["python_workers"],
+  // No public *.workers.dev preview URLs for versions; the API is the only entry point.
+  "preview_urls": false,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "hyperdrive": [
+    {
+      // Coordination binding: MUST point to a Hyperdrive configuration created with
+      // `--caching-disabled` (queue, leases, identity and permissions never use SQL cache).
+      // The id is NOT a secret. Config "ponki-coordination" (caching disabled, sslmode require,
+      // role ponki_app), created 2026-12-01. Local dev: CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_
+      // STRING_HYPERDRIVE in apps/api/.env (see .env.example) replaces it; no real id is needed.
+      "binding": "HYPERDRIVE",
+      "id": "55e8413f87164e9893ee667eaddb96d9"
+    }
+  ]
+  // Secrets (PONKI_TOKEN_PEPPER, PONKI_ADMIN_TOKEN_HASH, ...) are set with `wrangler secret put`
+  // and never written here. Non-secret "vars" are added when the backend Settings define them.
+  // Cron Trigger for lease recovery (recover_expired) is added by the integration workstream
+  // once the Worker exposes a `scheduled` handler. Free plan: 5 cron triggers per account.
+  // Every wake-up keeps Neon compute on >= 5 min: prefer hourly (infrastructure/docs/costs.md).
+  // "triggers": { "crons": ["0 * * * *"] }
 }

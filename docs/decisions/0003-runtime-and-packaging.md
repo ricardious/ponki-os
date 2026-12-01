@@ -2,7 +2,7 @@
 
 ## Estado
 
-Accepted (Foundation) — validado localmente en workerd; validación en Cloudflare real **pendiente**.
+Accepted (Foundation) — validado en workerd local y en Cloudflare + Hyperdrive + Neon reales el 2026-12-01 ([evidencia 0002](../evidence/0002-cloud-validation.md)). Riesgo de CPU en plan Free: [ADR-0007](0007-workers-free-cpu-limit.md).
 
 ## Contexto
 

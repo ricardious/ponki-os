@@ -2,7 +2,7 @@
 
 - Versión: 0.0.0
 - Fase activa: Foundation
-- Estado: en curso — Foundation/coordinador completado salvo validación cloud; workstreams 01–04 desbloqueados ([WORKSTREAMS.md](WORKSTREAMS.md))
+- Estado: en integración — módulos 01–04 revisados e integrados en `ricardious/feat/integration`; pendientes CI en GitHub, merge a `main` y validación cloud
 
 ## Fase 1 — Foundation (v0.1.0)
 
@@ -20,38 +20,38 @@ Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí so
 - [x] Definir estrategia de autenticación, reservas y estados ([ADR-0005](decisions/0005-authentication-and-authorization.md), [ADR-0006](decisions/0006-job-lifecycle-leases-idempotency.md)); pendiente de revisión del propietario.
 
 ### 01 — Backend (después de contratos)
-- [ ] Implementar FastAPI, health, status y endpoints de workers/jobs.
-- [ ] Implementar autenticación, enrollment y autorización por propietario/reserva.
-- [ ] Añadir servicios, validación de errores y pruebas unitarias.
+- [x] Implementar FastAPI, health, status y endpoints de workers/jobs.
+- [x] Implementar autenticación, enrollment y autorización por propietario/reserva.
+- [x] Añadir servicios, validación de errores y pruebas unitarias.
 
 ### 02 — PostgreSQL (después de contratos)
-- [ ] Crear migraciones Alembic para users, workers, worker_tokens, jobs y job_events.
-- [ ] Implementar repositorios asyncpg, SQL parametrizado y transacciones.
-- [ ] Implementar idempotencia, adquisición atómica, heartbeat de reserva, reintentos y recuperación.
-- [ ] Implementar auditoría y cancelación.
-- [ ] Validar restricciones e índices con PostgreSQL real.
+- [x] Crear migraciones Alembic para users, workers, worker_tokens, jobs y job_events.
+- [x] Implementar repositorios asyncpg, SQL parametrizado y transacciones.
+- [x] Implementar idempotencia, adquisición atómica, heartbeat de reserva, reintentos y recuperación.
+- [x] Implementar auditoría y cancelación.
+- [x] Validar restricciones e índices con PostgreSQL real.
 
 ### 03 — Worker local (después de contratos)
-- [ ] Implementar registro, HTTPX, polling, heartbeat y claim.
-- [ ] Implementar handler echo y reporte de resultados.
-- [ ] Implementar backoff, timeout, reconexión, concurrencia limitada y cancelación cooperativa.
-- [ ] Implementar CLI Typer/Rich y pruebas con mocks.
+- [x] Implementar registro, HTTPX, polling, heartbeat y claim.
+- [x] Implementar handler echo y reporte de resultados.
+- [x] Implementar backoff, timeout, reconexión, concurrencia limitada y cancelación cooperativa.
+- [x] Implementar CLI Typer/Rich y pruebas con mocks.
 
 ### 04 — Infraestructura (después de Foundation)
-- [ ] Preparar Pywrangler y binding Hyperdrive sin caché SQL.
-- [ ] Separar dependencias runtime/migraciones/worker.
-- [ ] Documentar Neon, variables y secretos, sin crear credenciales reales.
-- [ ] Preparar PostgreSQL de pruebas y Docker Compose opcional para desarrollo.
+- [x] Preparar Pywrangler y binding Hyperdrive sin caché SQL (binding con id provisional; la configuración real se crea con `--caching-disabled`).
+- [x] Separar dependencias runtime/migraciones/worker.
+- [x] Documentar Neon, variables y secretos, sin crear credenciales reales.
+- [x] Preparar PostgreSQL de pruebas y Docker Compose opcional para desarrollo.
 - [ ] Configurar GitHub Actions con PostgreSQL de servicio, lint y pruebas.
-- [ ] Revisar cuotas, polling adaptativo y alternativas de hosting si hay bloqueos.
+- [x] Revisar cuotas, polling adaptativo y alternativas de hosting si hay bloqueos.
 
 ### 05 — Integración (después de 01–04)
 - [ ] Integrar cambios revisados con autorización del propietario.
-- [ ] Validar end-to-end echo y persistencia en PostgreSQL real.
-- [ ] Validar dos conexiones concurrentes, expiración y recuperación de reserva.
-- [ ] Validar idempotencia, cancelación y rechazo de resultados obsoletos.
-- [ ] Validar permisos, ausencia de secretos, aislamiento y logs.
-- [ ] Actualizar documentación de instalación y ejecución con comandos probados.
+- [x] Validar end-to-end echo y persistencia en PostgreSQL real (CPython y workerd local; ver [PROGRESS.md](PROGRESS.md)).
+- [x] Validar dos conexiones concurrentes, expiración y recuperación de reserva.
+- [x] Validar idempotencia, cancelación y rechazo de resultados obsoletos.
+- [x] Validar permisos, ausencia de secretos, aislamiento y logs.
+- [x] Actualizar documentación de instalación y ejecución con comandos probados.
 - [ ] Registrar resultado de viabilidad cloud. Si no se puede probar por falta de permisos, mantener pendiente.
 
 ### Criterios de aceptación

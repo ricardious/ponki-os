@@ -8,7 +8,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 
 ## Estado
 
-**0.0.0 — Foundation en curso.** Existen el monorepo uv, los contratos compartidos, las interfaces de persistencia y una prueba de viabilidad local. Todavía no existe una API funcional, una base provisionada, un worker operativo ni integraciones reales.
+**0.0.0 — Foundation en integración.** API FastAPI, persistencia PostgreSQL, worker local con CLI implementados y verificados en local, y CI definido (incluido el runtime de Cloudflare en workerd). Pendiente: validación en Cloudflare/Neon reales. Sin integraciones académicas todavía.
 
 ## Funcionalidades planificadas
 
@@ -57,23 +57,30 @@ Objetivo: alojamiento gratuito dentro de cuotas. El coste real depende de consum
 
 ## Desarrollo
 
-Requisitos: [uv](https://docs.astral.sh/uv/) (≥ 0.13.4 si se usa pywrangler), Docker opcional para PostgreSQL de pruebas.
+Requisitos: [uv](https://docs.astral.sh/uv/) (≥ 0.13.4 si se usa pywrangler), Docker para PostgreSQL local y Node.js 22 para workerd.
 
 ```bash
-uv sync --all-packages --all-groups      # entorno completo (Python 3.14)
+uv sync --all-packages --all-groups              # entorno completo (Python 3.14)
 uv run ruff check . && uv run ruff format --check .
-uv run pytest                            # pruebas PostgreSQL se omiten sin base
-
-# PostgreSQL desechable para pruebas (solo local)
-docker run -d --name ponki-foundation-pg -e POSTGRES_USER=ponki \
-  -e POSTGRES_PASSWORD=<local> -e POSTGRES_DB=ponki_test -p 127.0.0.1:55432:5432 postgres:18-alpine
-PONKI_TEST_DATABASE_URL=postgresql://ponki:<local>@127.0.0.1:55432/ponki_test uv run pytest
-
-# Runtime Cloudflare local (sin desplegar); UV_NO_EDITABLE es obligatorio (ADR-0003)
-cd apps/api && UV_NO_EDITABLE=1 uv run --group cloudflare pywrangler dev
+docker compose up -d --wait postgres             # PostgreSQL 18 local, roles ponki_migrator/ponki_app
+PONKI_TEST_DATABASE_URL=postgresql://ponki:ponki_local_only@127.0.0.1:55432/ponki_test uv run pytest
 ```
 
-Estructura: `packages/contracts` (contratos Pydantic), `apps/api` (FastAPI + repositorios), `workers/local` (worker y CLI). Ver [CONTRACTS.md](docs/CONTRACTS.md) y [WORKSTREAMS.md](docs/WORKSTREAMS.md).
+Flujo echo de punta a punta (verificado en local, sin desplegar):
+
+```bash
+infrastructure/scripts/migrate.sh -x app_role=ponki_app upgrade head   # ver infrastructure/README.md
+infrastructure/scripts/pywrangler.sh dev         # API en workerd; fuerza UV_NO_EDITABLE=1 (ADR-0003)
+# alternativa CPython: uv run uvicorn ponki_api.asgi:create_local_app --factory
+
+export PONKI_API_URL=http://127.0.0.1:8787 PONKI_ADMIN_TOKEN=<pka_...>
+uv run ponki worker register --name mi-pc        # guarda el token del worker (0600)
+uv run ponki jobs create -m "hola"
+uv run ponki worker start                        # reclama, ejecuta echo y reporta
+uv run ponki jobs show <job_id>
+```
+
+Variables y secretos: [`.env.example`](.env.example), [`infrastructure/README.md`](infrastructure/README.md). Worker y CLI: [`workers/local/README.md`](workers/local/README.md). Migraciones: [`apps/api/migrations/README.md`](apps/api/migrations/README.md). Contratos: [CONTRACTS.md](docs/CONTRACTS.md). Progreso: [PROGRESS.md](docs/PROGRESS.md).
 
 ## Empezar con Orca
 

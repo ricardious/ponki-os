@@ -1,0 +1,65 @@
+[project]
+name = "ponki-os"
+version = "0.0.0"
+description = "PonkiOS monorepo root (uv workspace). Not a distributable package."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/contracts", "apps/api", "workers/local"]
+
+[tool.uv.sources]
+ponki-contracts = { workspace = true }
+ponki-api = { workspace = true }
+ponki-worker = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "ponki-contracts",
+    "ponki-api",
+    "ponki-worker",
+    "pytest>=9.0,<10",
+    "pytest-asyncio>=1.2,<2",
+    "ruff>=0.17,<0.18",
+]
+
+# ---------------------------------------------------------------- Ruff
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["packages/contracts/src", "apps/api/src", "workers/local/src"]
+extend-exclude = ["**/python_modules", "**/.venv-workers"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "UP", "B", "SIM", "C4", "RUF",
+    "ASYNC", "S", "DTZ", "PT", "N", "ANN", "TID",
+]
+ignore = [
+    "ANN401",  # Any is allowed where JSON payloads are intentionally opaque.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "ANN", "S105", "S106"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# ---------------------------------------------------------------- Pytest
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["packages/contracts/tests", "apps/api/tests", "workers/local/tests"]
+addopts = ["--import-mode=importlib", "-ra", "--strict-markers"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "postgres: requires a real PostgreSQL reachable via PONKI_TEST_DATABASE_URL",
+]
+filterwarnings = ["error"]

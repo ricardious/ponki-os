@@ -2,17 +2,20 @@
 
 - Versión: 0.0.0
 - Fase activa: Foundation
-- Estado: no iniciado
+- Estado: en curso — Foundation/coordinador completado salvo validación cloud; workstreams 01–04 desbloqueados ([WORKSTREAMS.md](WORKSTREAMS.md))
 
 ## Fase 1 — Foundation (v0.1.0)
 
 ### 00 — Foundation / coordinador
-- [ ] Inspeccionar entorno y verificar documentación oficial.
+- [x] Inspeccionar entorno y verificar documentación oficial. ([evidencia 0001](evidence/0001-runtime-feasibility.md))
 - [ ] Probar FastAPI + Python Workers + Hyperdrive + asyncpg + PostgreSQL; registrar evidencia y bloqueos. No desplegar sin autorización.
-- [ ] Inicializar monorepo y uv; verificar empaquetado de contratos compartidos.
-- [ ] Configurar Ruff y Pytest.
-- [ ] Definir contratos Pydantic, interfaces de repositorio y endpoints compartidos.
-- [ ] Acordar estrategia de autenticación, reservas y estados.
+  - [x] Local: workerd (`pywrangler dev`) + binding Hyperdrive local + asyncpg 0.31 Pyodide + PostgreSQL 18, transacción y `SKIP LOCKED`.
+  - [x] Bloqueo de empaquetado editable identificado y resuelto con `UV_NO_EDITABLE=1` ([ADR-0003](decisions/0003-runtime-and-packaging.md)).
+  - [ ] Cloudflare + Hyperdrive + Neon reales (requiere autorización y cuentas del propietario).
+- [x] Inicializar monorepo y uv; verificar empaquetado de contratos compartidos.
+- [x] Configurar Ruff y Pytest.
+- [x] Definir contratos Pydantic, interfaces de repositorio y endpoints compartidos. ([CONTRACTS.md](CONTRACTS.md))
+- [x] Definir estrategia de autenticación, reservas y estados ([ADR-0005](decisions/0005-authentication-and-authorization.md), [ADR-0006](decisions/0006-job-lifecycle-leases-idempotency.md)); pendiente de revisión del propietario.
 
 ### 01 — Backend (después de contratos)
 - [ ] Implementar FastAPI, health, status y endpoints de workers/jobs.

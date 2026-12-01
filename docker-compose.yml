@@ -1,0 +1,33 @@
+# Optional local PostgreSQL for PonkiOS development and tests. LOCAL USE ONLY.
+#
+#   cp infrastructure/docker/compose.env.example infrastructure/docker/compose.env   # optional
+#   docker compose up -d postgres
+#
+# Credentials below are development defaults bound to 127.0.0.1; never reuse them elsewhere.
+# See infrastructure/README.md. Neon/Cloudflare are NOT involved here.
+name: ponki
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PONKI_PG_SUPERUSER:-ponki}
+      POSTGRES_PASSWORD: ${PONKI_PG_SUPERUSER_PASSWORD:-ponki_local_only}
+      POSTGRES_DB: ponki_test
+      # Passwords for the least-privilege roles created by the init script.
+      PONKI_MIGRATOR_PASSWORD: ${PONKI_MIGRATOR_PASSWORD:-migrator_local_only}
+      PONKI_APP_PASSWORD: ${PONKI_APP_PASSWORD:-app_local_only}
+    ports:
+      - "127.0.0.1:${PONKI_PG_PORT:-55432}:5432"
+    volumes:
+      - ponki-pg-data:/var/lib/postgresql
+      - ./infrastructure/docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d ponki_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  ponki-pg-data:

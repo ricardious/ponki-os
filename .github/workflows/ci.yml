@@ -1,0 +1,166 @@
+# PonkiOS CI. No secrets, no deploys, no cloud resources: everything runs on the runner.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # pywrangler >= 1.17 requires uv >= 0.13.4 (ADR-0003). Keep in sync with infrastructure docs.
+  UV_VERSION: "0.13.10"
+  UV_LOCKED: "1"
+  UV_PYTHON_DOWNLOADS: automatic
+  FORCE_COLOR: "1"
+
+jobs:
+  quality:
+    name: Lint, boundaries and secret hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Sync environment (locked)
+        run: uv sync --locked --all-packages --all-groups
+
+      - name: Ruff lint
+        run: uv run ruff check --output-format=github .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Dependency boundaries (runtime / migrations / local worker)
+        run: uv run python infrastructure/scripts/check_dependency_boundaries.py
+
+      - name: Infrastructure script tests
+        run: uv run pytest infrastructure/tests
+
+      - name: No secret files tracked
+        run: |
+          set -euo pipefail
+          # Example files are allowed; real env/secret files are not.
+          if git ls-files | grep -E '(^|/)(\.env(\..+)?|\.dev\.vars(\..+)?|compose\.env)$' \
+               | grep -vE '\.example$'; then
+            echo "::error::Secret-bearing files are tracked by Git (see list above)."
+            exit 1
+          fi
+
+  tests:
+    name: Tests (PostgreSQL ${{ matrix.postgres }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          # Disposable CI-only credentials; this database exists only for the job's lifetime.
+          POSTGRES_USER: ponki
+          POSTGRES_PASSWORD: ponki_ci_only
+          POSTGRES_DB: ponki_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ponki -d ponki_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      PONKI_TEST_DATABASE_URL: postgresql://ponki:ponki_ci_only@127.0.0.1:5432/ponki_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Sync environment (locked)
+        run: uv sync --locked --all-packages --all-groups
+
+      - name: Pytest (unit + real PostgreSQL)
+        run: uv run pytest --junitxml=reports/pytest.xml
+
+      - name: PostgreSQL tests really ran (no silent skips)
+        if: always()
+        run: >-
+          uv run python infrastructure/scripts/assert_junit.py reports/pytest.xml
+          --forbid-skip PONKI_TEST_DATABASE_URL --min-tests 1
+
+      # Runs once the PostgreSQL workstream lands apps/api/alembic.ini + migrations/.
+      - name: Alembic upgrade → downgrade → upgrade on an empty database
+        if: hashFiles('apps/api/alembic.ini') != ''
+        env:
+          PONKI_MIGRATIONS_DATABASE_URL: postgresql://ponki:ponki_ci_only@127.0.0.1:5432/ponki_migrations_ci
+          PONKI_ALLOW_DOWNGRADE: "1"
+        run: |
+          set -euo pipefail
+          uv run python -c 'import asyncio, os, asyncpg
+          async def main():
+              conn = await asyncpg.connect(os.environ["PONKI_TEST_DATABASE_URL"])
+              await conn.execute("CREATE DATABASE ponki_migrations_ci")
+              await conn.close()
+          asyncio.run(main())'
+          infrastructure/scripts/migrate.sh upgrade head
+          infrastructure/scripts/migrate.sh -x allow_destructive=true downgrade base
+          infrastructure/scripts/migrate.sh upgrade head
+          infrastructure/scripts/migrate.sh current
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-report-pg${{ matrix.postgres }}
+          path: reports/pytest.xml
+          retention-days: 7
+
+  worker-bundle:
+    name: Cloudflare Worker bundle (no deploy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: pywrangler sync (UV_NO_EDITABLE=1 via wrapper)
+        run: infrastructure/scripts/pywrangler.sh sync
+
+      - name: ponki_contracts vendored as real files, no dev-only packages, size budget
+        run: python3 infrastructure/scripts/check_worker_bundle.py
+
+      - name: pylock.toml is up to date with uv.lock
+        run: git diff --exit-code -- apps/api/pylock.toml
+
+      - name: Build bundle without uploading (deploy --dry-run)
+        run: infrastructure/scripts/pywrangler.sh deploy --dry-run --outdir "$RUNNER_TEMP/worker-dist"

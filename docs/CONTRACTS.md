@@ -1,6 +1,6 @@
 # PonkiOS — Contratos de Foundation (v1)
 
-**Estado:** contratos `0.1.0` congelados para la Fase 1. Cualquier cambio se solicita al coordinador y se versiona.
+**Estado:** contratos `0.1.1` congelados para la Fase 1. Cualquier cambio se solicita al coordinador y se versiona.
 **Fuente de verdad ejecutable:** `packages/contracts/src/ponki_contracts/`. Este documento la resume; si difieren, manda el código y se corrige el documento.
 
 ## 1. Convenciones

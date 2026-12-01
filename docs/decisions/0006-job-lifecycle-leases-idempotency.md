@@ -28,7 +28,7 @@ stateDiagram-v2
 
 **Reserva (lease):** al reclamar se genera `lease_token` (UUID aleatorio) y `lease_expires_at = now() + 120 s` (reloj de la BD). Heartbeat recomendado cada 40 s (`heartbeat_interval_seconds` en la respuesta). El heartbeat de trabajo renueva solo esa reserva; el heartbeat del worker solo actualiza `last_heartbeat`. Toda mutación del worker incluye `lease_token` y se aplica con `UPDATE` condicional (estado, worker, token, vencimiento) comprobando filas afectadas.
 
-**Reintentos:** `attempts` se incrementa al reclamar. `resolve_failure()` decide: plazo vencido → `deadline_exceeded`; reserva vencida o fallo `retryable` con `attempts < max_attempts` → reencolar con `scheduled_at = now() + min(30 s · 2^(attempts-1), 15 min)`; si no → `FAILED`. Un handler con `retryable=False` (acciones externas irreversibles, fases futuras) nunca se reintenta automáticamente.
+**Reintentos:** `attempts` se incrementa al reclamar. `resolve_failure()` decide: plazo vencido → `deadline_exceeded`; reserva vencida (si el handler es `retryable`) o fallo `retryable` (del worker **y** del handler) con `attempts < max_attempts` → reencolar con `scheduled_at = now() + min(30 s · 2^(attempts-1), 15 min)`; si no → `FAILED`. Un handler con `retryable=False` (acciones externas irreversibles, fases futuras) nunca se reintenta automáticamente.
 
 **Recuperación:** `recover_expired()` (SKIP LOCKED) se invoca de forma oportunista antes de cada `claim` y por Cron Trigger cuando exista infraestructura.
 
@@ -42,6 +42,8 @@ stateDiagram-v2
 **Errores:** sobre `{"error": {code, message, request_id, details[]}}` (`ponki_contracts.errors`). Códigos y estados HTTP en `ERROR_HTTP_STATUS`. Validación de FastAPI (422) se reescribe a `VALIDATION_ERROR` con el mismo sobre. `LEASE_LOST` lleva `details[0].reason ∈ {expired, superseded, cancelled, finished, not_owner}`. Recursos de otro usuario → 404 (no 403) para no filtrar existencia.
 
 **Claim sin trabajo:** 200 con `job: null` y `retry_after_seconds` (pista de polling adaptativo; el worker aplica backoff con jitter).
+
+> Corrección 2026-12-01 (contratos 0.1.1): `resolve_failure` ya no fuerza el reintento tras una expiración de reserva; el llamador pasa el `retryable` del handler. Detectado por el workstream PostgreSQL.
 
 ## Alternativas
 

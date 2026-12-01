@@ -6,6 +6,8 @@
 
 ## Fase 1 — Foundation (v0.1.0)
 
+Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí solo se marcan tareas integradas en `main`.
+
 ### 00 — Foundation / coordinador
 - [x] Inspeccionar entorno y verificar documentación oficial. ([evidencia 0001](evidence/0001-runtime-feasibility.md))
 - [ ] Probar FastAPI + Python Workers + Hyperdrive + asyncpg + PostgreSQL; registrar evidencia y bloqueos. No desplegar sin autorización.

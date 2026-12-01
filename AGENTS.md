@@ -31,6 +31,7 @@ Verifica documentación oficial y compatibilidad del runtime. Usa PostgreSQL rea
 - El coordinador controla contratos compartidos, lockfiles, documentación común y roadmap. Coordina cambios antes de tocarlos.
 - No crear agentes adicionales, fusionar a main, desplegar externamente ni ejecutar acciones destructivas sin aprobación.
 - Usa Conventional Commits en inglés y cambios pequeños. No sobrescribas cambios ajenos.
+- No añadas trailers `Co-Authored-By` ni líneas de atribución ("Generated with ...") en commits ni PR.
 
 ## Persistencia
 

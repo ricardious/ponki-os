@@ -73,8 +73,13 @@ def test_resolve_failure_matrix():
         JobTrigger.DEADLINE_EXCEEDED
     )
     assert (
-        rf(attempts=1, max_attempts=3, retryable=False, deadline_passed=False, lease_expired=True)
+        rf(attempts=1, max_attempts=3, retryable=True, deadline_passed=False, lease_expired=True)
         is JobTrigger.LEASE_EXPIRED_RETRY
+    )
+    # A non-retryable handler (irreversible side effects) is never retried after lease expiry.
+    assert (
+        rf(attempts=1, max_attempts=3, retryable=False, deadline_passed=False, lease_expired=True)
+        is JobTrigger.LEASE_EXPIRED_FINAL
     )
     assert (
         rf(attempts=3, max_attempts=3, retryable=True, deadline_passed=False, lease_expired=True)

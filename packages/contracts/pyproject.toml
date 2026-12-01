@@ -1,0 +1,11 @@
+[project]
+name = "ponki-contracts"
+version = "0.1.0"
+description = "Shared Pydantic contracts between the PonkiOS API and the local worker."
+requires-python = ">=3.13"
+# Must stay importable inside Cloudflare Python Workers (Pyodide): pure Python + pydantic only.
+dependencies = ["pydantic>=2.11,<3"]
+
+[build-system]
+requires = ["uv_build>=0.12,<0.14"]
+build-backend = "uv_build"

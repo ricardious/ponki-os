@@ -1,0 +1,30 @@
+[project]
+name = "ponki-api"
+version = "0.1.0"
+description = "PonkiOS control-plane API (FastAPI)."
+requires-python = ">=3.13"
+# Runtime dependencies only: everything here is vendored into the Cloudflare Python Worker.
+# asyncpg lower bound is 0.31 because that is the latest Pyodide (pyemscripten) build available.
+dependencies = [
+    "ponki-contracts",
+    "fastapi>=0.120,<1",
+    "pydantic>=2.11,<3",
+    "asyncpg>=0.31,<0.33",
+]
+
+[dependency-groups]
+# Conventional CPython only. Never vendored into the Worker.
+# httpx2: required by starlette>=1.10 TestClient (httpx is deprecated there).
+dev = ["uvicorn>=0.38,<1", "httpx2>=2.17,<3"]
+migrations = ["alembic>=1.16,<2", "sqlalchemy[asyncio]>=2.0,<3"]
+cloudflare = ["workers-py>=1.17,<2", "workers-runtime-sdk>=1.9,<2"]
+
+[tool.uv.sources]
+# Workspace sources are editable. Pywrangler would vendor them as a .pth pointing to the host
+# filesystem, which the Workers runtime cannot read. ALWAYS run pywrangler with
+# UV_NO_EDITABLE=1 (see ADR-0003 and docs/evidence/0001-runtime-feasibility.md).
+ponki-contracts = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12,<0.14"]
+build-backend = "uv_build"

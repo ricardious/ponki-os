@@ -1,0 +1,22 @@
+[project]
+name = "ponki-worker"
+version = "0.1.0"
+description = "PonkiOS local worker and CLI. Talks to the API over HTTPS only."
+requires-python = ">=3.13"
+dependencies = [
+    "ponki-contracts",
+    "pydantic>=2.11,<3",
+    "httpx>=0.28,<1",
+    "typer>=0.20,<1",
+    "rich>=14,<16",
+]
+
+[project.scripts]
+ponki = "ponki_worker.cli:app"
+
+[tool.uv.sources]
+ponki-contracts = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12,<0.14"]
+build-backend = "uv_build"

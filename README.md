@@ -82,17 +82,6 @@ uv run ponki jobs show <job_id>
 
 Variables y secretos: [`.env.example`](.env.example), [`infrastructure/README.md`](infrastructure/README.md). Worker y CLI: [`workers/local/README.md`](workers/local/README.md). Migraciones: [`apps/api/migrations/README.md`](apps/api/migrations/README.md). Contratos: [CONTRACTS.md](docs/CONTRACTS.md). Progreso: [PROGRESS.md](docs/PROGRESS.md).
 
-## Empezar con Orca
-
-1. Colocar estos archivos en la raíz del repositorio `ponki-os` y revisar `.gitignore`.
-2. Crear el commit inicial y abrir el repositorio en Orca.
-3. Crear un workspace `foundation` desde main y seleccionar Codex u OpenCode.
-4. Enviar el siguiente prompt:
-
-> Lee AGENTS.md, docs/PROJECT_SPEC.md, docs/ROADMAP.md, docs/DATABASE.md y los ADR existentes. Comienza exclusivamente con Foundation. Verifica FastAPI, PostgreSQL y la compatibilidad de Python Workers con Hyperdrive y asyncpg. Inicializa la base del monorepo, contratos compartidos e interfaces de persistencia. Realiza pruebas locales sin desplegar externamente. Documenta los bloqueos y divide las tareas restantes para workspaces independientes. No implementes fases posteriores ni fusiones en main sin aprobación.
-
-Los comandos de instalación y ejecución de la aplicación se documentarán cuando estén implementados y verificados. No necesitas provisionar servicios cloud antes de iniciar el desarrollo.
-
 ## Seguridad
 
 No versionar credenciales, tokens, sesiones de navegador ni material académico privado. Los workers solo se conectan con la API; las entregas requieren autorización explícita. Respetar políticas de plataformas y cursos.

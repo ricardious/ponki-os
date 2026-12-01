@@ -24,7 +24,7 @@ Antes de trabajar, lee `docs/PROJECT_SPEC.md`, `docs/ROADMAP.md`, `docs/DATABASE
 
 Verifica documentación oficial y compatibilidad del runtime. Usa PostgreSQL real para pruebas de persistencia y concurrencia. No inventes resultados. Si el runtime cloud no funciona, documenta un ADR propuesto con alternativa de hosting; no cambies el motor de datos ni contrates servicios.
 
-## Orca y colaboración
+## Colaboración
 
 - Trabaja solo en tu rama/worktree asignado. No edites otro workspace.
 - Primero Foundation define contratos, interfaces de repositorio y dependencias. Luego paraleliza módulos independientes.

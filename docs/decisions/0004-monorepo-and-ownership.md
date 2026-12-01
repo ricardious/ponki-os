@@ -6,7 +6,7 @@ Accepted (Foundation).
 
 ## Contexto
 
-Varios agentes trabajarán en paralelo en worktrees Orca. Necesitan límites claros de módulos, dependencias y archivos compartidos para no pisarse.
+Varios agentes trabajarán en paralelo en worktrees de Git independientes. Necesitan límites claros de módulos, dependencias y archivos compartidos para no pisarse.
 
 ## Decisión
 

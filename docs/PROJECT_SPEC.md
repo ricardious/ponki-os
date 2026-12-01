@@ -177,7 +177,7 @@ Type hints, Ruff, Pytest, contratos estrictos, SQL parametrizado, pruebas unitar
 
 Ver `ROADMAP.md`, única fuente de estado de avance. Fases: Foundation, Agent Engine, Academic Integrations, Communications, Academic Intelligence, Dashboard y Production.
 
-## 18. Primera ejecución en Orca
+## 18. Primera ejecución
 
 Comenzar exclusivamente con Foundation. Leer todos los documentos, inspeccionar entorno, comprobar herramientas y compatibilidad, diseñar prueba de viabilidad, definir contratos y documentar decisiones. Implementar una base mínima antes de paralelizar. En el workspace inicial no crear agentes adicionales, no desplegar ni fusionar a main sin autorización. Una vez aprobados los contratos, proponer tareas independientes para backend, persistencia, worker e infraestructura. El coordinador gestiona los archivos compartidos y el roadmap.
 

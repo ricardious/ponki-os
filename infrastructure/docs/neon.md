@@ -1,6 +1,6 @@
 # Neon PostgreSQL — guía de configuración
 
-> **Estado:** documentado, **no ejecutado**. Ningún proyecto, rol ni credencial de Neon ha sido creado por este workstream. Cada paso lo ejecuta el propietario (o un agente con su autorización explícita). Verificar la consola y la documentación vigente al ejecutarlo.
+> **Estado:** ejecutado el 2026-12-01 con autorización del propietario (proyecto `bold-paper-03255873`, PostgreSQL 18, `aws-us-east-1`). Nota: en PostgreSQL ≥ 16, `CREATE DATABASE ponki OWNER ponki_migrator` exige `GRANT ponki_migrator TO neondb_owner WITH SET TRUE` temporal (revocado después). Evidencia: [`docs/evidence/0002-cloud-validation.md`](../../docs/evidence/0002-cloud-validation.md).
 
 ## Objetivo
 

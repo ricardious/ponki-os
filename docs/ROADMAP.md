@@ -10,10 +10,10 @@ Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí so
 
 ### 00 — Foundation / coordinador
 - [x] Inspeccionar entorno y verificar documentación oficial. ([evidencia 0001](evidence/0001-runtime-feasibility.md))
-- [ ] Probar FastAPI + Python Workers + Hyperdrive + asyncpg + PostgreSQL; registrar evidencia y bloqueos. No desplegar sin autorización.
+- [x] Probar FastAPI + Python Workers + Hyperdrive + asyncpg + PostgreSQL; registrar evidencia y bloqueos. No desplegar sin autorización.
   - [x] Local: workerd (`pywrangler dev`) + binding Hyperdrive local + asyncpg 0.31 Pyodide + PostgreSQL 18, transacción y `SKIP LOCKED`.
   - [x] Bloqueo de empaquetado editable identificado y resuelto con `UV_NO_EDITABLE=1` ([ADR-0003](decisions/0003-runtime-and-packaging.md)).
-  - [ ] Cloudflare + Hyperdrive + Neon reales (requiere autorización y cuentas del propietario).
+  - [x] Cloudflare + Hyperdrive + Neon reales ([evidencia 0002](evidence/0002-cloud-validation.md)); riesgo de CPU en plan Free en [ADR-0007](decisions/0007-workers-free-cpu-limit.md).
 - [x] Inicializar monorepo y uv; verificar empaquetado de contratos compartidos.
 - [x] Configurar Ruff y Pytest.
 - [x] Definir contratos Pydantic, interfaces de repositorio y endpoints compartidos. ([CONTRACTS.md](CONTRACTS.md))
@@ -52,7 +52,7 @@ Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí so
 - [x] Validar idempotencia, cancelación y rechazo de resultados obsoletos.
 - [x] Validar permisos, ausencia de secretos, aislamiento y logs.
 - [x] Actualizar documentación de instalación y ejecución con comandos probados.
-- [ ] Registrar resultado de viabilidad cloud. Si no se puede probar por falta de permisos, mantener pendiente.
+- [x] Registrar resultado de viabilidad cloud. Si no se puede probar por falta de permisos, mantener pendiente.
 
 ### Criterios de aceptación
 

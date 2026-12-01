@@ -1,6 +1,8 @@
 # Cloudflare Python Workers + Hyperdrive — configuración y despliegue futuro
 
-> **Estado:** configuración preparada y validada **solo en local** (workerd vía `pywrangler dev`, `deploy --dry-run`). No se ha creado ningún recurso en Cloudflare ni se ha desplegado. Todo paso marcado 🔒 requiere autorización explícita del propietario y sus credenciales.
+> **Estado:** ejecutado el 2026-12-01 con autorización del propietario: Hyperdrive `ponki-coordination` (`55e8413f87164e9893ee667eaddb96d9`, caché desactivada) y Worker `ponki-api` desplegado. Resultados en [`docs/evidence/0002-cloud-validation.md`](../../docs/evidence/0002-cloud-validation.md). Todo paso marcado 🔒 sigue requiriendo autorización explícita del propietario.
+>
+> **Orden en un Worker nuevo:** `deploy` primero y `secret put` después. Si `secret put` se ejecuta antes, crea una versión provisional que puede atender peticiones durante la propagación (404 observado).
 
 ## Piezas
 

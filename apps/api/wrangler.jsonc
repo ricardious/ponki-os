@@ -15,11 +15,11 @@
     {
       // Coordination binding: MUST point to a Hyperdrive configuration created with
       // `--caching-disabled` (queue, leases, identity and permissions never use SQL cache).
-      // The id is NOT a secret. Placeholder until the owner creates the configuration
-      // (infrastructure/docs/cloudflare.md). Local dev: CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_
+      // The id is NOT a secret. Config "ponki-coordination" (caching disabled, sslmode require,
+      // role ponki_app), created 2026-12-01. Local dev: CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_
       // STRING_HYPERDRIVE in apps/api/.env (see .env.example) replaces it; no real id is needed.
       "binding": "HYPERDRIVE",
-      "id": "00000000000000000000000000000000"
+      "id": "55e8413f87164e9893ee667eaddb96d9"
     }
   ]
   // Secrets (PONKI_TOKEN_PEPPER, PONKI_ADMIN_TOKEN_HASH, ...) are set with `wrangler secret put`

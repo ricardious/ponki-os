@@ -12,6 +12,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0004](0004-monorepo-and-ownership.md) | Monorepo uv, límites de dependencias y propiedad | Aceptada |
 | [0005](0005-authentication-and-authorization.md) | Autenticación y autorización de Fase 1 | Aceptada |
 | [0006](0006-job-lifecycle-leases-idempotency.md) | Ciclo de vida, reservas, reintentos, idempotencia y errores | Aceptada |
+| [0007](0007-workers-free-cpu-limit.md) | Límite de CPU de Workers Free para el API Python | **Propuesta — decide el propietario** |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

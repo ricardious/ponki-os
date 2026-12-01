@@ -13,7 +13,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | 02 PostgreSQL | `ricardious/feat/postgresql` | `f0927f1` | Aprobado por coordinador | ruff OK; 122 pruebas contra PostgreSQL 18 real; migración Alembic 0001 |
 | 03 Worker local | `ricardious/feat/local-worker` | `d659694` | Aprobado por coordinador | ruff OK; 137 pruebas; sin imports de `ponki_api`/asyncpg; credenciales 0600 |
 | 04 Infraestructura | `ricardious/feat/infrastructure` | `d83eb78` | Aprobado por coordinador | ruff OK; 14 pruebas; límites de dependencias OK; SHA de acciones verificados; CI aún no ejecutado en GitHub |
-| 05 Integración | — (sin worktree ni agente activo) | — | Pendiente de decisión del propietario | Fusión de prueba y E2E del coordinador (ver abajo) |
+| 05 Integración | `ricardious/feat/integration` | ver `git log` | Integrado por el coordinador; PR a `main` bloqueado por scope `workflow` de `gh` | 398 + 14 pruebas; E2E local y cloud |
 
 Los commits de 01–03 se reescribieron el 2026-12-01 para eliminar trailers `Co-Authored-By` (árbol idéntico verificado).
 
@@ -32,20 +32,31 @@ Los commits de 01–03 se reescribieron el 2026-12-01 para eliminar trailers `Co
 |---|---|---|
 | 1 | FastAPI acepta un trabajo echo autenticado | Verificado (CPython y workerd local) |
 | 2 | Persiste en PostgreSQL real | Verificado |
-| 3 | Worker autorizado se registra, adquiere y ejecuta | Verificado con el CLI real contra workerd |
+| 3 | Worker autorizado se registra, adquiere y ejecuta | Verificado con el CLI real contra workerd y contra Cloudflare |
 | 4 | Resultado persistido y consultable por API | Verificado |
-| 5 | Worker desconectado no pierde trabajos; reserva expirada se recupera | Verificado en repositorio (02) + recuperación oportunista antes de cada claim; Cron Trigger pendiente |
+| 5 | Worker desconectado no pierde trabajos; reserva expirada se recupera | Verificado en repositorio (02) y en la nube (`lease_expired` → `QUEUED` → `attempt 2` → `COMPLETED`); Cron Trigger pendiente |
 | 6 | Resultado de reserva antigua rechazado | Verificado |
 | 7 | Dos conexiones no adquieren la misma reserva | Verificado (PostgreSQL y vía API en workerd) |
 | 8 | Token de worker no administra ni modifica trabajos ajenos | Verificado |
-| 9 | Migraciones reproducibles y CI con PostgreSQL real | Local verificado; CI definido pero **no ejecutado en GitHub** |
-| 10 | Compatibilidad cloud documentada | Local completa; **Cloudflare/Hyperdrive/Neon reales pendientes de autorización** |
+| 9 | Migraciones reproducibles y CI con PostgreSQL real | Migraciones verificadas en local, CI de pruebas locales y Neon; **CI de GitHub sin ejecutar** (push bloqueado por scope `workflow`) |
+| 10 | Compatibilidad cloud documentada | **Verificado** en Cloudflare + Hyperdrive (sin caché) + Neon ([evidencia 0002](evidence/0002-cloud-validation.md)); riesgo de CPU en Free ([ADR-0007](decisions/0007-workers-free-cpu-limit.md), propuesto) |
+
+## Validación cloud — 2026-12-01
+
+Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivada) + Worker `ponki-api.ricardious.workers.dev`: E2E 11/11 en 7 de 8 ejecuciones (un 404 transitorio inmediatamente tras el primer deploy, atribuido a la versión provisional creada por `secret put`), worker real completó echo, recuperación de reserva verificada, `ponki_app` sin DDL, logs sin secretos. CPU por petición p50 18 ms / p90 31 ms frente a 10 ms del plan Free. Detalle: [evidencia 0002](evidence/0002-cloud-validation.md).
 
 ## Bloqueos y decisiones abiertas
+
+- **B4 — Push del CI bloqueado.** El token de `gh` no tiene scope `workflow`; el propietario debe ejecutar `gh auth refresh -h github.com -s workflow`. Sin ello no hay PR de integración ni ejecución de CI (criterio 9).
+- **D3 — Límite de CPU de Workers Free** ([ADR-0007](decisions/0007-workers-free-cpu-limit.md), propuesto): decidir entre mantener Free y medir, plan de pago, optimizar CPU u hosting ASGI alternativo.
+- **D1 — Merge a `main`** del PR de integración (tras CI verde), con autorización del propietario.
+- **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
+- Cron Trigger para `recover_expired` (no bloquea la Fase 1).
+
+### Resueltos
 
 - ~~B1 — ConnectionProvider y cableado~~: resuelto por Backend en `a1cc5d0`; verificado en CPython y workerd local.
 - ~~B2 — Infraestructura sin commit~~: resuelto en `d83eb78`.
 - ~~C1 — `resolve_failure` reintentaba handlers no reintentables tras expirar la reserva~~ (detectado por PostgreSQL): corregido en contratos 0.1.1 (`884253f`); la implementación PostgreSQL ya era correcta.
-- **B3 — Workstream de integración sin agente.** Decisión del propietario: reactivar un agente de integración o que el coordinador prepare la rama de integración.
-- **D1 — Autorización de fusión** de 02, 03 (y 01, 04 tras resolver B1/B2) en una rama de integración y luego en `main`.
-- **D2 — Validación cloud real** (cuentas Cloudflare/Neon, Hyperdrive `--caching-disabled`). Sin ella el criterio 10 queda pendiente y la Fase 2 no puede comenzar.
+- ~~B3 — Workstream de integración sin agente~~: el propietario autorizó que el coordinador integre.
+- ~~D2 — Validación cloud real~~: autorizada y ejecutada el 2026-12-01.

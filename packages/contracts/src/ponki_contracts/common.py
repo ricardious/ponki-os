@@ -6,7 +6,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 API_VERSION = "v1"
 API_PREFIX = f"/api/{API_VERSION}"
-CONTRACTS_VERSION = "0.1.0"
+CONTRACTS_VERSION = "0.1.1"
 # Requests above this size are rejected with PAYLOAD_TOO_LARGE (413).
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 

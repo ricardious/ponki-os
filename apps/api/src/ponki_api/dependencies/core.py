@@ -60,8 +60,18 @@ class RepositoryScope:
         await self._stack.aclose()
 
 
+def resolve_repository_factory(request: Request) -> RepositoryFactory | None:
+    state = request.app.state
+    factory: RepositoryFactory | None = getattr(state, "repository_factory", None)
+    if factory is None:
+        per_request = getattr(state, "request_repository_factory", None)
+        if per_request is not None:
+            factory = per_request(request)
+    return factory
+
+
 async def get_repository_scope(request: Request) -> AsyncIterator[RepositoryScope]:
-    scope = RepositoryScope(getattr(request.app.state, "repository_factory", None))
+    scope = RepositoryScope(resolve_repository_factory(request))
     try:
         yield scope
     finally:

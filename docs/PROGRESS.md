@@ -13,7 +13,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | 02 PostgreSQL | `ricardious/feat/postgresql` | `f0927f1` | Aprobado por coordinador | ruff OK; 122 pruebas contra PostgreSQL 18 real; migración Alembic 0001 |
 | 03 Worker local | `ricardious/feat/local-worker` | `d659694` | Aprobado por coordinador | ruff OK; 137 pruebas; sin imports de `ponki_api`/asyncpg; credenciales 0600 |
 | 04 Infraestructura | `ricardious/feat/infrastructure` | `d83eb78` | Aprobado por coordinador | ruff OK; 14 pruebas; límites de dependencias OK; SHA de acciones verificados; CI aún no ejecutado en GitHub |
-| 05 Integración | `ricardious/feat/integration` | ver `git log` | Integrado por el coordinador; PR a `main` bloqueado por scope `workflow` de `gh` | 398 + 14 pruebas; E2E local y cloud |
+| 05 Integración | `ricardious/feat/integration` | ver `git log` | Integrado; PR #2 con CI verde, pendiente de merge autorizado | 398 + 14 pruebas; E2E local y cloud |
 
 Los commits de 01–03 se reescribieron el 2026-12-01 para eliminar trailers `Co-Authored-By` (árbol idéntico verificado).
 
@@ -38,7 +38,7 @@ Los commits de 01–03 se reescribieron el 2026-12-01 para eliminar trailers `Co
 | 6 | Resultado de reserva antigua rechazado | Verificado |
 | 7 | Dos conexiones no adquieren la misma reserva | Verificado (PostgreSQL y vía API en workerd) |
 | 8 | Token de worker no administra ni modifica trabajos ajenos | Verificado |
-| 9 | Migraciones reproducibles y CI con PostgreSQL real | Migraciones verificadas en local, CI de pruebas locales y Neon; **CI de GitHub sin ejecutar** (push bloqueado por scope `workflow`) |
+| 9 | Migraciones reproducibles y CI con PostgreSQL real | **Verificado**: CI de GitHub en PR #2 (run `46647056785`): 398 pruebas, 0 omitidas, con PostgreSQL 18; migraciones upgrade/downgrade/upgrade; bundle del Worker; lint y secretos. Migraciones también aplicadas en Neon |
 | 10 | Compatibilidad cloud documentada | **Verificado** en Cloudflare + Hyperdrive (sin caché) + Neon ([evidencia 0002](evidence/0002-cloud-validation.md)); riesgo de CPU en Free ([ADR-0007](decisions/0007-workers-free-cpu-limit.md), propuesto) |
 
 ## Validación cloud — 2026-12-01
@@ -47,7 +47,6 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ## Bloqueos y decisiones abiertas
 
-- **B4 — Push del CI bloqueado.** El token de `gh` no tiene scope `workflow`; el propietario debe ejecutar `gh auth refresh -h github.com -s workflow`. Sin ello no hay PR de integración ni ejecución de CI (criterio 9).
 - **D3 — Límite de CPU de Workers Free** ([ADR-0007](decisions/0007-workers-free-cpu-limit.md), propuesto): decidir entre mantener Free y medir, plan de pago, optimizar CPU u hosting ASGI alternativo.
 - **D1 — Merge a `main`** del PR de integración (tras CI verde), con autorización del propietario.
 - **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
@@ -55,6 +54,7 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ### Resueltos
 
+- ~~B4 — Push del CI bloqueado por scope `workflow`~~: el propietario renovó el token; PR #2 abierto con CI verde.
 - ~~B1 — ConnectionProvider y cableado~~: resuelto por Backend en `a1cc5d0`; verificado en CPython y workerd local.
 - ~~B2 — Infraestructura sin commit~~: resuelto en `d83eb78`.
 - ~~C1 — `resolve_failure` reintentaba handlers no reintentables tras expirar la reserva~~ (detectado por PostgreSQL): corregido en contratos 0.1.1 (`884253f`); la implementación PostgreSQL ya era correcta.

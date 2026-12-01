@@ -42,7 +42,7 @@ Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí so
 - [x] Separar dependencias runtime/migraciones/worker.
 - [x] Documentar Neon, variables y secretos, sin crear credenciales reales.
 - [x] Preparar PostgreSQL de pruebas y Docker Compose opcional para desarrollo.
-- [ ] Configurar GitHub Actions con PostgreSQL de servicio, lint y pruebas.
+- [x] Configurar GitHub Actions con PostgreSQL de servicio, lint y pruebas.
 - [x] Revisar cuotas, polling adaptativo y alternativas de hosting si hay bloqueos.
 
 ### 05 — Integración (después de 01–04)

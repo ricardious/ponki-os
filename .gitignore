@@ -1,0 +1,101 @@
+# ========================================
+# PonkiOS
+# ========================================
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+dist/
+build/
+*.whl
+
+# Python tools
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Node.js
+node_modules/
+.pnpm-store/
+.vite/
+.next/
+coverage/
+*.tsbuildinfo
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Cloudflare
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Credentials and secrets
+secrets/
+credentials/
+credentials.json
+service-account*.json
+token.json
+tokens/
+*.pem
+*.key
+*.p12
+
+# Playwright
+playwright/.auth/
+playwright-report/
+test-results/
+browser-sessions/
+storage-state*.json
+storage_state*.json
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# Academic files and agent artifacts
+storage/
+downloads/
+artifacts/
+transcripts/
+recordings/
+sandbox/
+workspace-data/
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+tmp/
+temp/
+.cache/
+
+# Local worktrees
+.worktrees/
+worktrees/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -1,10 +1,12 @@
 """Job contracts: handler registry, admin requests/views and worker lease operations."""
 
+import hashlib
+import json
 from enum import StrEnum
-from typing import Any, Self
+from typing import Annotated, Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from ponki_contracts.common import (
     IdempotencyKey,
@@ -22,10 +24,14 @@ class Capability(StrEnum):
     """Capabilities a worker may be granted. Server-side allowlist; extended per phase."""
 
     ECHO = "echo"
+    AGENT_CODEX = "agent_codex"
+    AGENT_OPENCODE = "agent_opencode"
 
 
 class JobType(StrEnum):
     ECHO = "echo"
+    AGENT_CODEX = "agent_codex"
+    AGENT_OPENCODE = "agent_opencode"
 
 
 class EchoPayload(RequestModel):
@@ -34,6 +40,63 @@ class EchoPayload(RequestModel):
 
 class EchoResult(RequestModel):
     message: str = Field(min_length=1, max_length=4096)
+
+
+MAX_ARTIFACTS = 50
+MAX_ARTIFACTS_BYTES = 100 * 1024 * 1024
+Sha256Hex = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class AgentMode(StrEnum):
+    READ_ONLY = "read_only"
+    WORKSPACE_WRITE = "workspace_write"
+
+
+class AgentRunPayload(RequestModel):
+    """Agent job input. Deliberately has no command, path, environment, flag or model field:
+    the local adapter decides how the agent runs (ADR-0009/0010). ``prompt`` is untrusted."""
+
+    prompt: str = Field(min_length=1, max_length=32_000)
+    mode: AgentMode = AgentMode.READ_ONLY
+    timeout_seconds: int = Field(default=900, ge=60, le=3600)
+    requires_approval: bool = True
+
+
+class AgentUsage(RequestModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
+class ArtifactInfo(RequestModel):
+    """Metadata only: the file stays on the worker's PC."""
+
+    name: str = Field(min_length=1, max_length=200, description="Relative POSIX path.")
+    media_type: str = Field(min_length=3, max_length=100, pattern=r"^[\w.+-]+/[\w.+-]+$")
+    size_bytes: int = Field(ge=0, le=MAX_ARTIFACTS_BYTES)
+    sha256: Sha256Hex
+
+    @field_validator("name")
+    @classmethod
+    def _relative(cls, value: str) -> str:
+        parts = value.split("/")
+        if "\\" in value or any(p in ("", ".", "..") for p in parts) or not value.isprintable():
+            raise ValueError("artifact name must be a clean relative path")
+        return value
+
+
+class AgentRunResult(RequestModel):
+    summary: str = Field(min_length=1, max_length=16_000)
+    duration_ms: int = Field(ge=0)
+    usage: AgentUsage | None = None
+    artifacts: list[ArtifactInfo] = Field(default_factory=list, max_length=MAX_ARTIFACTS)
+
+    @model_validator(mode="after")
+    def _limits(self) -> Self:
+        if len({a.name for a in self.artifacts}) != len(self.artifacts):
+            raise ValueError("artifact names must be unique")
+        if sum(a.size_bytes for a in self.artifacts) > MAX_ARTIFACTS_BYTES:
+            raise ValueError("artifacts exceed the total size limit")
+        return self
 
 
 class JobHandlerSpec(BaseModel):
@@ -55,6 +118,19 @@ JOB_HANDLERS: dict[JobType, JobHandlerSpec] = {
         result_model=EchoResult,
         required_capabilities=frozenset({Capability.ECHO}),
     ),
+    # Never auto-retried: repeating a run spends the owner's subscription again.
+    JobType.AGENT_CODEX: JobHandlerSpec(
+        payload_model=AgentRunPayload,
+        result_model=AgentRunResult,
+        required_capabilities=frozenset({Capability.AGENT_CODEX}),
+        retryable=False,
+    ),
+    JobType.AGENT_OPENCODE: JobHandlerSpec(
+        payload_model=AgentRunPayload,
+        result_model=AgentRunResult,
+        required_capabilities=frozenset({Capability.AGENT_OPENCODE}),
+        retryable=False,
+    ),
 }
 
 
@@ -68,6 +144,22 @@ def validate_result(job_type: JobType, result: dict[str, Any]) -> dict[str, Any]
     """Validate and normalise a result for ``job_type``. Raises ``ValidationError``."""
     model = JOB_HANDLERS[job_type].result_model.model_validate(result)
     return model.model_dump(mode="json")
+
+
+def requires_approval(payload: dict[str, Any]) -> bool:
+    """Whether a validated payload sends the result to WAITING_APPROVAL (echo never does)."""
+    return payload.get("requires_approval") is True
+
+
+def result_digest(result: dict[str, Any]) -> str:
+    """Canonical hash of a stored result, including its artifacts' hashes.
+
+    An approval is bound to this value, so it can only cover the exact version reviewed.
+    """
+    canonical = json.dumps(
+        result, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------- limits
@@ -139,6 +231,9 @@ class JobView(ResponseModel):
     priority: int
     payload: dict[str, Any]
     result: dict[str, Any] | None
+    result_sha256: str | None = Field(
+        default=None, description="result_digest(result). Send it back to approve or reject."
+    )
     error: JobErrorInfo | None
     required_capabilities: list[Capability]
     assigned_worker_id: UUID | None
@@ -173,6 +268,31 @@ class JobCancelRequest(RequestModel):
     """``POST /api/v1/jobs/{id}/cancel`` (admin). Body optional."""
 
     reason: str | None = Field(default=None, max_length=500)
+
+
+class JobDecisionRequest(RequestModel):
+    """``POST /api/v1/jobs/{id}/approve`` and ``/reject`` (admin).
+
+    409 ``CONFLICT`` if ``subject_sha256`` is not the stored result's digest. Repeating the same
+    decision on the same version is idempotent. Approving never triggers an external action.
+    """
+
+    subject_sha256: Sha256Hex
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ArtifactView(ResponseModel):
+    id: UUID
+    job_id: UUID
+    name: str
+    media_type: str
+    size_bytes: int
+    sha256: str
+    created_at: UtcDateTime
+
+
+class ArtifactListResponse(ResponseModel):
+    items: list[ArtifactView]
 
 
 # ---------------------------------------------------------------- worker: lease operations

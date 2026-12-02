@@ -2,13 +2,13 @@
 
 ## Estado
 
-**Proposed** — contratos para revisión del propietario. Nada implementado.
+**Accepted** por el propietario (2026-12-01), incluido guardar `prompt` y `summary` en Neon. Contratos 0.2.0, migración 0002 y API implementados; adaptadores y worker pendientes.
 
-## Decisión propuesta
+## Decisión
 
 ### Trabajos
 
-| Elemento | Propuesta |
+| Elemento | Definición |
 |---|---|
 | Tipos | `agent_codex`, `agent_opencode`, con capacidad del mismo nombre |
 | Payload | `prompt` (1–32 000 caracteres, sujeto al límite de 64 KiB por petición), `mode` (`read_only` por defecto o `workspace_write`), `timeout_seconds` (60–3600, defecto 900), `requires_approval` (defecto `true`) |

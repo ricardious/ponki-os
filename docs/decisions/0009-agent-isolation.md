@@ -2,13 +2,13 @@
 
 ## Estado
 
-**Proposed** — requiere decisión del propietario. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md).
+**Accepted** por el propietario (2026-12-01). Aislamiento aún sin implementar. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md).
 
 ## Contexto
 
 Un agente ejecuta comandos elegidos por un modelo en la PC del propietario. Un directorio por trabajo no es aislamiento (PROJECT_SPEC §10).
 
-## Decisión propuesta
+## Decisión
 
 1. **Cadena por trabajo:** unidad transitoria de `systemd --user` (memoria, procesos y tiempo) → `pasta` estricto (red) → `bwrap` (archivos, entorno, PID) → agente. Si falta una pieza, el worker no anuncia la capacidad: no existe modo sin aislamiento.
 2. **Archivos:** `/usr` de solo lectura, `HOME` temporal y un `/workspace` nuevo por trabajo. Sin acceso al `HOME` real, repositorios, sockets ni credenciales de PonkiOS.

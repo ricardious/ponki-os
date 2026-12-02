@@ -12,6 +12,7 @@ import asyncpg
 
 from ponki_api.repositories.interfaces import ConnectionProvider
 from ponki_api.repositories.postgres._common import db_errors
+from ponki_api.repositories.postgres.artifacts import PostgresArtifactRepository
 from ponki_api.repositories.postgres.events import (
     PostgresHealthRepository,
     PostgresJobEventRepository,
@@ -37,6 +38,7 @@ class PostgresRepositories:
         self.worker_tokens = PostgresWorkerTokenRepository(conn)
         self.jobs = PostgresJobRepository(conn)
         self.job_events = PostgresJobEventRepository(conn)
+        self.artifacts = PostgresArtifactRepository(conn)
         self.health = PostgresHealthRepository(conn)
 
 

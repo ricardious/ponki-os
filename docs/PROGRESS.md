@@ -1,10 +1,21 @@
-# PonkiOS — Registro de progreso de la Fase 1
+# PonkiOS — Registro de progreso
 
 Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador; `ROADMAP.md` refleja únicamente lo integrado en `main`.
 
-**Última revisión:** 2026-12-01 · `main` = `53aa74d` (Fase 1 integrada, PR #1–#3).
+**Última revisión:** 2026-12-01 · `main` = `b1a123b` (Fase 1 y Vercel, PR #1–#4). Fase 2 en `ricardious/feat/agent-engine`, sin integrar.
 
-## Estado por módulo
+## Fase 2 — Agent Engine
+
+| Parte | Estado |
+|---|---|
+| ADR-0009 y ADR-0010 | Aceptados por el propietario el 2026-12-01 |
+| Contratos 0.2.0, migración 0002, API de aprobación y artefactos | Implementados; 474 + 14 pruebas, 0 omitidas, con PostgreSQL 18 real |
+| Migración 0002 en Neon y despliegue de la API 0.2.0 | Pendiente de autorización; la migración va primero |
+| Aislamiento y proxy de red con lista permitida | Pendiente |
+| Adaptadores Codex y OpenCode, CLI | Pendiente |
+| Ejecución real con un modelo | Pendiente; requiere aviso previo (consume la suscripción) |
+
+## Estado por módulo (Fase 1)
 
 | Módulo | Rama | HEAD | Estado | Verificación del coordinador |
 |---|---|---|---|---|

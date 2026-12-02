@@ -4,8 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 
-from ponki_api.repositories.records import JobRecord, WorkerRecord
-from ponki_contracts.jobs import JobErrorInfo, JobView
+from ponki_api.repositories.records import ArtifactRecord, JobRecord, WorkerRecord
+from ponki_contracts.jobs import ArtifactView, JobErrorInfo, JobView, result_digest
 from ponki_contracts.workers import WORKER_ONLINE_WINDOW_SECONDS, WorkerView
 
 ONLINE_WINDOW = timedelta(seconds=WORKER_ONLINE_WINDOW_SECONDS)
@@ -49,6 +49,18 @@ def job_error(error: dict[str, object] | None) -> JobErrorInfo | None:
         return _UNREADABLE_ERROR
 
 
+def artifact_view(record: ArtifactRecord) -> ArtifactView:
+    return ArtifactView(
+        id=record.id,
+        job_id=record.job_id,
+        name=record.name,
+        media_type=record.media_type,
+        size_bytes=record.size_bytes,
+        sha256=record.sha256,
+        created_at=record.created_at,
+    )
+
+
 def job_view(record: JobRecord) -> JobView:
     """``lease_token`` is deliberately not mapped (JobView has no such field)."""
     return JobView(
@@ -58,6 +70,7 @@ def job_view(record: JobRecord) -> JobView:
         priority=record.priority,
         payload=record.payload,
         result=record.result,
+        result_sha256=None if record.result is None else result_digest(record.result),
         error=job_error(record.error),
         required_capabilities=sorted(record.required_capabilities),
         assigned_worker_id=record.assigned_worker_id,

@@ -13,14 +13,16 @@ from enum import StrEnum
 class JobStatus(StrEnum):
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
+    # Result reported, no active lease, waiting for an admin decision (ADR-0010).
+    WAITING_APPROVAL = "WAITING_APPROVAL"
     COMPLETED = "COMPLETED"
+    REJECTED = "REJECTED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
-    # Phase 2 (reserved, NOT valid in Phase 1 schema): WAITING_APPROVAL, APPROVED, REJECTED.
 
 
 TERMINAL_STATUSES: frozenset[JobStatus] = frozenset(
-    {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}
+    {JobStatus.COMPLETED, JobStatus.REJECTED, JobStatus.FAILED, JobStatus.CANCELLED}
 )
 
 
@@ -29,6 +31,9 @@ class JobTrigger(StrEnum):
 
     CLAIM = "claim"
     COMPLETE = "complete"
+    SUBMIT_FOR_APPROVAL = "submit_for_approval"
+    APPROVE = "approve"
+    REJECT = "reject"
     FAIL_RETRY = "fail_retry"
     FAIL_FINAL = "fail_final"
     LEASE_EXPIRED_RETRY = "lease_expired_retry"
@@ -42,6 +47,10 @@ TRANSITIONS: dict[tuple[JobStatus, JobTrigger], JobStatus] = {
     (JobStatus.QUEUED, JobTrigger.CANCEL): JobStatus.CANCELLED,
     (JobStatus.QUEUED, JobTrigger.DEADLINE_EXCEEDED): JobStatus.FAILED,
     (JobStatus.RUNNING, JobTrigger.COMPLETE): JobStatus.COMPLETED,
+    (JobStatus.RUNNING, JobTrigger.SUBMIT_FOR_APPROVAL): JobStatus.WAITING_APPROVAL,
+    (JobStatus.WAITING_APPROVAL, JobTrigger.APPROVE): JobStatus.COMPLETED,
+    (JobStatus.WAITING_APPROVAL, JobTrigger.REJECT): JobStatus.REJECTED,
+    (JobStatus.WAITING_APPROVAL, JobTrigger.CANCEL): JobStatus.CANCELLED,
     (JobStatus.RUNNING, JobTrigger.FAIL_RETRY): JobStatus.QUEUED,
     (JobStatus.RUNNING, JobTrigger.FAIL_FINAL): JobStatus.FAILED,
     (JobStatus.RUNNING, JobTrigger.LEASE_EXPIRED_RETRY): JobStatus.QUEUED,
@@ -81,11 +90,17 @@ class JobEventType(StrEnum):
     LEASE_EXPIRED = "lease_expired"
     DEADLINE_EXCEEDED = "deadline_exceeded"
     CANCELLED = "cancelled"
+    APPROVAL_REQUESTED = "approval_requested"
+    APPROVED = "approved"
+    REJECTED = "rejected"
 
 
 TRIGGER_EVENT: dict[JobTrigger, JobEventType] = {
     JobTrigger.CLAIM: JobEventType.CLAIMED,
     JobTrigger.COMPLETE: JobEventType.COMPLETED,
+    JobTrigger.SUBMIT_FOR_APPROVAL: JobEventType.APPROVAL_REQUESTED,
+    JobTrigger.APPROVE: JobEventType.APPROVED,
+    JobTrigger.REJECT: JobEventType.REJECTED,
     JobTrigger.FAIL_RETRY: JobEventType.RETRY_SCHEDULED,
     JobTrigger.FAIL_FINAL: JobEventType.FAILED,
     JobTrigger.LEASE_EXPIRED_RETRY: JobEventType.LEASE_EXPIRED,

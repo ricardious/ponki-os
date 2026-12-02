@@ -37,6 +37,7 @@ from uuid import UUID
 import asyncpg
 
 from ponki_api.repositories.errors import (
+    ApprovalMismatchError,
     IdempotencyConflictError,
     InvalidJobTransitionError,
     LeaseLostError,
@@ -64,7 +65,7 @@ from ponki_api.repositories.records import (
 )
 from ponki_api.security.tokens import lease_token_fingerprint
 from ponki_contracts.errors import ErrorCode, LeaseLostReason
-from ponki_contracts.jobs import JOB_HANDLERS, MAX_LIST_LIMIT, JobType
+from ponki_contracts.jobs import JOB_HANDLERS, MAX_LIST_LIMIT, JobType, result_digest
 from ponki_contracts.lifecycle import (
     TERMINAL_STATUSES,
     TRIGGER_EVENT,
@@ -164,16 +165,27 @@ RETURNING lease_expires_at
 _COMPLETE = f"""
 WITH done AS (
     UPDATE jobs
-    SET status = 'COMPLETED', result = $4::jsonb, error = NULL, lease_token = NULL,
-        lease_expires_at = NULL, completed_at = now(), updated_at = now()
+    -- The approval gate comes from the stored payload, never from the worker's call.
+    SET status = CASE WHEN payload -> 'requires_approval' = 'true'::jsonb
+                      THEN 'WAITING_APPROVAL' ELSE 'COMPLETED' END,
+        completed_at = CASE WHEN payload -> 'requires_approval' = 'true'::jsonb
+                            THEN NULL ELSE now() END,
+        result = $4::jsonb, error = NULL, lease_token = NULL, lease_expires_at = NULL,
+        updated_at = now()
     WHERE {_LEASE_PREDICATE}
     RETURNING {JOB_COLUMNS}
 ), ev AS (
     INSERT INTO job_events (job_id, worker_id, event_type, metadata)
-    SELECT id, $2, 'completed',
+    SELECT id, $2,
+           CASE WHEN status = 'WAITING_APPROVAL' THEN 'approval_requested' ELSE 'completed' END,
            jsonb_build_object('attempt', attempts, 'lease_token_sha256', $5::text,
                               'source', 'worker')
     FROM done
+), art AS (
+    INSERT INTO artifacts (job_id, name, media_type, size_bytes, sha256)
+    SELECT done.id, a.name, a.media_type, a.size_bytes, a.sha256
+    FROM done, jsonb_to_recordset(coalesce($4::jsonb -> 'artifacts', '[]'::jsonb))
+         AS a(name text, media_type text, size_bytes bigint, sha256 text)
 )
 SELECT * FROM done
 """  # noqa: S608
@@ -235,11 +247,32 @@ WITH u AS (
     UPDATE jobs
     SET status = 'CANCELLED', lease_token = NULL, lease_expires_at = NULL,
         completed_at = now(), updated_at = now()
-    WHERE id = $1 AND status IN ('QUEUED', 'RUNNING')
+    WHERE id = $1 AND status IN ('QUEUED', 'RUNNING', 'WAITING_APPROVAL')
     RETURNING {JOB_COLUMNS}
 ), ev AS (
     INSERT INTO job_events (job_id, worker_id, event_type, metadata)
     SELECT id, $2, 'cancelled', $3::jsonb FROM u
+)
+SELECT * FROM u
+"""  # noqa: S608
+
+# ----------------------------------------------------------------------------- approval
+
+_LOCK_FOR_DECISION = f"""
+SELECT {JOB_COLUMNS} FROM jobs WHERE id = $1 AND user_id = $2 FOR UPDATE
+"""  # noqa: S608
+
+_APPLY_DECISION = f"""
+WITH u AS (
+    UPDATE jobs SET status = $2, completed_at = now(), updated_at = now()
+    WHERE id = $1 AND status = 'WAITING_APPROVAL'
+    RETURNING {JOB_COLUMNS}
+), ap AS (
+    INSERT INTO approvals (job_id, subject_sha256, decision, decided_by, note)
+    SELECT id, $3, $4, user_id, $5 FROM u
+), ev AS (
+    INSERT INTO job_events (job_id, event_type, metadata)
+    SELECT id, $4, jsonb_build_object('source', 'admin', 'subject_sha256', $3::text) FROM u
 )
 SELECT * FROM u
 """  # noqa: S608
@@ -493,7 +526,7 @@ class PostgresJobRepository:
                 job_id,
                 worker_id,
                 lease_token,
-                replay_types=frozenset({JobEventType.COMPLETED}),
+                replay_types=frozenset({JobEventType.COMPLETED, JobEventType.APPROVAL_REQUESTED}),
             )
 
     async def fail(
@@ -643,6 +676,45 @@ class PostgresJobRepository:
                 event_worker = locked["assigned_worker_id"]
             row = await self._conn.fetchrow(_APPLY_CANCEL, job_id, event_worker, dump_json(meta))
             if row is None:  # pragma: no cover - row is locked and non-terminal
+                raise RepositoryError("locked job changed state")
+            return job_from_row(row)
+
+    # ------------------------------------------------------------------ approval
+
+    async def decide(
+        self,
+        job_id: UUID,
+        *,
+        user_id: UUID,
+        approved: bool,
+        subject_sha256: str,
+        note: str | None,
+    ) -> JobRecord:
+        trigger = JobTrigger.APPROVE if approved else JobTrigger.REJECT
+        decision = TRIGGER_EVENT[trigger].value
+        async with db_errors(), self._conn.transaction():
+            locked = await self._conn.fetchrow(_LOCK_FOR_DECISION, job_id, user_id)
+            if locked is None:
+                raise NotFoundError("job not found")
+            job = job_from_row(locked)
+            if job.status is not JobStatus.WAITING_APPROVAL:
+                previous = await self._conn.fetchrow(
+                    "SELECT decision, subject_sha256 FROM approvals WHERE job_id = $1", job_id
+                )
+                if previous is not None and tuple(previous) == (decision, subject_sha256):
+                    return job  # idempotent repeat
+                raise InvalidJobTransitionError(job_id, job.status, trigger)
+            if job.result is None or result_digest(job.result) != subject_sha256:
+                raise ApprovalMismatchError("result version does not match")
+            row = await self._conn.fetchrow(
+                _APPLY_DECISION,
+                job_id,
+                next_status(job.status, trigger).value,
+                subject_sha256,
+                decision,
+                note,
+            )
+            if row is None:  # pragma: no cover - row is locked and waiting
                 raise RepositoryError("locked job changed state")
             return job_from_row(row)
 

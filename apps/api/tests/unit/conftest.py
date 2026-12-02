@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from ponki_api.main import create_app
 from ponki_api.repositories.errors import (
+    ApprovalMismatchError,
     DatabaseUnavailableError,
     IdempotencyConflictError,
     InvalidJobTransitionError,
@@ -25,6 +26,7 @@ from ponki_api.repositories.errors import (
     NotFoundError,
 )
 from ponki_api.repositories.records import (
+    ArtifactRecord,
     CreateJobOutcome,
     FinishOutcome,
     JobPage,
@@ -39,7 +41,7 @@ from ponki_api.services import mappers
 from ponki_api.settings import Settings
 from ponki_contracts.auth import Role
 from ponki_contracts.errors import LeaseLostReason
-from ponki_contracts.jobs import Capability, JobType
+from ponki_contracts.jobs import Capability, JobType, requires_approval, result_digest
 from ponki_contracts.lifecycle import (
     TERMINAL_STATUSES,
     JobStatus,
@@ -79,6 +81,7 @@ class FakeStore:
     jobs: dict[UUID, JobRecord] = field(default_factory=dict)
     events: list[tuple[UUID, str, dict[str, Any]]] = field(default_factory=list)
     finishes: dict[UUID, _Finish] = field(default_factory=dict)
+    decisions: dict[UUID, tuple[bool, str]] = field(default_factory=dict)
     recover_calls: int = 0
 
     def advance(self, seconds: float) -> None:
@@ -292,19 +295,20 @@ class FakeJobs:
         if (out := self._replay(job_id, lease_token, "complete")) is not None:
             return out
         rec = self._check_lease(job_id, worker_id, lease_token)
+        gated = requires_approval(rec.payload)
         rec = replace(
             rec,
-            status=JobStatus.COMPLETED,
+            status=JobStatus.WAITING_APPROVAL if gated else JobStatus.COMPLETED,
             result=result,
             lease_token=None,
             lease_expires_at=None,
-            completed_at=self.s.now,
+            completed_at=None if gated else self.s.now,
             updated_at=self.s.now,
         )
         self.s.jobs[job_id] = rec
         fp = lease_token_fingerprint(lease_token)
         self.s.finishes[job_id] = _Finish(fp, "complete", None)
-        self._event(job_id, "completed", lease_token_sha256=fp)
+        self._event(job_id, "approval_requested" if gated else "completed", lease_token_sha256=fp)
         return FinishOutcome(rec, replayed=False)
 
     async def fail(self, job_id, *, worker_id, lease_token, error, retryable, retry: RetryPolicy):
@@ -348,6 +352,24 @@ class FakeJobs:
         self._event(job_id, "cancelled", reason=reason)
         return rec
 
+    async def decide(self, job_id, *, user_id, approved, subject_sha256, note):
+        rec = await self.get(job_id, user_id=user_id)
+        if rec is None:
+            raise NotFoundError
+        if rec.status is not JobStatus.WAITING_APPROVAL:
+            if self.s.decisions.get(job_id) == (approved, subject_sha256):
+                return rec
+            trigger = JobTrigger.APPROVE if approved else JobTrigger.REJECT
+            raise InvalidJobTransitionError(job_id, rec.status, trigger)
+        if result_digest(rec.result) != subject_sha256:
+            raise ApprovalMismatchError
+        self.s.decisions[job_id] = (approved, subject_sha256)
+        status = JobStatus.COMPLETED if approved else JobStatus.REJECTED
+        rec = replace(rec, status=status, completed_at=self.s.now, updated_at=self.s.now)
+        self.s.jobs[job_id] = rec
+        self._event(job_id, "approved" if approved else "rejected")
+        return rec
+
     async def recover_expired(self, *, retry, limit=100):
         self.s.recover_calls += 1
         report = RecoveryReport()
@@ -384,6 +406,20 @@ class FakeEvents:
         return []
 
 
+class FakeArtifacts:
+    def __init__(self, s: FakeStore) -> None:
+        self.s = s
+
+    async def list_for_job(self, job_id, *, user_id):
+        rec = self.s.jobs.get(job_id)
+        if rec is None or rec.user_id != user_id:
+            raise NotFoundError
+        return [
+            ArtifactRecord(id=uuid.uuid4(), job_id=job_id, created_at=self.s.now, **a)
+            for a in (rec.result or {}).get("artifacts", [])
+        ]
+
+
 class FakeHealth:
     def __init__(self, s: FakeStore) -> None:
         self.s = s
@@ -399,6 +435,7 @@ class FakeRepositories:
     worker_tokens: FakeWorkerTokens
     jobs: FakeJobs
     job_events: FakeEvents
+    artifacts: FakeArtifacts
     health: FakeHealth
 
 
@@ -413,6 +450,7 @@ def fake_factory(store: FakeStore) -> Callable[[], Any]:
             worker_tokens=FakeWorkerTokens(store),
             jobs=FakeJobs(store),
             job_events=FakeEvents(store),
+            artifacts=FakeArtifacts(store),
             health=FakeHealth(store),
         )
 

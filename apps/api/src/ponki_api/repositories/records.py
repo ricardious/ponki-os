@@ -114,6 +114,17 @@ class JobEventRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class ArtifactRecord:
+    id: UUID
+    job_id: UUID
+    name: str
+    media_type: str
+    size_bytes: int
+    sha256: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class RecoveryReport:
     requeued: int = 0
     failed: int = 0

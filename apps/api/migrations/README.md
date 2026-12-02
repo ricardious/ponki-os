@@ -6,6 +6,7 @@ Implementa [DATABASE.md](../../../docs/DATABASE.md), [ADR-0005](../../../docs/de
 |---|---|
 | `apps/api/alembic.ini`, `migrations/env.py` | Alembic asíncrono (SQLAlchemy solo como transporte; conexión creada por `asyncpg.connect`). |
 | `migrations/versions/0001_initial_schema.py` | `users`, `workers`, `worker_tokens`, `jobs`, `job_events`, CHECKs, índices, trigger append-only, GRANTs opcionales. |
+| `migrations/versions/0002_agent_jobs.py` | Tipos, capacidades y estados de Fase 2; `artifacts` y `approvals` de solo inserción. |
 | `src/ponki_api/repositories/postgres/` | Implementación asyncpg de todos los Protocols (`PostgresRepositories`, `PostgresRepositoryFactory`). |
 | `tests/integration/` | Pruebas con PostgreSQL real (marcador `postgres`). |
 
@@ -24,7 +25,8 @@ uv run alembic -c apps/api/alembic.ini current
 - La URL nunca se guarda en el repositorio ni se registra. Con Neon usar el endpoint **directo** (no el pooler) y quitar `channel_binding` del DSN (asyncpg lo trataría como parámetro de servidor).
 - `-x schema=<nombre>`: esquema destino (las pruebas lo usan con un esquema desechable).
 - `-x url=<dsn>`: solo para pruebas en proceso; en terminal usar la variable de entorno (evita que la URL aparezca en la lista de procesos).
-- **Downgrade bloqueado**: `downgrade` de `0001` borra todas las tablas y exige `-x allow_destructive=true`. Úsese solo en bases desechables.
+- **Orden**: aplicar `0002` con `-x app_role=ponki_app` antes de desplegar una API con contratos 0.2.0. Con `app_role` se revocan los privilegios por defecto que sobran.
+- **Downgrade bloqueado**: `downgrade` de `0001` o `0002` borra tablas y exige `-x allow_destructive=true`. Úsese solo en bases desechables.
 - Sin modo offline (`--sql`): la revisión ya es SQL explícito y revisable.
 
 ## Roles y mínimo privilegio
@@ -32,7 +34,7 @@ uv run alembic -c apps/api/alembic.ini current
 | Rol | Privilegios | Uso |
 |---|---|---|
 | `ponki_migrator` | Propietario del esquema (DDL) | Alembic, mantenimiento |
-| `ponki_app` | `USAGE` en el esquema; `SELECT` en `users`; `SELECT, INSERT, UPDATE` en `workers`, `worker_tokens`, `jobs`; `SELECT, INSERT` en `job_events` | API (Hyperdrive / pool) |
+| `ponki_app` | `USAGE` en el esquema; `SELECT` en `users`; `SELECT, INSERT, UPDATE` en `workers`, `worker_tokens`, `jobs`; `SELECT, INSERT` en `job_events`, `artifacts` y `approvals` | API (Hyperdrive / pool) |
 | worker local | **Ninguno** | Solo habla HTTP con la API |
 
 Los roles son objetos del clúster: se crean fuera de la migración (consola de Neon o `CREATE ROLE` por el administrador). La migración solo concede privilegios si se pasa `-x app_role=`. El rol de aplicación no puede `DELETE`, `TRUNCATE`, DDL ni reescribir eventos (verificado en `test_privileges.py`).
@@ -41,7 +43,7 @@ Los roles son objetos del clúster: se crean fuera de la migración (consola de 
 
 - UUID con `gen_random_uuid()` (núcleo de PostgreSQL ≥ 13, sin extensiones). TIMESTAMPTZ con reloj de la BD en todas las comparaciones.
 - **Pertenencia por constraint**: FK compuesta `jobs (assigned_worker_id, user_id) → workers (id, user_id)`; es imposible asignar un trabajo a un worker de otro usuario aunque falle el código.
-- `jobs_lease_coherent`: `RUNNING ⇔ worker + lease_token + lease_expires_at`; fuera de RUNNING no hay reserva (el último worker se conserva para trazabilidad). `jobs_completed_at_coherent`, `jobs_completed_has_result`, rangos de prioridad/intentos, formato de `idempotency_key` y listas permitidas de `type`, `status` (sin estados de fase 2) y capacidades (`<@ '["echo"]'`). Ampliar una lista = nueva revisión revisada.
+- `jobs_lease_coherent`: `RUNNING ⇔ worker + lease_token + lease_expires_at`; fuera de RUNNING no hay reserva (el último worker se conserva para trazabilidad). `jobs_completed_at_coherent`, `jobs_completed_has_result`, rangos de prioridad/intentos, formato de `idempotency_key` y listas permitidas de `type`, `status` y capacidades. Ampliar una lista = nueva revisión revisada.
 - `worker_tokens.token_hash` exige 64 hex (HMAC-SHA256): un token en claro no cabe por diseño.
 - `job_events` append-only: triggers rechazan `UPDATE`, `DELETE` y `TRUNCATE` (también al propietario); FK `ON DELETE RESTRICT` impide borrar trabajos con historial. `created_at = clock_timestamp()` preserva el orden real de varios eventos de una transacción.
 - **Retención**: no hay purga automática. Una política de retención será una revisión/mantenimiento explícito del migrador (que desactive el trigger dentro de su transacción), nunca un `DELETE` de la aplicación.
@@ -53,7 +55,8 @@ Los roles son objetos del clúster: se crean fuera de la migración (consola de 
 | `create` | `INSERT … ON CONFLICT ON CONSTRAINT jobs_user_idempotency_key DO NOTHING` + evento en el mismo CTE; si hay conflicto, lectura del original | 1 (2 en réplica) |
 | `claim` | CTE `SELECT … ORDER BY priority DESC, scheduled_at, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED` → `UPDATE … AND status='QUEUED'` → evento `claimed` | 1 |
 | `renew_lease` | `UPDATE` condicional (estado, worker, token, `lease_expires_at > now()`); sin evento | 1 |
-| `complete` | `UPDATE` condicional + evento `completed` en un CTE | 1 |
+| `complete` | `UPDATE` condicional + artefactos + evento (`completed` o `approval_requested`) en un CTE | 1 |
+| `decide` | Transacción: `SELECT … FOR UPDATE` → estado y SHA-256 → `approvals` + `UPDATE` + evento | 4 |
 | `fail` | Transacción: `SELECT … FOR UPDATE` con predicado de reserva → `resolve_failure()` → `UPDATE` + evento | 4 (BEGIN…COMMIT) |
 | `cancel` | Transacción: `SELECT … FOR UPDATE` por `(id, user_id)` → validación → `UPDATE` + evento | 4 |
 | `recover_expired` | Transacción: `SELECT … FOR UPDATE SKIP LOCKED LIMIT n` → `resolve_failure()` por fila → un `UPDATE … FROM unnest(...)` + eventos | 4 |

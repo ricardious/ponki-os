@@ -83,6 +83,8 @@ async def test_idempotent_create_returns_original(repos, user_id):
         JobStatus.COMPLETED: 0,
         JobStatus.FAILED: 0,
         JobStatus.CANCELLED: 0,
+        JobStatus.WAITING_APPROVAL: 0,
+        JobStatus.REJECTED: 0,
     }
 
 

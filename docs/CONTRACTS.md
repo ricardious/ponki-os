@@ -1,6 +1,6 @@
-# PonkiOS — Contratos de Foundation (v1)
+# PonkiOS — Contratos (API v1)
 
-**Estado:** contratos `0.1.2` congelados para la Fase 1. Cualquier cambio se solicita al coordinador y se versiona.
+**Estado:** contratos `0.2.0` (Fase 2, ADR-0010); requieren la migración `0002` aplicada **antes** de desplegar la API. Cualquier cambio se solicita al coordinador y se versiona.
 **Fuente de verdad ejecutable:** `packages/contracts/src/ponki_contracts/`. Este documento la resume; si difieren, manda el código y se corrige el documento.
 
 ## 1. Convenciones
@@ -27,6 +27,9 @@
 | POST | `/api/v1/jobs/{job_id}/complete` | lease_holder | `JobCompleteRequest` | `JobAck` 200 |
 | POST | `/api/v1/jobs/{job_id}/fail` | lease_holder | `JobFailRequest` | `JobAck` 200 |
 | POST | `/api/v1/jobs/{job_id}/cancel` | admin | `JobCancelRequest` (opcional) | `JobView` 200 |
+| GET | `/api/v1/jobs/{job_id}/artifacts` | admin | — | `ArtifactListResponse` 200 (solo metadatos) |
+| POST | `/api/v1/jobs/{job_id}/approve` | admin | `JobDecisionRequest` | `JobView` 200 |
+| POST | `/api/v1/jobs/{job_id}/reject` | admin | `JobDecisionRequest` | `JobView` 200 |
 
 `limit`: 1–100 (defecto 50). `cursor`: opaco, generado por el servidor (keyset sobre `created_at DESC, id`).
 
@@ -46,7 +49,7 @@
 | `IDEMPOTENCY_CONFLICT` | 409 | Clave repetida con petición distinta |
 | `INVALID_TRANSITION` | 409 | p. ej. cancelar un trabajo terminal |
 | `LEASE_LOST` | 409 | Reserva vencida, reemplazada, cancelada, finalizada o de otro worker |
-| `CONFLICT` | 409 | Otros conflictos de unicidad |
+| `CONFLICT` | 409 | Otros conflictos; aprobar una versión distinta del resultado |
 | `PAYLOAD_TOO_LARGE` | 413 | Cuerpo > 64 KiB |
 | `RATE_LIMITED` | 429 | Límite de peticiones (`Retry-After`) |
 | `INTERNAL_ERROR` | 500 | Error no previsto (sin trazas ni secretos en la respuesta) |
@@ -58,6 +61,8 @@
 - `priority` 0–100 (defecto 50, mayor primero), `max_attempts` 1–10 (defecto 3), `scheduled_at`/`deadline_at` opcionales (`deadline_at > scheduled_at`), `idempotency_key` `[A-Za-z0-9._:-]{1,128}`.
 - Estados, transiciones, reservas, reintentos e idempotencia: [ADR-0006](decisions/0006-job-lifecycle-leases-idempotency.md) y `ponki_contracts.lifecycle`.
 - `JobView` **nunca** incluye `lease_token`. `ClaimedJob.lease.token` solo se entrega al worker titular.
+- `JobType.AGENT_CODEX` y `AGENT_OPENCODE` → `AgentRunPayload{prompt, mode, timeout_seconds, requires_approval}` / `AgentRunResult{summary, duration_ms, usage, artifacts}`. No reintentables. Sin comandos, rutas, variables, flags ni modelo.
+- Aprobación: con `requires_approval` (defecto), `complete` deja el trabajo en `WAITING_APPROVAL`. El administrador decide enviando `subject_sha256` = `JobView.result_sha256`. Repetir la misma decisión es idempotente; la contraria devuelve `INVALID_TRANSITION`.
 
 ## 5. Workers
 
@@ -66,9 +71,9 @@
 
 ## 6. Persistencia (`apps/api/src/ponki_api/repositories/`)
 
-- `interfaces.py`: `ConnectionProvider`, `UserRepository`, `WorkerRepository`, `WorkerTokenRepository`, `JobRepository`, `JobEventRepository`, `HealthRepository`, `Repositories`, `RepositoryFactory`. Docstrings = requisitos SQL obligatorios.
+- `interfaces.py`: `ConnectionProvider`, `UserRepository`, `WorkerRepository`, `WorkerTokenRepository`, `JobRepository`, `JobEventRepository`, `ArtifactRepository`, `HealthRepository`, `Repositories`, `RepositoryFactory`. Docstrings = requisitos SQL obligatorios.
 - `records.py`: registros internos (pueden contener `lease_token`, nunca se serializan).
-- `errors.py`: `NotFoundError`, `IdempotencyConflictError`, `InvalidJobTransitionError`, `LeaseLostError(reason)`, `DatabaseUnavailableError`; cada uno lleva su `ErrorCode`.
+- `errors.py`: `NotFoundError`, `IdempotencyConflictError`, `InvalidJobTransitionError`, `LeaseLostError(reason)`, `ApprovalMismatchError`, `DatabaseUnavailableError`; cada uno lleva su `ErrorCode`.
 - Complementos al esquema de [DATABASE.md](DATABASE.md): `jobs.required_capabilities` es un array JSONB de strings comparado con `<@` contra las capacidades del worker; el evento terminal guarda `lease_token_sha256` en `metadata`.
 
 ## 7. Seguridad (`apps/api/src/ponki_api/security/tokens.py`)

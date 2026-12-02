@@ -13,7 +13,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | Migración 0002 en Neon y despliegue de la API 0.2.0 | Hechos el 2026-12-02 con autorización. La API 0.1.2 completó un `echo` sobre el esquema nuevo antes del despliegue; la 0.2.0 completó otro con `mi-pc` (`agent_codex`, `echo`). Sin ejecución de agentes en la nube |
 | Aislamiento y proxy de red con lista permitida | Implementado y verificado en la PC ([evidencia 0005](evidence/0005-agent-isolation.md)) |
 | Adaptadores Codex y OpenCode, artefactos y CLI | Implementados; binarios reales probados con un modelo falso ([evidencia 0006](evidence/0006-agent-adapters.md)) |
-| Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode: pendiente de elegir proveedor; requiere aviso previo |
+| Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode Go: otra igual. Escritura y tareas largas, sin probar con modelos reales |
 
 ## Estado por módulo (Fase 1)
 
@@ -58,8 +58,8 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ## Bloqueos y decisiones abiertas
 
-- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana. El Worker `ponki-api` de Cloudflare se eliminó el 2026-12-02 con autorización del propietario; la configuración de Hyperdrive sigue existiendo, sin uso.
-- **S2 — Privilegios de `ponki_app` en Neon:** tiene `DELETE` en las tablas de Fase 1 y escritura en `users` y `alembic_version`, por los privilegios por defecto de `app-grants.sql`; contradice el mínimo privilegio de `apps/api/migrations/README.md`. Las tablas de 0002 están bien. Migración 0003 preparada y probada; sin aplicar en Neon.
+- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana. El Worker `ponki-api` de Cloudflare se eliminó el 2026-12-02 con autorización del propietario, y la configuración de Hyperdrive también.
+- **S2 — Privilegios de `ponki_app` en Neon:** tiene `DELETE` en las tablas de Fase 1 y escritura en `users` y `alembic_version`, por los privilegios por defecto de `app-grants.sql`; contradice el mínimo privilegio de `apps/api/migrations/README.md`. Las tablas de 0002 están bien. **Resuelto:** migración 0003 aplicada en Neon el 2026-12-02; un `echo` en la nube se completó después.
 - **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
 - Cron Trigger para `recover_expired` (no bloquea la Fase 1).
 

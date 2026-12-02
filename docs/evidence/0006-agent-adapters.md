@@ -41,6 +41,19 @@ Una sola, autorizada por el propietario: API y PostgreSQL locales, sesión propi
 | Red | Suficiente con los destinos permitidos; `ab.chatgpt.com` rechazado sin afectar |
 | Sesión | Sin cambios; no hubo renovación de tokens |
 
+## Ejecución real de OpenCode
+
+Una sola, autorizada por el propietario, con el mismo entorno local y prompt. Modelo `opencode-go/deepseek-v4.1-flash`, único destino `opencode.ai`.
+
+| Dato | Valor |
+|---|---|
+| Resultado | `hola`; `WAITING_APPROVAL` al primer intento |
+| Duración | 4,6 s |
+| Tokens | 3 167 de entrada (1 792 en caché) y 4 de salida; coste informado 0,0002 USD |
+| Red | `registry.npmjs.org` rechazado sin afectar |
+
+OpenCode guarda Zen (`opencode`) y Go (`opencode-go`) como proveedores distintos. `agent status` comprueba ahora que exista sesión para el proveedor del modelo. En esta PC ambas entradas usan la misma clave. El resumen de esa ejecución informó 1 375 tokens de entrada: el adaptador no sumaba la caché; corregido después.
+
 ## Protección de la sesión
 
 Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se recupera ese archivo, si sigue siendo un JSON válido: nada más que escriba el agente persiste. Los valores de la sesión se eliminan del resumen antes de enviarlo a la API.
@@ -55,4 +68,4 @@ Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se re
 ## No verificado
 
 - Codex real en `workspace_write`, con una tarea larga o con renovación de tokens.
-- OpenCode con un modelo real y los destinos que necesita su proveedor.
+- OpenCode real en `workspace_write` o con otro proveedor.

@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-01), incluido guardar `prompt` y `summary` en Neon. Contratos 0.2.0, migración 0002, API y adaptadores implementados; falta la ejecución real.
+**Accepted** por el propietario (2026-12-01), incluido guardar `prompt` y `summary` en Neon. Contratos 0.2.0, migración 0002, API y adaptadores implementados; Codex ejecutado con un modelo real; falta OpenCode.
 
 ## Decisión
 

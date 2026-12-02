@@ -1,7 +1,7 @@
 # Evidencia 0006 — Adaptadores de Codex y OpenCode
 
 - Fecha: 2026-12-02. codex-cli 0.172.0 y OpenCode 1.19.6, binarios reales dentro del aislamiento ([0005](0005-agent-isolation.md)).
-- **Ningún modelo real ni credencial real.** Un servidor falso dentro del propio aislamiento respondía como modelo; los destinos externos estaban cerrados.
+- **Salvo la ejecución real indicada abajo, ningún modelo ni credencial real.** Un servidor falso dentro del propio aislamiento respondía como modelo; los destinos externos estaban cerrados.
 
 | Comprobación | Resultado |
 |---|---|
@@ -29,6 +29,18 @@ API (uvicorn, rol `ponki_app`), PostgreSQL 18 desechable con la migración 0002 
 | Cancelar en marcha | `CANCELLED`; el agente se detuvo 38 s después, en el siguiente heartbeat de la reserva |
 | Log del worker | Sin tokens ni prompts |
 
+## Ejecución real de Codex
+
+Una sola, autorizada por el propietario: API y PostgreSQL locales, sesión propia de PonkiOS, `read_only`, prompt «Responde únicamente: hola».
+
+| Dato | Valor |
+|---|---|
+| Resultado | `hola`; `WAITING_APPROVAL` al primer intento |
+| Duración | 4,1 s |
+| Tokens de entrada / salida | 11 496 / 5; casi toda la entrada son instrucciones propias de Codex |
+| Red | Suficiente con los destinos permitidos; `ab.chatgpt.com` rechazado sin afectar |
+| Sesión | Sin cambios; no hubo renovación de tokens |
+
 ## Protección de la sesión
 
 Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se recupera ese archivo, si sigue siendo un JSON válido: nada más que escriba el agente persiste. Los valores de la sesión se eliminan del resumen antes de enviarlo a la API.
@@ -42,4 +54,5 @@ Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se re
 
 ## No verificado
 
-- Ejecución con un modelo y una sesión reales, incluidos los destinos que necesita cada proveedor y la renovación de tokens.
+- Codex real en `workspace_write`, con una tarea larga o con renovación de tokens.
+- OpenCode con un modelo real y los destinos que necesita su proveedor.

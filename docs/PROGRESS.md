@@ -13,7 +13,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | Migración 0002 en Neon y despliegue de la API 0.2.0 | Pendiente de autorización; la migración va primero |
 | Aislamiento y proxy de red con lista permitida | Implementado y verificado en la PC ([evidencia 0005](evidence/0005-agent-isolation.md)) |
 | Adaptadores Codex y OpenCode, artefactos y CLI | Implementados; binarios reales probados con un modelo falso ([evidencia 0006](evidence/0006-agent-adapters.md)) |
-| Ejecución real con un modelo | Pendiente; requiere aviso previo (consume la suscripción) |
+| Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode: pendiente de elegir proveedor; requiere aviso previo |
 
 ## Estado por módulo (Fase 1)
 

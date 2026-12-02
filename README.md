@@ -8,7 +8,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 
 ## Estado
 
-**0.0.0 — Foundation en integración.** API FastAPI, persistencia PostgreSQL, worker local con CLI implementados y verificados en local, y CI definido (incluido el runtime de Cloudflare en workerd). Pendiente: validación en Cloudflare/Neon reales. Sin integraciones académicas todavía.
+**0.0.0 — Foundation integrada en `main`.** API FastAPI, persistencia PostgreSQL, worker local con CLI implementados y verificados en local, y CI definido (incluido el runtime de Cloudflare en workerd). Validado en Cloudflare y Neon reales; migración de la API a Vercel preparada, sin desplegar. Sin integraciones académicas todavía.
 
 ## Funcionalidades planificadas
 
@@ -24,8 +24,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 ```mermaid
 flowchart LR
     CLIENT[Dashboard / Mensajería] --> API[FastAPI]
-    API --> HD[Hyperdrive sin caché SQL]
-    HD --> PG[(PostgreSQL / Neon)]
+    API -->|TLS verificado| PG[(PostgreSQL / Neon)]
     PC[Worker local] -->|HTTPS| API
     PC --> AG[Codex / OpenCode / Playwright]
 ```
@@ -36,7 +35,7 @@ flowchart LR
 | Base de datos | PostgreSQL, Neon preferido |
 | Acceso | asyncpg |
 | Migraciones | Alembic |
-| Hosting API | Cloudflare Python Workers + Hyperdrive (pendiente de prueba) |
+| Hosting API | Vercel Functions (en transición desde Cloudflare Workers, [ADR-0008](docs/decisions/0008-vercel-hosting-and-eco-polling.md)) |
 | Worker | Python + HTTPX + asyncio |
 | CLI | Typer + Rich |
 | Frontend futuro | React + TypeScript + Vite + Tailwind |

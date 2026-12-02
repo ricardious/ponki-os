@@ -2,7 +2,7 @@
 
 ## Estado
 
-Accepted (Foundation) — validado en workerd local y en Cloudflare + Hyperdrive + Neon reales el 2026-12-01 ([evidencia 0002](../evidence/0002-cloud-validation.md)). Riesgo de CPU en plan Free: [ADR-0007](0007-workers-free-cpu-limit.md).
+Accepted (Foundation) — validado en workerd local y en Cloudflare + Hyperdrive + Neon reales el 2026-12-01 ([evidencia 0002](../evidence/0002-cloud-validation.md)). Riesgo de CPU en plan Free: [ADR-0007](0007-workers-free-cpu-limit.md). Hosting en transición a Vercel: [ADR-0008](0008-vercel-hosting-and-eco-polling.md).
 
 ## Contexto
 

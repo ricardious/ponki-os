@@ -30,7 +30,7 @@ Monorepo modular, Python como lenguaje principal, servicios gratuitos cuando sea
 | Base de datos | PostgreSQL, proveedor cloud preferido Neon |
 | Acceso a datos | asyncpg y repositorios SQL parametrizados |
 | Migraciones | Alembic, ejecutado en CPython convencional; SQLAlchemy solo como dependencia de migraciones si procede |
-| Cloud | Cloudflare Python Workers, Pywrangler, Hyperdrive sin caché SQL, Cron Triggers |
+| Cloud | Vercel Functions (ADR-0008); Cloudflare Python Workers + Hyperdrive sin caché SQL hasta validar Vercel |
 | Desarrollo local API | Uvicorn, PostgreSQL de desarrollo separado o Docker Compose opcional |
 | Frontend (futuro) | React, TypeScript, Vite, Tailwind CSS, TanStack Query; Cloudflare Pages o Static Assets |
 | Worker local | Python, uv, HTTPX, asyncio, Pydantic, Typer, Rich, Playwright (fase 3) |

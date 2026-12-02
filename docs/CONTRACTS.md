@@ -1,6 +1,6 @@
 # PonkiOS — Contratos de Foundation (v1)
 
-**Estado:** contratos `0.1.1` congelados para la Fase 1. Cualquier cambio se solicita al coordinador y se versiona.
+**Estado:** contratos `0.1.2` congelados para la Fase 1. Cualquier cambio se solicita al coordinador y se versiona.
 **Fuente de verdad ejecutable:** `packages/contracts/src/ponki_contracts/`. Este documento la resume; si difieren, manda el código y se corrige el documento.
 
 ## 1. Convenciones
@@ -61,7 +61,7 @@
 
 ## 5. Workers
 
-- Online = `last_heartbeat` dentro de 120 s (derivado, no almacenado).
+- Online = `last_heartbeat` dentro de 2100 s (derivado, no almacenado); cubre un intervalo de modo ahorro (`ECO_POLL_INTERVAL_SECONDS` = 1800 s, ADR-0008).
 - `WorkerHeartbeatResponse.poll_interval_seconds` (defecto 15, máx. 300) y `JobClaimResponse.retry_after_seconds` guían el polling; el worker añade backoff exponencial con jitter ante errores y nunca baja del valor indicado.
 
 ## 6. Persistencia (`apps/api/src/ponki_api/repositories/`)

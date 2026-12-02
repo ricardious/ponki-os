@@ -2,7 +2,7 @@
 
 Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador; `ROADMAP.md` refleja únicamente lo integrado en `main`.
 
-**Última revisión:** 2026-12-01 · `main` = `736bb39` (Foundation fusionada, PR #1). Ningún módulo 01–04 integrado aún.
+**Última revisión:** 2026-12-01 · `main` = `53aa74d` (Fase 1 integrada, PR #1–#3).
 
 ## Estado por módulo
 
@@ -13,7 +13,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | 02 PostgreSQL | `ricardious/feat/postgresql` | `f0927f1` | Aprobado por coordinador | ruff OK; 122 pruebas contra PostgreSQL 18 real; migración Alembic 0001 |
 | 03 Worker local | `ricardious/feat/local-worker` | `d659694` | Aprobado por coordinador | ruff OK; 137 pruebas; sin imports de `ponki_api`/asyncpg; credenciales 0600 |
 | 04 Infraestructura | `ricardious/feat/infrastructure` | `d83eb78` | Aprobado por coordinador | ruff OK; 14 pruebas; límites de dependencias OK; SHA de acciones verificados; CI aún no ejecutado en GitHub |
-| 05 Integración | `ricardious/feat/integration` | ver `git log` | Integrado; PR #2 con CI verde, pendiente de merge autorizado | 398 + 14 pruebas; E2E local y cloud |
+| 05 Integración | `ricardious/feat/integration` | ver `git log` | Integrado en `main` (PR #2) | 398 + 14 pruebas; E2E local y cloud |
 
 Los commits de 01–03 se reescribieron el 2026-12-01 para eliminar trailers `Co-Authored-By` (árbol idéntico verificado).
 
@@ -47,13 +47,14 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ## Bloqueos y decisiones abiertas
 
-- **D3 — Límite de CPU de Workers Free** ([ADR-0007](decisions/0007-workers-free-cpu-limit.md), propuesto): decidir entre mantener Free y medir, plan de pago, optimizar CPU u hosting ASGI alternativo.
-- **D1 — Merge a `main`** del PR de integración (tras CI verde), con autorización del propietario.
+- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): código y build verificados en local; falta la cuenta del propietario y su autorización para desplegar.
 - **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
 - Cron Trigger para `recover_expired` (no bloquea la Fase 1).
 
 ### Resueltos
 
+- ~~D3 — Límite de CPU de Workers Free~~: el propietario eligió Vercel (ADR-0008).
+- ~~D1 — Merge a `main`~~: PR #2 y #3 fusionados por el propietario el 2026-12-01.
 - ~~B4 — Push del CI bloqueado por scope `workflow`~~: el propietario renovó el token; PR #2 abierto con CI verde.
 - ~~B1 — ConnectionProvider y cableado~~: resuelto por Backend en `a1cc5d0`; verificado en CPython y workerd local.
 - ~~B2 — Infraestructura sin commit~~: resuelto en `d83eb78`.

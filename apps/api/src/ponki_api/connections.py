@@ -6,15 +6,21 @@
   ``asyncpg.connect`` per request to the Hyperdrive binding, always closed in ``finally``.
   Hyperdrive pools to the origin, so nothing is kept between requests (no global pool).
 
-Neither provider logs connection strings or credentials. Connection failures surface as
+* :class:`DirectConnectionProvider` — serverless CPython (Vercel, ADR-0008): one verified-TLS
+  connection per request. Instances can be frozen between requests while the database
+  suspends, so a pool would hand out dead connections.
+
+No provider logs connection strings or credentials. Connection failures surface as
 :class:`DatabaseUnavailableError` (HTTP 503).
 """
 
 import asyncio
 import logging
+import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 import asyncpg
 
@@ -136,6 +142,48 @@ class PoolConnectionProvider:
             yield
         finally:
             await self.close()
+
+
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+class DirectConnectionProvider:
+    """One connection per request, straight to PostgreSQL.
+
+    TLS with certificate and host name verification is enforced for every non-loopback host,
+    whatever ``sslmode`` the DSN carries: the traffic crosses the public internet.
+    """
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        connect: Connector | None = None,
+        connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    ) -> None:
+        host = urlsplit(dsn).hostname
+        if not host:
+            raise ValueError("database dsn must be a URL with a host")
+        self._dsn = dsn
+        self._connect = connect or _connect
+        self._timeout = connect_timeout
+        self._ssl: ssl.SSLContext | bool = (
+            False if host in _LOOPBACK_HOSTS else ssl.create_default_context()
+        )
+
+    def __repr__(self) -> str:  # never include the DSN
+        return "DirectConnectionProvider()"
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncIterator[Any]:
+        try:
+            conn = await self._connect(dsn=self._dsn, ssl=self._ssl, timeout=self._timeout)
+        except CONNECT_ERRORS as exc:
+            raise DatabaseUnavailableError(type(exc).__name__) from None
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 class HyperdriveConnectionProvider:

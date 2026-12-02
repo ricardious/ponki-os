@@ -1,0 +1,16 @@
+# Upload only what the API build needs (ADR-0008).
+.git
+.venv
+**/.venv
+**/.venv-workers
+**/.wrangler
+**/python_modules
+**/__pycache__
+.env
+.env.*
+**/.env
+**/.env.*
+**/.dev.vars*
+docs
+# Pyodide lockfile used only by pywrangler; Vercel must resolve from uv.lock.
+apps/api/pylock.toml

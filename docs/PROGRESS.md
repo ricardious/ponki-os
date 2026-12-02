@@ -47,7 +47,7 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ## Bloqueos y decisiones abiertas
 
-- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): código y build verificados en local; falta la cuenta del propietario y su autorización para desplegar.
+- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana y decidir la retirada de Cloudflare.
 - **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
 - Cron Trigger para `recover_expired` (no bloquea la Fase 1).
 

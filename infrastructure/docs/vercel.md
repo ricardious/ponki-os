@@ -1,4 +1,6 @@
-# Vercel — guía de despliegue (no ejecutada)
+# Vercel — guía de despliegue
+
+Ejecutada el 2026-12-02 ([evidencia 0003](../../docs/evidence/0003-vercel-validation.md)).
 
 Decisión: [ADR-0008](../../docs/decisions/0008-vercel-hosting-and-eco-polling.md). **Cada despliegue requiere autorización del propietario.**
 

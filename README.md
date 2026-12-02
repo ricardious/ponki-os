@@ -8,7 +8,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 
 ## Estado
 
-**0.0.0 — Foundation integrada en `main`.** API FastAPI, persistencia PostgreSQL, worker local con CLI implementados y verificados en local, y CI definido (incluido el runtime de Cloudflare en workerd). Validado en Cloudflare y Neon reales; migración de la API a Vercel preparada, sin desplegar. Sin integraciones académicas todavía.
+**0.0.0 — Foundation integrada en `main`.** API FastAPI, persistencia PostgreSQL, worker local con CLI implementados y verificados en local, y CI definido (incluido el runtime de Cloudflare en workerd). Validado en Cloudflare y Neon reales; API desplegada y validada también en Vercel. Sin integraciones académicas todavía.
 
 ## Funcionalidades planificadas
 

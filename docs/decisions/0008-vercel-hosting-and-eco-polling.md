@@ -38,7 +38,8 @@
 - `vercel build` (CLI 68.2.0) sin cuenta ni despliegue: correcto, Python 3.14. Instaló `ponki-api` y `ponki-contracts` y el `asyncpg` nativo.
 - Dependencias instaladas por ese build, servidas con uvicorn contra PostgreSQL 18 local: E2E HTTP 11/11.
 - Worker real: un trabajo creado en la misma PC se ejecutó sin agotar una espera de 60 s; `poke` verificado.
-- **Pendiente:** despliegue real, handler de Vercel, `.vercelignore`, TLS contra Neon, arranque en frío, CPU activa y CU-horas.
+- Despliegue real con Neon: E2E 11/11 en 5 de 5 ejecuciones y worker real ([evidencia 0003](../evidence/0003-vercel-validation.md)).
+- **Pendiente:** contenido de los logs de Vercel, arranque en frío tras inactividad, CPU activa y CU-horas.
 
 ## Referencias
 

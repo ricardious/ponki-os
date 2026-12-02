@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-01). Aislamiento aún sin implementar. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md).
+**Accepted** por el propietario (2026-12-01). Cadena y proxy implementados; adaptadores pendientes. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md) y [0005](../evidence/0005-agent-isolation.md).
 
 ## Contexto
 
@@ -12,7 +12,7 @@ Un agente ejecuta comandos elegidos por un modelo en la PC del propietario. Un d
 
 1. **Cadena por trabajo:** unidad transitoria de `systemd --user` (memoria, procesos y tiempo) → `pasta` estricto (red) → `bwrap` (archivos, entorno, PID) → agente. Si falta una pieza, el worker no anuncia la capacidad: no existe modo sin aislamiento.
 2. **Archivos:** `/usr` de solo lectura, `HOME` temporal y un `/workspace` nuevo por trabajo. Sin acceso al `HOME` real, repositorios, sockets ni credenciales de PonkiOS.
-3. **Red:** solo los destinos del proveedor del modelo, mediante un proxy local con lista permitida y sin ruta directa. La LAN y los servicios locales deben quedar inaccesibles. Es criterio de aceptación: con `pasta` solo, el router sigue alcanzable.
+3. **Red:** solo los destinos del proveedor del modelo, mediante un proxy local con lista permitida y sin ruta directa. La LAN y los servicios locales deben quedar inaccesibles. Es criterio de aceptación: con `pasta` solo, el router sigue alcanzable. Resuelto con `pasta --splice-only` y un único puerto, el del proxy.
 4. **Credenciales del agente:** una sesión propia para PonkiOS en un directorio separado, nunca `~/.codex` ni la configuración personal de OpenCode.
 5. **Codex:** `--sandbox read-only` o `workspace-write`, con red desactivada para los comandos del modelo, `--ephemeral` e `--ignore-user-config`.
 6. **OpenCode:** herramientas de shell y acceso externo denegados al principio; solo lectura y edición en `/workspace`. Nunca `--auto`.
@@ -32,4 +32,4 @@ Un agente ejecuta comandos elegidos por un modelo en la PC del propietario. Un d
 
 ## Validación pendiente
 
-Proxy con lista permitida, sesión separada y una ejecución real mínima por agente, **previo aviso al propietario por el consumo**.
+Sesión separada y una ejecución real mínima por agente, **previo aviso al propietario por el consumo**.

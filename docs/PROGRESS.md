@@ -9,9 +9,9 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | Parte | Estado |
 |---|---|
 | ADR-0009 y ADR-0010 | Aceptados por el propietario el 2026-12-01 |
-| Contratos 0.2.0, migración 0002, API de aprobación y artefactos | Implementados; 474 + 14 pruebas, 0 omitidas, con PostgreSQL 18 real |
+| Contratos 0.2.0, migración 0002, API de aprobación y artefactos | Implementados; suite completa 525 + 14 pruebas, 0 omitidas en la PC, con PostgreSQL 18 real |
 | Migración 0002 en Neon y despliegue de la API 0.2.0 | Pendiente de autorización; la migración va primero |
-| Aislamiento y proxy de red con lista permitida | Pendiente |
+| Aislamiento y proxy de red con lista permitida | Implementado y verificado en la PC ([evidencia 0005](evidence/0005-agent-isolation.md)); aún sin handlers que lo usen |
 | Adaptadores Codex y OpenCode, CLI | Pendiente |
 | Ejecución real con un modelo | Pendiente; requiere aviso previo (consume la suscripción) |
 

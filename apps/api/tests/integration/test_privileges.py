@@ -91,3 +91,46 @@ async def test_app_role_can_run_queue_but_not_ddl_or_deletes(app_role, pg_connec
     ):
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await conn.execute(stmt)
+
+
+async def test_0003_removes_inherited_default_privileges(
+    pg_url, pg_schema, alembic_run, pg_connect
+):
+    """Reproduces Neon: broad default privileges existed before the tables were created."""
+    role = f"ponki_app_{uuid.uuid4().hex[:10]}"
+    admin = await asyncpg.connect(pg_url)
+    try:
+        if not await admin.fetchval(
+            "SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user"
+        ):
+            pytest.skip("test user cannot create roles")
+        await admin.execute(f'CREATE ROLE "{role}" NOLOGIN')
+        await admin.execute(f'CREATE SCHEMA IF NOT EXISTS "{pg_schema}"')
+        await admin.execute(
+            f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{pg_schema}" GRANT ALL ON TABLES TO "{role}"'
+        )
+        await alembic_run("upgrade", "0002", f"app_role={role}")
+        conn = await pg_connect()
+        assert await conn.fetchval("SELECT has_table_privilege($1, 'jobs', 'DELETE')", role)
+        await alembic_run("upgrade", "head", f"app_role={role}")
+        await conn.execute("CREATE TABLE later (id int)")
+        rows = await conn.fetch(
+            "SELECT c.relname, string_agg(a.privilege_type, ',' ORDER BY a.privilege_type) "
+            "FROM pg_class c, aclexplode(c.relacl) a "
+            "WHERE c.relnamespace = $1::regnamespace AND a.grantee = $2::regrole GROUP BY 1",
+            f'"{pg_schema}"',
+            role,
+        )
+        assert dict(map(tuple, rows)) == {
+            "users": "SELECT",
+            "workers": "INSERT,SELECT,UPDATE",
+            "worker_tokens": "INSERT,SELECT,UPDATE",
+            "jobs": "INSERT,SELECT,UPDATE",
+            "job_events": "INSERT,SELECT",
+            "artifacts": "INSERT,SELECT",
+            "approvals": "INSERT,SELECT",
+        }
+    finally:
+        await admin.execute(f'DROP SCHEMA IF EXISTS "{pg_schema}" CASCADE')
+        await admin.execute(f'DROP ROLE IF EXISTS "{role}"')
+        await admin.close()

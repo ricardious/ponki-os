@@ -70,7 +70,7 @@ async def test_upgrade_from_empty_creates_schema(conn, migrated):
         )
     }
     assert indexes >= EXPECTED_INDEXES
-    assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0002"
+    assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0003"
 
 
 async def test_upgrade_is_reproducible_and_downgrade_is_guarded(conn, migrated, alembic_run):

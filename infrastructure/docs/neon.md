@@ -9,7 +9,7 @@ Un proyecto Neon Free con una base `ponki` y dos roles:
 | Rol | Privilegios | Lo usa | Conexión |
 |---|---|---|---|
 | `ponki_migrator` | Propietario de la base y del esquema `public` (DDL) | Alembic desde CPython (PC del propietario o job manual futuro) | Directa, TLS (`sslmode=require`) |
-| `ponki_app` | `CONNECT`, `USAGE` en `public`, DML (`SELECT/INSERT/UPDATE/DELETE`) | Hyperdrive → Worker; uvicorn en CPython | Directa (Hyperdrive hace el pooling), TLS |
+| `ponki_app` | `CONNECT`, `USAGE` en `public`, solo lo que conceden las migraciones por tabla (sin `DELETE`) | Hyperdrive → Worker; uvicorn en CPython | Directa (Hyperdrive hace el pooling), TLS |
 | `neondb_owner` (por defecto) | Administración | Solo tareas puntuales del propietario | Consola |
 
 El worker local **nunca** recibe credenciales de PostgreSQL (AGENTS.md, ADR-0001).
@@ -52,7 +52,7 @@ REVOKE ALL ON DATABASE ponki FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE ponki TO ponki_app;
 ```
 
-Las migraciones Alembic además aceptan `-x app_role=ponki_app` para conceder DML sobre las tablas que crean ([migrations.md](migrations.md)).
+Ejecutar **siempre** las migraciones con `-x app_role=ponki_app`: son las únicas que conceden privilegios sobre tablas ([migrations.md](migrations.md)).
 
 ## 4. Cadenas de conexión
 

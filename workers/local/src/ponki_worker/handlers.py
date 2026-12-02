@@ -20,6 +20,16 @@ class JobCancelledError(Exception):
     """Raised by :meth:`JobContext.checkpoint` when the job must stop cooperatively."""
 
 
+class HandlerFailedError(Exception):
+    """Expected failure with a code and a message that are safe to send to the API."""
+
+    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+
+
 @dataclass(slots=True)
 class JobContext:
     """Passed to handlers so they can stop cooperatively (cancel, lease loss, timeout)."""
@@ -47,6 +57,8 @@ class LocalHandler:
     job_type: JobType
     run: HandlerFunc
     timeout_seconds: float | None = None
+    # Limit taken from the validated payload; replaces the worker's default job timeout.
+    timeout_for: Callable[[Any], float] | None = None
 
 
 async def echo_handler(payload: EchoPayload, ctx: JobContext) -> EchoResult:
@@ -93,5 +105,5 @@ class HandlerRegistry:
 
 
 def default_registry() -> HandlerRegistry:
-    """Phase 1: echo only."""
+    """Echo only. Agents are added by ``ponki_worker.agents.build_registry``."""
     return HandlerRegistry([ECHO])

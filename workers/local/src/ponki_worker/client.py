@@ -18,12 +18,14 @@ from ponki_contracts import routes
 from ponki_contracts.auth import AUTH_HEADER, AUTH_SCHEME, REQUEST_ID_HEADER
 from ponki_contracts.errors import ErrorCode, ErrorResponse
 from ponki_contracts.jobs import (
+    ArtifactListResponse,
     JobAck,
     JobCancelRequest,
     JobClaimRequest,
     JobClaimResponse,
     JobCompleteRequest,
     JobCreateRequest,
+    JobDecisionRequest,
     JobFailRequest,
     JobHeartbeatRequest,
     JobHeartbeatResponse,
@@ -228,6 +230,17 @@ class PonkiClient:
             path_params={"job_id": job_id},
             body=JobCancelRequest(reason=reason),
         )
+
+    async def list_artifacts(self, job_id: UUID) -> ArtifactListResponse:
+        return await self._call(
+            routes.JOB_ARTIFACTS, ArtifactListResponse, path_params={"job_id": job_id}
+        )
+
+    async def decide_job(
+        self, job_id: UUID, request: JobDecisionRequest, *, approve: bool
+    ) -> JobView:
+        route = routes.JOB_APPROVE if approve else routes.JOB_REJECT
+        return await self._call(route, JobView, path_params={"job_id": job_id}, body=request)
 
     # ------------------------------------------------------------ worker
 

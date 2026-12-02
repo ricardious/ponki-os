@@ -20,6 +20,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from ponki_api.repositories.records import (
+    ArtifactRecord,
     CreateJobOutcome,
     FinishOutcome,
     JobEventRecord,
@@ -157,7 +158,11 @@ class JobRepository(Protocol):
     ) -> FinishOutcome:
         """RUNNING -> COMPLETED; clears lease, sets ``completed_at``; ``completed`` event
         storing ``lease_token_sha256`` in metadata. A repeat with the same lease token on an
-        already COMPLETED job returns ``replayed=True`` without modifying the row.
+        already finished job returns ``replayed=True`` without modifying the row.
+
+        If the stored payload has ``requires_approval = true`` the target is WAITING_APPROVAL
+        (``completed_at`` stays NULL, ``approval_requested`` event). ``result["artifacts"]``
+        is inserted into ``artifacts`` in the same statement.
         """
         ...
 
@@ -180,9 +185,26 @@ class JobRepository(Protocol):
         ...
 
     async def cancel(self, job_id: UUID, *, user_id: UUID, reason: str | None) -> JobRecord:
-        """QUEUED|RUNNING -> CANCELLED, lease invalidated, ``cancelled`` event.
+        """QUEUED|RUNNING|WAITING_APPROVAL -> CANCELLED, lease invalidated, ``cancelled`` event.
 
         Terminal job -> :class:`InvalidJobTransitionError`. Unknown/foreign -> NotFoundError.
+        """
+        ...
+
+    async def decide(
+        self,
+        job_id: UUID,
+        *,
+        user_id: UUID,
+        approved: bool,
+        subject_sha256: str,
+        note: str | None,
+    ) -> JobRecord:
+        """WAITING_APPROVAL -> COMPLETED | REJECTED plus one ``approvals`` row and its event.
+
+        ``subject_sha256`` must equal ``result_digest(result)``, else
+        :class:`ApprovalMismatchError`. The same decision on the same version is idempotent;
+        anything else outside WAITING_APPROVAL -> :class:`InvalidJobTransitionError`.
         """
         ...
 
@@ -196,6 +218,12 @@ class JobRepository(Protocol):
 
 class JobEventRepository(Protocol):
     async def list_for_job(self, job_id: UUID, *, user_id: UUID) -> Sequence[JobEventRecord]: ...
+
+
+class ArtifactRepository(Protocol):
+    async def list_for_job(self, job_id: UUID, *, user_id: UUID) -> Sequence[ArtifactRecord]:
+        """Ordered by name. Unknown or foreign job -> :class:`NotFoundError`."""
+        ...
 
 
 class HealthRepository(Protocol):
@@ -212,6 +240,7 @@ class Repositories(Protocol):
     worker_tokens: WorkerTokenRepository
     jobs: JobRepository
     job_events: JobEventRepository
+    artifacts: ArtifactRepository
     health: HealthRepository
 
 
@@ -222,6 +251,7 @@ class RepositoryFactory(Protocol):
 
 
 __all__ = [
+    "ArtifactRepository",
     "ConnectionProvider",
     "HealthRepository",
     "JobEventRepository",

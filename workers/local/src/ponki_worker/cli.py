@@ -8,11 +8,15 @@ history) and never stored. The worker token lives only in the credentials file w
 
 import asyncio
 import json
+import os
 import signal
+import subprocess
 import sys
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -27,17 +31,25 @@ from ponki_contracts.jobs import (
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_PRIORITY,
     MAX_LIST_LIMIT,
+    AgentMode,
+    ArtifactView,
     JobCreateRequest,
+    JobDecisionRequest,
     JobType,
     JobView,
 )
 from ponki_contracts.lifecycle import JobStatus
 from ponki_contracts.workers import WorkerRegisterRequest
 from ponki_worker import __version__
+from ponki_worker.agents import AgentPaths, agent_problems, build_registry
+from ponki_worker.agents.artifacts import verify
+from ponki_worker.agents.base import clean_text
+from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
+from ponki_worker.agents.registry import adapters
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
 from ponki_worker.errors import ApiError, ConfigurationError, PonkiError
-from ponki_worker.handlers import default_registry
+from ponki_worker.isolation import AllowlistProxy
 from ponki_worker.logs import LogFormat, configure_logging
 from ponki_worker.runtime import WorkerRuntime
 from ponki_worker.settings import (
@@ -59,7 +71,9 @@ app = typer.Typer(name="ponki", help="PonkiOS local worker and admin CLI.", no_a
 worker_app = typer.Typer(help="Register, run and inspect the local worker.", no_args_is_help=True)
 jobs_app = typer.Typer(help="Create and inspect jobs (admin).", no_args_is_help=True)
 app.add_typer(worker_app, name="worker")
+agent_app = typer.Typer(help="Set up and run isolated agents.", no_args_is_help=True)
 app.add_typer(jobs_app, name="jobs")
+app.add_typer(agent_app, name="agent")
 
 
 @dataclass
@@ -70,11 +84,16 @@ class CliState:
     allow_insecure_http: bool = False
     transport: httpx.AsyncBaseTransport | None = None
     store: CredentialStore | None = None
+    data_dir: Path | None = None
 
     def credential_store(self) -> CredentialStore:
         if self.store is None:
             self.store = CredentialStore()
         return self.store
+
+    def agent_paths(self) -> AgentPaths:
+        config_dir = self.credential_store().directory
+        return AgentPaths(config_dir, self.data_dir) if self.data_dir else AgentPaths(config_dir)
 
     def client(self, token: SecretStr | None, *, timeout: float = 10.0) -> PonkiClient:
         if self.api_url is None:  # set by the root callback
@@ -222,7 +241,7 @@ def worker_register(
     store = state.credential_store()
     if store.exists() and not force:
         raise _abort(f"credentials already exist at {store.path}; use --force to replace")
-    registry = default_registry()
+    registry = _run(lambda: build_registry(state.agent_paths()))
     try:
         fields: dict[str, Any] = {"name": name, "capabilities": registry.capabilities()}
         if token_ttl_days is not None:
@@ -302,7 +321,11 @@ def worker_start(
     async def go() -> None:
         async with state.client(creds.token, timeout=config.request_timeout_seconds) as client:
             runtime = WorkerRuntime(
-                client, creds, config=config, wake_file=WakeFile(state.credential_store().directory)
+                client,
+                creds,
+                registry=await build_registry(state.agent_paths(), wanted=creds.capabilities),
+                config=config,
+                wake_file=WakeFile(state.credential_store().directory),
             )
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -397,17 +420,16 @@ def _print_job(job: JobView, as_json: bool) -> None:
 def jobs_create(
     ctx: typer.Context,
     message: Annotated[str, typer.Option("--message", "-m", help="Echo message.")],
-    job_type: Annotated[JobType, typer.Option("--type", help="Job type.")] = JobType.ECHO,
     priority: Annotated[int, typer.Option(min=0, max=100)] = DEFAULT_PRIORITY,
     max_attempts: Annotated[int, typer.Option(min=1, max=10)] = DEFAULT_MAX_ATTEMPTS,
     idempotency_key: Annotated[str | None, typer.Option(help="Safe-retry key.")] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print raw JSON.")] = False,
 ) -> None:
-    """Create a job (Phase 1: echo only)."""
+    """Create an echo job. For agents use: ponki agent run."""
     state = _state(ctx)
     try:
         request = JobCreateRequest(
-            type=job_type,
+            type=JobType.ECHO,
             payload={"message": message},
             priority=priority,
             max_attempts=max_attempts,
@@ -415,6 +437,10 @@ def jobs_create(
         )
     except ValidationError as exc:
         raise _abort(f"invalid job: {exc.errors()[0]['msg']}") from None
+    _submit(state, request, as_json)
+
+
+def _submit(state: CliState, request: JobCreateRequest, as_json: bool) -> None:
     admin = _admin_token()
 
     async def go() -> JobView:
@@ -470,6 +496,179 @@ def jobs_show(
             return await client.get_job(job_id)
 
     _print_job(_run(go), as_json)
+
+
+@jobs_app.command("cancel")
+def jobs_cancel(
+    ctx: typer.Context,
+    job_id: Annotated[UUID, typer.Argument(help="Job UUID.")],
+    reason: Annotated[str | None, typer.Option(help="Recorded with the job.")] = None,
+) -> None:
+    """Cancel a queued, running or waiting job."""
+    state = _state(ctx)
+    admin = _admin_token()
+
+    async def go() -> JobView:
+        async with state.client(admin) as client:
+            return await client.cancel_job(job_id, reason)
+
+    console.print(f"Job {job_id}: {_run(go).status.value}")
+
+
+def _review(state: CliState, job: JobView, files: list[ArtifactView]) -> None:
+    """Show exactly what a decision covers. Everything here was produced by an agent."""
+    summary = (job.result or {}).get("summary") or json.dumps(job.result, ensure_ascii=False)
+    console.print(f"Job {job.id} · {job.type.value} · {job.status.value}")
+    console.print(clean_text(str(summary)), markup=False, highlight=False)
+    if not files:
+        return
+    directory = state.agent_paths().artifacts / str(job.id)
+    table = Table(title="Artifacts")
+    for col in ("Name", "Bytes", "SHA-256", "On this PC"):
+        table.add_column(col)
+    for item in files:
+        local = "ok" if verify(directory, item.name, item.sha256) else "MISSING OR CHANGED"
+        table.add_row(item.name, str(item.size_bytes), item.sha256[:16], local)
+    console.print(table, markup=False)
+    console.print(str(directory), markup=False)
+
+
+async def _load_review(
+    state: CliState, admin: SecretStr | None, job_id: UUID
+) -> tuple[JobView, list[ArtifactView]]:
+    async with state.client(admin) as client:
+        job = await client.get_job(job_id)
+        files = (await client.list_artifacts(job_id)).items
+    return job, files
+
+
+@jobs_app.command("artifacts")
+def jobs_artifacts(
+    ctx: typer.Context, job_id: Annotated[UUID, typer.Argument(help="Job UUID.")]
+) -> None:
+    """Show an agent's summary and files, checking the local copies."""
+    state = _state(ctx)
+    admin = _admin_token()
+    _review(state, *_run(lambda: _load_review(state, admin, job_id)))
+
+
+def _decide(ctx: typer.Context, job_id: UUID, note: str | None, *, approve: bool) -> None:
+    state = _state(ctx)
+    admin = _admin_token()
+    job, files = _run(lambda: _load_review(state, admin, job_id))
+    if job.status is not JobStatus.WAITING_APPROVAL or job.result_sha256 is None:
+        raise _abort(f"job is {job.status.value}, not waiting for approval")
+    _review(state, job, files)
+    if not typer.confirm("Approve this result?" if approve else "Reject this result?"):
+        raise typer.Exit(1)
+    # Bound to the version just shown: if it changed meanwhile the API answers 409.
+    request = JobDecisionRequest(subject_sha256=job.result_sha256, note=note)
+
+    async def go() -> JobView:
+        async with state.client(admin) as client:
+            return await client.decide_job(job_id, request, approve=approve)
+
+    console.print(f"Job {job_id}: {_run(go).status.value}")
+
+
+Note = Annotated[str | None, typer.Option(help="Recorded with the decision.")]
+
+
+@jobs_app.command("approve")
+def jobs_approve(
+    ctx: typer.Context,
+    job_id: Annotated[UUID, typer.Argument(help="Job UUID.")],
+    note: Note = None,
+) -> None:
+    """Review and approve an agent's result."""
+    _decide(ctx, job_id, note, approve=True)
+
+
+@jobs_app.command("reject")
+def jobs_reject(
+    ctx: typer.Context,
+    job_id: Annotated[UUID, typer.Argument(help="Job UUID.")],
+    note: Note = None,
+) -> None:
+    """Review and reject an agent's result."""
+    _decide(ctx, job_id, note, approve=False)
+
+
+# ---------------------------------------------------------------- ponki agent ...
+
+
+class AgentName(StrEnum):
+    CODEX = "codex"
+    OPENCODE = "opencode"
+
+
+@agent_app.command("status")
+def agent_status(ctx: typer.Context) -> None:
+    """Whether each agent can run on this PC. Never calls a model."""
+    state = _state(ctx)
+    for name, problem in _run(lambda: agent_problems(state.agent_paths())).items():
+        console.print(f"{name}: {problem or 'ready'}", markup=False)
+
+
+@agent_app.command("login")
+def agent_login(ctx: typer.Context, name: AgentName) -> None:
+    """Open a session used only by PonkiOS (your personal one is not touched)."""
+    adapter = next(a for a in adapters(_state(ctx).agent_paths()) if a.name == name.value)
+    argv, extra = adapter.login_command()
+    try:
+        done = subprocess.run(argv, env=os.environ | extra, check=False)  # noqa: S603
+    except OSError:
+        raise _abort(f"{name.value} is not installed") from None
+    if done.returncode != 0 or not adapter.auth_file.exists():
+        raise _abort("login did not finish")
+    adapter.auth_file.chmod(0o600)
+    console.print(f"[green]✓[/] {name.value} session saved for PonkiOS.")
+
+
+@agent_app.command("configure-opencode")
+def agent_configure_opencode(
+    ctx: typer.Context,
+    model: Annotated[str, typer.Option(help="provider/model, as in: opencode models")],
+    host: Annotated[list[str], typer.Option(help="Provider API host allowed. Repeatable.")],
+) -> None:
+    """Choose OpenCode's model and the only hosts it may reach."""
+    try:
+        settings = OpenCodeSettings(model=model, allowed_hosts=frozenset(host))
+        AllowlistProxy(settings.allowed_hosts)  # same validation as at run time
+    except ValueError:
+        raise _abort("use provider/model and exact host names such as api.example.com") from None
+    OpenCodeAdapter(_state(ctx).agent_paths()).save_settings(settings)
+    console.print("[green]✓[/] OpenCode settings saved.")
+
+
+@agent_app.command("run")
+def agent_run(
+    ctx: typer.Context,
+    name: AgentName,
+    prompt: Annotated[str, typer.Option("--prompt", "-p", help="Use - to read stdin.")],
+    write: Annotated[
+        bool, typer.Option("--write", help="Let it create files in an empty workspace.")
+    ] = False,
+    timeout: Annotated[int, typer.Option(min=60, max=3600, help="Seconds.")] = 900,
+    approval: Annotated[
+        bool, typer.Option("--approval/--no-approval", help="Wait for your decision at the end.")
+    ] = True,
+    as_json: Annotated[bool, typer.Option("--json", help="Print raw JSON.")] = False,
+) -> None:
+    """Queue an agent job. It uses your subscription; the prompt is stored by the API."""
+    try:
+        request = JobCreateRequest(
+            type=JobType(f"agent_{name.value}"),
+            payload={
+                "prompt": sys.stdin.read() if prompt == "-" else prompt,
+                "mode": (AgentMode.WORKSPACE_WRITE if write else AgentMode.READ_ONLY).value,
+                "timeout_seconds": timeout,
+                "requires_approval": approval,
+            },
+        )
+    except ValidationError as exc:
+        raise _abort(f"invalid job: {exc.errors()[0]['msg'].splitlines()[0]}") from None
+    _submit(_state(ctx), request, as_json)
 
 
 if __name__ == "__main__":  # pragma: no cover

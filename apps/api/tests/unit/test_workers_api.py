@@ -104,7 +104,15 @@ def test_status_reports_counts(client, admin, worker, create_echo):
     assert body["database"] == "ok"
     assert body["workers_online"] == 1
     assert body["jobs_by_status"]["QUEUED"] == 1
-    assert set(body["jobs_by_status"]) == {"QUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"}
+    assert set(body["jobs_by_status"]) == {
+        "QUEUED",
+        "RUNNING",
+        "WAITING_APPROVAL",
+        "COMPLETED",
+        "REJECTED",
+        "FAILED",
+        "CANCELLED",
+    }
     assert body["api_version"] == "v1"
 
 

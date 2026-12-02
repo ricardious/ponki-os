@@ -22,6 +22,9 @@ def test_route_table_matches_spec():
         ("POST", "/api/v1/jobs/{job_id}/complete"): Access.LEASE_HOLDER,
         ("POST", "/api/v1/jobs/{job_id}/fail"): Access.LEASE_HOLDER,
         ("POST", "/api/v1/jobs/{job_id}/cancel"): Access.ADMIN,
+        ("GET", "/api/v1/jobs/{job_id}/artifacts"): Access.ADMIN,
+        ("POST", "/api/v1/jobs/{job_id}/approve"): Access.ADMIN,
+        ("POST", "/api/v1/jobs/{job_id}/reject"): Access.ADMIN,
     }
     assert {(r.method, r.path): r.access for r in ROUTES} == expected
     assert len({r.name for r in ROUTES}) == len(ROUTES)

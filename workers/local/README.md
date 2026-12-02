@@ -76,3 +76,21 @@ uv run pytest workers/local
 ```
 
 Usan una API falsa en memoria (`tests/conftest.py`) sobre `httpx.MockTransport` que implementa las rutas de `ponki_contracts.routes`, la matriz de autorización, reservas con razones de `LEASE_LOST`, réplicas idempotentes e inyección de fallos (5xx, 429, errores de conexión). No requieren red, backend ni PostgreSQL.
+
+## Agentes (Fase 2)
+
+Solo Linux con `systemd` de usuario, `pasta` y `bwrap`. Sin aislamiento o sin sesión propia, el worker no ofrece el agente.
+
+```bash
+uv run ponki agent login codex                 # sesión separada de ~/.codex
+uv run ponki agent configure-opencode --model proveedor/modelo --host api.proveedor.com
+uv run ponki agent login opencode
+uv run ponki agent status                      # no llama a ningún modelo
+uv run ponki worker register --name mi-pc --force   # concede las capacidades de los agentes listos
+
+uv run ponki agent run codex -p "..."          # consume tu suscripción; el prompt se guarda en Neon
+uv run ponki jobs artifacts <job_id>
+uv run ponki jobs approve <job_id>             # o reject / cancel
+```
+
+Requiere una API con contratos 0.2.0 y la migración 0002. Sesiones en `~/.config/ponki/agents/`; artefactos y logs en `~/.local/share/ponki/` (`PONKI_DATA_DIR` lo cambia). Límites en la [evidencia 0006](../../docs/evidence/0006-agent-adapters.md).

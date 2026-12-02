@@ -135,7 +135,7 @@ Versionar contratos, documentar errores HTTP, autenticación y transiciones. La 
 
 Consultar `DATABASE.md` para esquema, constraints, índices y transacciones. Usar UUID, JSONB, TIMESTAMPTZ, claves únicas, SQL parametrizado y migraciones Alembic. PostgreSQL será también la cola persistente; usar transacciones y `FOR UPDATE SKIP LOCKED` para adquirir trabajos. Deshabilitar caché de Hyperdrive en el binding operacional. No usar bloqueos en memoria como coordinación distribuida.
 
-Estados MVP: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`. Los trabajos programados pueden permanecer `QUEUED` con `scheduled_at` futuro. Reservar `WAITING_APPROVAL`, `APPROVED`, `REJECTED` para fase 2, con transiciones explícitas. No duplicar `PENDING` y `QUEUED` sin una razón documentada.
+Estados MVP: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`. Los trabajos programados pueden permanecer `QUEUED` con `scheduled_at` futuro. La fase 2 añade `WAITING_APPROVAL` y `REJECTED` (ADR-0010); aprobar lleva a `COMPLETED`, sin estado `APPROVED`. No duplicar `PENDING` y `QUEUED` sin una razón documentada.
 
 Reservas con token y vencimiento, heartbeat, reintentos limitados, idempotencia, recuperación de trabajos abandonados, cancelación y auditoría. La cola ofrece ejecución al menos una vez; no afirmar exactly-once. Rechazar resultados de reservas vencidas o reemplazadas. No reintentar automáticamente acciones externas irreversibles sin reconciliar el estado real.
 

@@ -10,12 +10,14 @@ from ponki_api.services import jobs as service
 from ponki_contracts.jobs import (
     DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
+    ArtifactListResponse,
     JobAck,
     JobCancelRequest,
     JobClaimRequest,
     JobClaimResponse,
     JobCompleteRequest,
     JobCreateRequest,
+    JobDecisionRequest,
     JobFailRequest,
     JobHeartbeatRequest,
     JobHeartbeatResponse,
@@ -24,6 +26,8 @@ from ponki_contracts.jobs import (
 )
 from ponki_contracts.lifecycle import JobStatus
 from ponki_contracts.routes import (
+    JOB_APPROVE,
+    JOB_ARTIFACTS,
     JOB_CANCEL,
     JOB_CLAIM,
     JOB_COMPLETE,
@@ -32,6 +36,7 @@ from ponki_contracts.routes import (
     JOB_GET,
     JOB_HEARTBEAT,
     JOB_LIST,
+    JOB_REJECT,
 )
 
 router = APIRouter(tags=["jobs"])
@@ -132,7 +137,7 @@ async def fail_job(job_id: UUID, body: JobFailRequest, worker: LeaseHolder, repo
 @router.post(
     JOB_CANCEL.path,
     response_model=JobView,
-    summary="Cancel a queued or running job (admin)",
+    summary="Cancel a queued, running or waiting job (admin)",
     responses=errors(*AUTHED, 404, 409, 413),
 )
 async def cancel_job(
@@ -142,3 +147,39 @@ async def cancel_job(
     body: Annotated[JobCancelRequest | None, Body()] = None,
 ) -> JobView:
     return await service.cancel_job(repos, user_id=admin.user_id, job_id=job_id, request=body)
+
+
+@router.get(
+    JOB_ARTIFACTS.path,
+    response_model=ArtifactListResponse,
+    summary="List a job's artifact metadata (admin). Files stay on the worker.",
+    responses=errors(*AUTHED, 404),
+)
+async def list_artifacts(job_id: UUID, admin: Admin, repos: Repos) -> ArtifactListResponse:
+    return await service.list_artifacts(repos, user_id=admin.user_id, job_id=job_id)
+
+
+@router.post(
+    JOB_APPROVE.path,
+    response_model=JobView,
+    summary="Approve the exact result version reviewed (admin)",
+    responses=errors(*AUTHED, 404, 409, 413),
+)
+async def approve_job(
+    job_id: UUID, body: JobDecisionRequest, admin: Admin, repos: Repos
+) -> JobView:
+    return await service.decide_job(
+        repos, user_id=admin.user_id, job_id=job_id, approved=True, request=body
+    )
+
+
+@router.post(
+    JOB_REJECT.path,
+    response_model=JobView,
+    summary="Reject the exact result version reviewed (admin)",
+    responses=errors(*AUTHED, 404, 409, 413),
+)
+async def reject_job(job_id: UUID, body: JobDecisionRequest, admin: Admin, repos: Repos) -> JobView:
+    return await service.decide_job(
+        repos, user_id=admin.user_id, job_id=job_id, approved=False, request=body
+    )

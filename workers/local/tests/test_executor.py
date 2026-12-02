@@ -10,7 +10,13 @@ from ponki_contracts.jobs import EchoPayload, EchoResult, JobClaimRequest, JobTy
 from ponki_contracts.lifecycle import JobStatus
 from ponki_worker.client import PonkiClient
 from ponki_worker.executor import JobExecutor, Outcome
-from ponki_worker.handlers import HandlerRegistry, JobContext, LocalHandler, default_registry
+from ponki_worker.handlers import (
+    HandlerFailedError,
+    HandlerRegistry,
+    JobContext,
+    LocalHandler,
+    default_registry,
+)
 
 
 @pytest.fixture
@@ -229,3 +235,27 @@ async def test_shutdown_releases_job_for_retry(api, client, fast_config):
         await task
     assert api.jobs[job_id].error["code"] == "worker_shutdown"
     assert api.jobs[job_id].status == "QUEUED"
+
+
+async def test_coded_handler_failure_is_reported_as_is(api, client, fast_config):
+    async def failing(payload, ctx):
+        raise HandlerFailedError("agent_failed", "safe text")
+
+    job_id = api.add_job()
+    job, st = await claim(client)
+    outcome = await JobExecutor(client, registry_with(failing), fast_config).execute(job, st)
+    assert outcome.error_code == "agent_failed"
+    assert api.jobs[job_id].error == {
+        "code": "agent_failed",
+        "message": "safe text",
+        "retryable": False,
+    }
+
+
+async def test_payload_timeout_replaces_the_worker_default(api, client, fast_config):
+    api.add_job()
+    job, st = await claim(client)
+    config = replace(fast_config, job_timeout_seconds=0.02)
+    handler = LocalHandler(JobType.ECHO, slow_echo(0.1), timeout_for=lambda payload: 5.0)
+    outcome = await JobExecutor(client, HandlerRegistry([handler]), config).execute(job, st)
+    assert outcome.outcome is Outcome.COMPLETED

@@ -44,7 +44,13 @@ from ponki_worker.errors import (
     UnsupportedClaimedJobError,
     is_retryable,
 )
-from ponki_worker.handlers import HandlerRegistry, JobCancelledError, JobContext, LocalHandler
+from ponki_worker.handlers import (
+    HandlerFailedError,
+    HandlerRegistry,
+    JobCancelledError,
+    JobContext,
+    LocalHandler,
+)
 from ponki_worker.logs import log_event
 from ponki_worker.settings import WorkerConfig
 
@@ -173,7 +179,7 @@ class JobExecutor:
                 _error("invalid_payload", f"payload failed validation: {fields}", retryable=False),
             )
 
-        timeout = self._timeout_for(handler, job, server_time)
+        timeout = self._timeout_for(handler, payload, job, server_time)
         if timeout <= 0:
             return await self._fail(
                 job.id,
@@ -197,11 +203,16 @@ class JobExecutor:
 
     # ------------------------------------------------------------ execution
 
-    def _timeout_for(self, handler: LocalHandler, job: ClaimedJob, server_time: datetime) -> float:
-        limit = min(
-            handler.timeout_seconds or self._config.job_timeout_seconds,
-            self._config.job_timeout_seconds,
-        )
+    def _timeout_for(
+        self, handler: LocalHandler, payload: Any, job: ClaimedJob, server_time: datetime
+    ) -> float:
+        if handler.timeout_for is not None:
+            limit = handler.timeout_for(payload)
+        else:
+            limit = min(
+                handler.timeout_seconds or self._config.job_timeout_seconds,
+                self._config.job_timeout_seconds,
+            )
         if job.deadline_at is not None:
             limit = min(limit, (job.deadline_at - server_time).total_seconds())
         return limit
@@ -243,6 +254,17 @@ class JobExecutor:
             if isinstance(exc, JobCancelledError):
                 lease.mark_lost("cancelled_locally")
                 return self._abandoned(job.id, lease)
+            if isinstance(exc, HandlerFailedError):
+                log_event(
+                    logger,
+                    logging.WARNING,
+                    "job.handler_failed",
+                    job_id=str(job.id),
+                    code=exc.code,
+                )
+                return await self._fail(
+                    job.id, lease, _error(exc.code, exc.message, retryable=exc.retryable)
+                )
             if exc is not None:
                 log_event(
                     logger,

@@ -18,10 +18,11 @@ from ponki_api.errors import ApiError, validation_details
 from ponki_api.repositories.interfaces import Repositories
 from ponki_api.repositories.records import FinishOutcome, JobRecord, NewJob, WorkerIdentity
 from ponki_api.services import mappers
-from ponki_api.services.mappers import job_view
+from ponki_api.services.mappers import artifact_view, job_view
 from ponki_contracts.errors import ErrorCode
 from ponki_contracts.jobs import (
     JOB_HANDLERS,
+    ArtifactListResponse,
     ClaimedJob,
     JobAck,
     JobCancelRequest,
@@ -29,6 +30,7 @@ from ponki_contracts.jobs import (
     JobClaimResponse,
     JobCompleteRequest,
     JobCreateRequest,
+    JobDecisionRequest,
     JobFailRequest,
     JobHeartbeatRequest,
     JobHeartbeatResponse,
@@ -97,6 +99,31 @@ async def cancel_job(
 ) -> JobView:
     reason = request.reason if request is not None else None
     return job_view(await repos.jobs.cancel(job_id, user_id=user_id, reason=reason))
+
+
+async def decide_job(
+    repos: Repositories,
+    *,
+    user_id: UUID,
+    job_id: UUID,
+    approved: bool,
+    request: JobDecisionRequest,
+) -> JobView:
+    record = await repos.jobs.decide(
+        job_id,
+        user_id=user_id,
+        approved=approved,
+        subject_sha256=request.subject_sha256,
+        note=request.note,
+    )
+    return job_view(record)
+
+
+async def list_artifacts(
+    repos: Repositories, *, user_id: UUID, job_id: UUID
+) -> ArtifactListResponse:
+    records = await repos.artifacts.list_for_job(job_id, user_id=user_id)
+    return ArtifactListResponse(items=[artifact_view(r) for r in records])
 
 
 # ---------------------------------------------------------------- worker

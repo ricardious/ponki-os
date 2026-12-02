@@ -1,6 +1,6 @@
 # PonkiOS — Database Specification
 
-**Estado:** diseño aceptado para Fase 1; sin migraciones implementadas. Primitivas de cola validadas con PostgreSQL 18 real ([evidencia 0001](evidence/0001-runtime-feasibility.md)). Interfaces de repositorio en `apps/api/src/ponki_api/repositories/interfaces.py`; contratos en [CONTRACTS.md](CONTRACTS.md).
+**Estado:** migración `0001` (Fase 1) aplicada en Neon; `0002` (Fase 2) implementada y probada, **sin aplicar en Neon**. Primitivas de cola validadas con PostgreSQL 18 real ([evidencia 0001](evidence/0001-runtime-feasibility.md)). Interfaces de repositorio en `apps/api/src/ponki_api/repositories/interfaces.py`; contratos en [CONTRACTS.md](CONTRACTS.md).
 
 ## Motor y acceso
 
@@ -101,7 +101,14 @@ Eventos append-only para transiciones y auditoría. Escribirlos en la misma tran
 - Reserva por defecto 120 s, heartbeat recomendado 40 s; reintento `min(30 s · 2^(attempts-1), 15 min)`.
 - El evento terminal guarda `lease_token_sha256` en `metadata` para finalizaciones idempotentes; el token en claro no sale de `jobs.lease_token`.
 - `worker_tokens.token_hash` = HMAC-SHA256 hex con `PONKI_TOKEN_PEPPER` (ADR-0005).
-- Sin estados de aprobación en el CHECK de Fase 1.
+- Sin estados de aprobación en el CHECK de Fase 1 (`0001`); los añade `0002`.
+
+## Tablas de Fase 2 (ADR-0010, migración `0002`)
+
+- `artifacts`: metadatos por trabajo (`name` relativo, `media_type`, `size_bytes`, `sha256`), únicos por `(job_id, name)`. El archivo permanece en la PC del worker.
+- `approvals`: una decisión por trabajo, ligada al SHA-256 del resultado revisado.
+- Ambas son de solo inserción: triggers rechazan UPDATE, DELETE y TRUNCATE, y `ponki_app` solo recibe SELECT e INSERT.
+- `jobs.status` admite `WAITING_APPROVAL` (con resultado, sin reserva) y `REJECTED` (terminal). Finalizar e insertar artefactos ocurre en una sola sentencia.
 
 ## Índices iniciales propuestos
 
@@ -113,7 +120,7 @@ Eventos append-only para transiciones y auditoría. Escribirlos en la misma tran
 
 ## Cola transaccional
 
-Estados MVP: QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED. Las aprobaciones se añaden en fase 2.
+Estados MVP: QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED. La fase 2 añade WAITING_APPROVAL y REJECTED.
 
 1. Crear trabajo QUEUED; la clave de idempotencia se limita al usuario. Si se repite con un payload diferente, devolver conflicto; si coincide, devolver el trabajo original.
 2. Adquirir dentro de una transacción: seleccionar candidato del usuario, con capacidades compatibles y plazo válido, `scheduled_at <= now()`, intentos disponibles, ordenar por prioridad y antigüedad y bloquear con `FOR UPDATE SKIP LOCKED`. Actualizar a RUNNING, incrementar attempts, asignar worker, token nuevo y vencimiento; registrar evento; commit. Nunca separar selección y actualización en conexiones distintas.
@@ -126,7 +133,7 @@ No prometer exactly-once: la reserva evita adquisiciones vigentes simultáneas, 
 
 ## Módulos posteriores
 
-- Fase 2: agents, artifacts, approvals.
+- Fase 2: `artifacts` y `approvals` (en `0002`); `agents` se pospone hasta que haya configuración que guardar.
 - Fase 3: courses, assignments, grades, materials, integrations.
 - Fase 4: notifications, conversations, messages.
 - Fase 5: lectures, transcripts, knowledge_entries; evaluar pgvector después de justificar búsqueda semántica.

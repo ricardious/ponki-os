@@ -108,6 +108,31 @@ JOB_CANCEL = Route(
     jobs.JobView,
 )
 
+JOB_ARTIFACTS = Route(
+    "job_artifacts",
+    "GET",
+    f"{API_PREFIX}/jobs/{{job_id}}/artifacts",
+    Access.ADMIN,
+    None,
+    jobs.ArtifactListResponse,
+)
+JOB_APPROVE = Route(
+    "job_approve",
+    "POST",
+    f"{API_PREFIX}/jobs/{{job_id}}/approve",
+    Access.ADMIN,
+    jobs.JobDecisionRequest,
+    jobs.JobView,
+)
+JOB_REJECT = Route(
+    "job_reject",
+    "POST",
+    f"{API_PREFIX}/jobs/{{job_id}}/reject",
+    Access.ADMIN,
+    jobs.JobDecisionRequest,
+    jobs.JobView,
+)
+
 ROUTES: tuple[Route, ...] = (
     HEALTH,
     STATUS,
@@ -122,4 +147,7 @@ ROUTES: tuple[Route, ...] = (
     JOB_COMPLETE,
     JOB_FAIL,
     JOB_CANCEL,
+    JOB_ARTIFACTS,
+    JOB_APPROVE,
+    JOB_REJECT,
 )

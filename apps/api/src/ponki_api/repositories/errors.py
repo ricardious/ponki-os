@@ -34,6 +34,12 @@ class InvalidJobTransitionError(RepositoryError):
         self.trigger = trigger
 
 
+class ApprovalMismatchError(RepositoryError):
+    """The decision refers to a different version of the result than the stored one."""
+
+    code = ErrorCode.CONFLICT
+
+
 class LeaseLostError(RepositoryError):
     code = ErrorCode.LEASE_LOST
 

@@ -7,6 +7,7 @@ Implementa [DATABASE.md](../../../docs/DATABASE.md), [ADR-0005](../../../docs/de
 | `apps/api/alembic.ini`, `migrations/env.py` | Alembic asíncrono (SQLAlchemy solo como transporte; conexión creada por `asyncpg.connect`). |
 | `migrations/versions/0001_initial_schema.py` | `users`, `workers`, `worker_tokens`, `jobs`, `job_events`, CHECKs, índices, trigger append-only, GRANTs opcionales. |
 | `migrations/versions/0002_agent_jobs.py` | Tipos, capacidades y estados de Fase 2; `artifacts` y `approvals` de solo inserción. |
+| `migrations/versions/0003_app_role_privileges.py` | Reduce los privilegios de `ponki_app` a la lista exacta por tabla. |
 | `src/ponki_api/repositories/postgres/` | Implementación asyncpg de todos los Protocols (`PostgresRepositories`, `PostgresRepositoryFactory`). |
 | `tests/integration/` | Pruebas con PostgreSQL real (marcador `postgres`). |
 

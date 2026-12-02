@@ -14,6 +14,8 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0006](0006-job-lifecycle-leases-idempotency.md) | Ciclo de vida, reservas, reintentos, idempotencia y errores | Aceptada |
 | [0007](0007-workers-free-cpu-limit.md) | Límite de CPU de Workers Free para el API Python | Reemplazada por 0008 |
 | [0008](0008-vercel-hosting-and-eco-polling.md) | Hosting en Vercel y modo ahorro del worker | Aceptada |
+| [0009](0009-agent-isolation.md) | Aislamiento de agentes en el worker local | **Propuesta — decide el propietario** |
+| [0010](0010-agent-jobs-approvals-artifacts.md) | Trabajos de agente, artefactos y aprobación humana | **Propuesta — decide el propietario** |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

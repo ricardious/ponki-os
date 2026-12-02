@@ -9,7 +9,7 @@ Antes de trabajar, lee `docs/PROJECT_SPEC.md`, `docs/ROADMAP.md`, `docs/DATABASE
 - Python, FastAPI, Pydantic, uv, Ruff y Pytest.
 - PostgreSQL como motor único; Neon como proveedor preferido.
 - asyncpg y repositorios SQL parametrizados; Alembic para migraciones desde CPython convencional.
-- Cloudflare Python Workers, Pywrangler y Hyperdrive sin caché SQL, pendientes de prueba de viabilidad. No usar SQLAlchemy asíncrono en este runtime.
+- API en Vercel Functions con una conexión asyncpg por petición (ADR-0008). Cloudflare Workers + Hyperdrive sin caché SQL se conserva hasta validar Vercel. No usar SQLAlchemy asíncrono en el runtime de la API.
 - Worker local: Python, HTTPX, asyncio, Typer y Rich; Playwright, Codex y OpenCode en fases posteriores.
 - Frontend futuro: React, TypeScript, Vite, Tailwind y TanStack Query.
 - GitHub Actions para CI. Evitar Redis, servicios de pago y dependencias innecesarias.

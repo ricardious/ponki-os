@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Proposed** — requiere decisión del propietario. No cambia ninguna decisión aceptada hasta entonces.
+**Superseded** por [ADR-0008](0008-vercel-hosting-and-eco-polling.md) (2026-12-01): el propietario eligió la opción D con Vercel.
 
 ## Contexto
 

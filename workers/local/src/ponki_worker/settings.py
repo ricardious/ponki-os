@@ -8,7 +8,7 @@ import httpx
 from pydantic import SecretStr
 
 from ponki_contracts.auth import Role, token_role
-from ponki_contracts.workers import MAX_POLL_INTERVAL_SECONDS, WORKER_ONLINE_WINDOW_SECONDS
+from ponki_contracts.workers import ECO_POLL_INTERVAL_SECONDS, MAX_POLL_INTERVAL_SECONDS
 from ponki_worker import __version__
 from ponki_worker.errors import ConfigurationError
 
@@ -83,11 +83,17 @@ class WorkerConfig:
     poll_min_seconds: float = 5.0
     poll_max_seconds: float = 60.0
     poll_jitter: float = 0.1
+    # Eco mode: after this long without work, contact the API only every ``eco_poll_seconds``.
+    eco: bool = True
+    eco_after_seconds: float = 600.0
+    eco_poll_seconds: float = float(ECO_POLL_INTERVAL_SECONDS)
+    # How often the local "check now" file is looked at (no network involved).
+    wake_check_seconds: float = 2.0
     # Error backoff (network failures, 5xx, 429).
     backoff_base_seconds: float = 1.0
     backoff_max_seconds: float = 60.0
-    # Worker liveness heartbeat; well inside the server's online window.
-    worker_heartbeat_seconds: float = WORKER_ONLINE_WINDOW_SECONDS / 4
+    # Worker liveness heartbeat while active. In eco mode it follows the claim instead.
+    worker_heartbeat_seconds: float = 30.0
     # Default per-job execution timeout (handlers may define a shorter one).
     job_timeout_seconds: float = 300.0
     # On shutdown: time running jobs get to finish before being cancelled.
@@ -103,6 +109,12 @@ class WorkerConfig:
             raise ConfigurationError("poll interval must satisfy 0 < min <= max")
         if self.poll_max_seconds > MAX_POLL_INTERVAL_SECONDS:
             raise ConfigurationError(f"poll_max_seconds must be <= {MAX_POLL_INTERVAL_SECONDS}")
+        if not 0 < self.eco_poll_seconds <= ECO_POLL_INTERVAL_SECONDS:
+            raise ConfigurationError(
+                f"eco_poll_seconds must be in (0, {ECO_POLL_INTERVAL_SECONDS}]"
+            )
+        if self.eco_after_seconds < 0:
+            raise ConfigurationError("eco_after_seconds must be >= 0")
         if not 0 <= self.poll_jitter < 1:
             raise ConfigurationError("poll_jitter must be in [0, 1)")
         if not 0 < self.backoff_base_seconds <= self.backoff_max_seconds:
@@ -111,6 +123,7 @@ class WorkerConfig:
             "worker_heartbeat_seconds",
             "job_timeout_seconds",
             "request_timeout_seconds",
+            "wake_check_seconds",
         ):
             if getattr(self, name) <= 0:
                 raise ConfigurationError(f"{name} must be positive")

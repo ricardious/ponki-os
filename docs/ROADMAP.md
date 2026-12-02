@@ -46,7 +46,7 @@ Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí so
 - [x] Revisar cuotas, polling adaptativo y alternativas de hosting si hay bloqueos.
 
 ### 05 — Integración (después de 01–04)
-- [ ] Integrar cambios revisados con autorización del propietario.
+- [x] Integrar cambios revisados con autorización del propietario.
 - [x] Validar end-to-end echo y persistencia en PostgreSQL real (CPython y workerd local; ver [PROGRESS.md](PROGRESS.md)).
 - [x] Validar dos conexiones concurrentes, expiración y recuperación de reserva.
 - [x] Validar idempotencia, cancelación y rechazo de resultados obsoletos.

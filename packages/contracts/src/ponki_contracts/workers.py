@@ -9,8 +9,12 @@ from ponki_contracts.auth import DEFAULT_WORKER_TOKEN_TTL_DAYS, MAX_WORKER_TOKEN
 from ponki_contracts.common import RequestModel, ResponseModel, UtcDateTime
 from ponki_contracts.jobs import Capability
 
+# Idle workers in eco mode contact the API only this often, so a scale-to-zero database can
+# suspend between polls (ADR-0008).
+ECO_POLL_INTERVAL_SECONDS = 1800
 # A worker is "online" if its last heartbeat is younger than this. Derived, never stored.
-WORKER_ONLINE_WINDOW_SECONDS = 120
+# Must exceed one eco interval plus polling jitter (10 %) and a slow request.
+WORKER_ONLINE_WINDOW_SECONDS = 2100
 DEFAULT_POLL_INTERVAL_SECONDS = 15
 MAX_POLL_INTERVAL_SECONDS = 300
 

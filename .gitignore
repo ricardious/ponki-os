@@ -35,6 +35,9 @@ coverage/
 .env.*
 !.env.example
 
+# Vercel
+.vercel
+
 # Cloudflare
 .wrangler/
 .dev.vars

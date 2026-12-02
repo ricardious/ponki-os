@@ -50,6 +50,7 @@ from ponki_worker.settings import (
     resolve_api_url,
     validate_api_url,
 )
+from ponki_worker.wake import WakeFile
 
 console = Console()
 err_console = Console(stderr=True)
@@ -261,6 +262,9 @@ def worker_start(
     poll_min: Annotated[float, typer.Option(min=0.1, help="Min idle poll (s).")] = 5.0,
     poll_max: Annotated[float, typer.Option(min=0.1, max=300, help="Max idle poll (s).")] = 60.0,
     job_timeout: Annotated[float, typer.Option(min=0.1, help="Per-job timeout (s).")] = 300.0,
+    eco: Annotated[
+        bool, typer.Option("--eco/--no-eco", help="Poll every 30 min after 10 idle minutes.")
+    ] = True,
     max_jobs: Annotated[
         int | None, typer.Option(min=1, help="Exit after this many jobs (default: run forever).")
     ] = None,
@@ -286,6 +290,7 @@ def worker_start(
             max_concurrency=concurrency,
             poll_min_seconds=min(poll_min, poll_max),
             poll_max_seconds=poll_max,
+            eco=eco,
             job_timeout_seconds=job_timeout,
             agent_version=f"ponki-worker/{__version__}",
         )
@@ -296,7 +301,9 @@ def worker_start(
 
     async def go() -> None:
         async with state.client(creds.token, timeout=config.request_timeout_seconds) as client:
-            runtime = WorkerRuntime(client, creds, config=config)
+            runtime = WorkerRuntime(
+                client, creds, config=config, wake_file=WakeFile(state.credential_store().directory)
+            )
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 with suppress(NotImplementedError, RuntimeError):
@@ -304,6 +311,20 @@ def worker_start(
             await runtime.run(max_jobs=max_jobs)
 
     _run(go)
+
+
+def _poke(state: CliState) -> None:
+    WakeFile(state.credential_store().directory).touch()
+
+
+@worker_app.command("poke")
+def worker_poke(ctx: typer.Context) -> None:
+    """Ask the worker running on this PC to check for jobs now (leaves eco mode)."""
+    try:
+        _poke(_state(ctx))
+    except OSError as exc:
+        raise _abort(f"could not signal the worker: {type(exc).__name__}") from None
+    console.print("[green]✓[/] If a worker is running on this PC it will check for jobs now.")
 
 
 @worker_app.command("status")
@@ -401,6 +422,9 @@ def jobs_create(
             return await client.create_job(request)
 
     job = _run(go)
+    if state.credential_store().exists():
+        with suppress(OSError):  # best effort: the job is already queued
+            _poke(state)
     if not as_json:
         console.print(f"[green]✓[/] Created job {job.id}")
     _print_job(job, as_json)

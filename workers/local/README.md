@@ -41,6 +41,7 @@ uv run ponki jobs show <job_id>
 - **Autenticación:** el primer heartbeat valida el token. 401/403 en rutas de worker detienen el worker (token revocado/expirado o worker deshabilitado); no se reintenta en bucle.
 - **Capacidades:** se declaran al registrar (las del registro local). En el claim, `job_types` se acota a la intersección entre handlers locales y capacidades concedidas.
 - **Polling:** con trabajo, se vuelve a reclamar de inmediato; con cola vacía, la espera crece de `--poll-min` a `--poll-max`. `retry_after_seconds` y `poll_interval_seconds` del servidor son un **suelo**; el jitter solo alarga.
+- **Modo ahorro (por defecto):** tras 10 min sin trabajos, consulta y aviso de vida van juntos cada 30 min para que Neon pueda suspenderse (ADR-0008). `--no-eco` lo desactiva. `ponki worker poke`, o `ponki jobs create` en la misma PC, hace que el worker revise en ~2 s.
 - **Errores de red / 5xx / 429:** backoff exponencial con jitter (respeta `Retry-After`); se registran `api.disconnected` y `api.reconnected` una sola vez por corte.
 - **Reservas:** el vencimiento se calcula con reloj monotónico a partir de `expires_at - server_time` (inmune al desfase de reloj). Se renueva cada `min(heartbeat_interval, restante/3)`.
 - **`LEASE_LOST`** (cancelado, reemplazado, vencido, finalizado) en heartbeat o al reportar: se detiene el handler y se descarta el resultado. Si la red cae y la reserva vence localmente, el trabajo se abandona sin reportar; el servidor lo recupera.

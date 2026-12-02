@@ -88,6 +88,10 @@ Recomendaciones (para los workstreams 01–03 e integración, no implementadas a
 
 Bundle actual ~11 MiB (~2,7 MiB gzip), lejos de 64 MiB. El arranque usa snapshot de memoria en deploy; el límite de 1 s de startup debe comprobarse en cloud.
 
+### Modo ahorro (ADR-0008, implementado)
+
+Reposo 24/7 con consulta cada 30 min: 48 despertares/día × ~5 min × 0,25 CU ≈ **30 CU-h/mes** (estimación, por medir). Vercel Hobby: ~1 440 consultas de trabajo al mes más sus avisos de vida, frente a 1 M de invocaciones y 4 h de CPU activa.
+
 ## Fuentes de coste no permitidas sin aprobación
 
 Workers Paid, planes Neon de pago (Launch 0,106 USD/CU-h, Scale 0,222 USD/CU-h), dominios propios, Redis u otros servicios gestionados. No se ha contratado nada.

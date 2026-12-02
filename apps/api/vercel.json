@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "regions": ["iad1"],
+  "git": { "deploymentEnabled": false },
+  "functions": {
+    "src/index.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{tests/**,migrations/**,python_modules/**,.venv/**,.venv-workers/**,.wrangler/**,alembic.ini,wrangler.jsonc,pylock.toml,src/worker.py}"
+    }
+  }
+}

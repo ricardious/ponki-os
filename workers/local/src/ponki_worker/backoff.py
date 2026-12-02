@@ -5,6 +5,7 @@ deterministically; the async loops only ``sleep`` for the delays they return.
 """
 
 import random
+import time
 from collections.abc import Callable
 
 Uniform = Callable[[float, float], float]
@@ -43,6 +44,8 @@ class AdaptivePoller:
     * The server's hints (``retry_after_seconds``, ``poll_interval_seconds``) are floors:
       the worker never polls faster than the server asks, even if that exceeds ``maximum``.
     * Jitter only ever lengthens the delay, so it never violates the server's floor.
+    * Eco mode: after ``eco_after`` seconds without activity the delay jumps to ``eco_poll``,
+      letting a scale-to-zero database suspend. ``eco_poll=None`` disables it.
     """
 
     def __init__(
@@ -51,6 +54,9 @@ class AdaptivePoller:
         maximum: float,
         *,
         jitter: float = 0.1,
+        eco_after: float = 0.0,
+        eco_poll: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
         uniform: Uniform | None = None,
     ) -> None:
         if not 0 < minimum <= maximum:
@@ -60,17 +66,32 @@ class AdaptivePoller:
         self.jitter = jitter
         self.empty_streak = 0
         self.server_poll_interval: float = 0.0
+        self._eco_after = eco_after
+        self._eco_poll = eco_poll
+        self._clock = clock
+        self._last_activity = clock()
         self._uniform = uniform or random.uniform
+
+    @property
+    def eco(self) -> bool:
+        return self._eco_poll is not None and self._clock() - self._last_activity >= self._eco_after
+
+    def mark_activity(self) -> None:
+        """A job ran or the user asked to check now: leave eco mode and poll quickly again."""
+        self.empty_streak = 0
+        self._last_activity = self._clock()
 
     def set_server_poll_interval(self, seconds: float) -> None:
         self.server_poll_interval = max(seconds, 0.0)
 
     def on_job(self) -> float:
-        self.empty_streak = 0
+        self.mark_activity()
         return 0.0
 
     def on_empty(self, retry_after: float = 0.0) -> float:
         delay = min(self.maximum, self.minimum * 2 ** min(self.empty_streak, 30))
         self.empty_streak += 1
+        if self._eco_poll is not None and self.eco:
+            delay = max(delay, self._eco_poll)
         delay = max(delay, retry_after, self.server_poll_interval)
         return delay * (1 + self._uniform(0.0, self.jitter))

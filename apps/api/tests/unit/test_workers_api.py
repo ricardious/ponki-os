@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from ponki_api.security.tokens import hash_token
-from ponki_contracts.workers import WorkerRegisterResponse
+from ponki_contracts.workers import WORKER_ONLINE_WINDOW_SECONDS, WorkerRegisterResponse
 
 REGISTER = "/api/v1/workers/register"
 
@@ -67,7 +67,7 @@ def test_list_is_scoped_to_admin_user_and_derives_online(
     items = client.get("/api/v1/workers", headers=admin).json()["items"]
     assert [i["id"] for i in items] == [str(mine.id)]
     assert items[0]["online"] is True
-    store.advance(121)
+    store.advance(WORKER_ONLINE_WINDOW_SECONDS + 1)
     assert client.get("/api/v1/workers", headers=admin).json()["items"][0]["online"] is False
 
 

@@ -17,6 +17,18 @@
 
 El formato de eventos y los permisos se tomaron de estas salidas. La documentación publicada de OpenCode describe la versión 2, con otro esquema de permisos: el adaptador exige 1.x.
 
+## Recorrido completo en local
+
+API (uvicorn, rol `ponki_app`), PostgreSQL 18 desechable con la migración 0002 y worker reales; aislamiento real y **Codex simulado** por un script.
+
+| Caso | Resultado |
+|---|---|
+| Escritura → `approve` | `WAITING_APPROVAL` → `COMPLETED`; artefacto en la PC con hash verificado |
+| Lectura → `reject` | `REJECTED` |
+| `--no-approval` | `COMPLETED` directo |
+| Cancelar en marcha | `CANCELLED`; el agente se detuvo 38 s después, en el siguiente heartbeat de la reserva |
+| Log del worker | Sin tokens ni prompts |
+
 ## Protección de la sesión
 
 Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se recupera ese archivo, si sigue siendo un JSON válido: nada más que escriba el agente persiste. Los valores de la sesión se eliminan del resumen antes de enviarlo a la API.
@@ -31,4 +43,3 @@ Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se re
 ## No verificado
 
 - Ejecución con un modelo y una sesión reales, incluidos los destinos que necesita cada proveedor y la renovación de tokens.
-- Recorrido completo API → worker → agente → aprobación en un mismo entorno: API con PostgreSQL y worker con API simulada se probaron por separado.

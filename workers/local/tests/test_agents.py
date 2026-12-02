@@ -85,7 +85,7 @@ def oc(kind, **part):
 
 def test_opencode_takes_last_step_and_adds_tokens(paths):
     parse = OpenCodeAdapter(paths).parse
-    tokens = {"input": 11, "output": 5}
+    tokens = {"input": 4, "output": 5, "cache": {"read": 6, "write": 1}}
     steps = [
         oc("step_start"),
         oc("text", text="voy a escribir"),

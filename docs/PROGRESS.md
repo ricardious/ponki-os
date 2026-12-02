@@ -13,7 +13,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | Migración 0002 en Neon y despliegue de la API 0.2.0 | Hechos el 2026-12-02 con autorización. La API 0.1.2 completó un `echo` sobre el esquema nuevo antes del despliegue; la 0.2.0 completó otro con `mi-pc` (`agent_codex`, `echo`). Sin ejecución de agentes en la nube |
 | Aislamiento y proxy de red con lista permitida | Implementado y verificado en la PC ([evidencia 0005](evidence/0005-agent-isolation.md)) |
 | Adaptadores Codex y OpenCode, artefactos y CLI | Implementados; binarios reales probados con un modelo falso ([evidencia 0006](evidence/0006-agent-adapters.md)) |
-| Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode: pendiente de elegir proveedor; requiere aviso previo |
+| Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode Go: otra igual. Escritura y tareas largas, sin probar con modelos reales |
 
 ## Estado por módulo (Fase 1)
 

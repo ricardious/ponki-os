@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-01). Cadena, proxy y adaptadores implementados; Codex ejecutado con un modelo real; falta OpenCode. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md) , [0005](../evidence/0005-agent-isolation.md) y [0006](../evidence/0006-agent-adapters.md).
+**Accepted** por el propietario (2026-12-01). Cadena, proxy y adaptadores implementados; Codex y OpenCode ejecutados con un modelo real. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md) , [0005](../evidence/0005-agent-isolation.md) y [0006](../evidence/0006-agent-adapters.md).
 
 ## Contexto
 

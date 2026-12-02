@@ -143,6 +143,12 @@ class OpenCodeAdapter:
                     usage := make_usage(tokens.get("input"), tokens.get("output"))
                 ):
                     tokens_in += usage.input_tokens
+                    # Codex counts cached input inside input_tokens; OpenCode reports it apart.
+                    cache = tokens.get("cache")
+                    if isinstance(cache, dict) and (
+                        cached := make_usage(cache.get("read"), cache.get("write"))
+                    ):
+                        tokens_in += cached.input_tokens + cached.output_tokens
                     tokens_out += usage.output_tokens
             elif kind == "error":
                 return None

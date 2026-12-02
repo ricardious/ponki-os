@@ -60,7 +60,7 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 
 ## Fase 2 — Agent Engine (v0.2.0)
 - [x] Interfaz común de agentes.
-- [ ] Adaptadores Codex y OpenCode.
+- [x] Adaptadores Codex y OpenCode.
 - [x] Ejecución aislada, límites de tiempo y cancelación.
 - [x] Logs, resultados y artefactos.
 - [x] Flujo de aprobación humana.

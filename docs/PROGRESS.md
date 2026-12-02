@@ -2,7 +2,7 @@
 
 Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador; `ROADMAP.md` refleja únicamente lo integrado en `main`.
 
-**Última revisión:** 2026-12-01 · `main` = `b1a123b` (Fase 1 y Vercel, PR #1–#4). Fase 2 en `ricardious/feat/agent-engine`, sin integrar.
+**Última revisión:** 2026-12-01 · `main` = `12c3659` (PR #1–#5).
 
 ## Fase 2 — Agent Engine
 
@@ -10,7 +10,7 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 |---|---|
 | ADR-0009 y ADR-0010 | Aceptados por el propietario el 2026-12-01 |
 | Contratos 0.2.0, migración 0002, API de aprobación y artefactos | Implementados; suite completa 559 + 14 pruebas, 0 omitidas en la PC, con PostgreSQL 18 real |
-| Migración 0002 en Neon y despliegue de la API 0.2.0 | Pendiente de autorización; la migración va primero |
+| Migración 0002 en Neon y despliegue de la API 0.2.0 | Hechos el 2026-12-02 con autorización. La API 0.1.2 completó un `echo` sobre el esquema nuevo antes del despliegue; la 0.2.0 completó otro con `mi-pc` (`agent_codex`, `echo`). Sin ejecución de agentes en la nube |
 | Aislamiento y proxy de red con lista permitida | Implementado y verificado en la PC ([evidencia 0005](evidence/0005-agent-isolation.md)) |
 | Adaptadores Codex y OpenCode, artefactos y CLI | Implementados; binarios reales probados con un modelo falso ([evidencia 0006](evidence/0006-agent-adapters.md)) |
 | Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode: pendiente de elegir proveedor; requiere aviso previo |
@@ -58,7 +58,8 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ## Bloqueos y decisiones abiertas
 
-- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana y decidir la retirada de Cloudflare.
+- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana. El Worker `ponki-api` de Cloudflare se eliminó el 2026-12-02 con autorización del propietario; la configuración de Hyperdrive sigue existiendo, sin uso.
+- **S2 — Privilegios de `ponki_app` en Neon:** tiene `DELETE` en las tablas de Fase 1 y escritura en `users` y `alembic_version`, por los privilegios por defecto de `app-grants.sql`; contradice el mínimo privilegio de `apps/api/migrations/README.md`. Las tablas de 0002 están bien. Migración 0003 preparada y probada; sin aplicar en Neon.
 - **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
 - Cron Trigger para `recover_expired` (no bloquea la Fase 1).
 

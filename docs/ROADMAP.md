@@ -59,11 +59,11 @@ Progreso detallado por módulo y criterios: [PROGRESS.md](PROGRESS.md). Aquí so
 Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un worker autorizado lo adquiere y ejecuta, la API devuelve el resultado persistido. La desconexión no pierde trabajos, dos workers no poseen simultáneamente la misma reserva vigente y los resultados obsoletos o ajenos son rechazados. Migraciones reproducibles, CI y pruebas reales de PostgreSQL; evidencia de compatibilidad cloud antes de declararla validada.
 
 ## Fase 2 — Agent Engine (v0.2.0)
-- [ ] Interfaz común de agentes.
+- [x] Interfaz común de agentes.
 - [ ] Adaptadores Codex y OpenCode.
-- [ ] Ejecución aislada, límites de tiempo y cancelación.
-- [ ] Logs, resultados y artefactos.
-- [ ] Flujo de aprobación humana.
+- [x] Ejecución aislada, límites de tiempo y cancelación.
+- [x] Logs, resultados y artefactos.
+- [x] Flujo de aprobación humana.
 
 ## Fase 3 — Academic Integrations (v0.3.0)
 - [ ] Investigar acceso autorizado a UEDi/Moodle.

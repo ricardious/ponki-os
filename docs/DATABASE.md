@@ -1,6 +1,6 @@
 # PonkiOS — Database Specification
 
-**Estado:** migración `0001` (Fase 1) aplicada en Neon; `0002` (Fase 2) implementada y probada, **sin aplicar en Neon**. Primitivas de cola validadas con PostgreSQL 18 real ([evidencia 0001](evidence/0001-runtime-feasibility.md)). Interfaces de repositorio en `apps/api/src/ponki_api/repositories/interfaces.py`; contratos en [CONTRACTS.md](CONTRACTS.md).
+**Estado:** migraciones `0001` y `0002` aplicadas en Neon (`0002` el 2026-12-02). Primitivas de cola validadas con PostgreSQL 18 real ([evidencia 0001](evidence/0001-runtime-feasibility.md)). Interfaces de repositorio en `apps/api/src/ponki_api/repositories/interfaces.py`; contratos en [CONTRACTS.md](CONTRACTS.md).
 
 ## Motor y acceso
 

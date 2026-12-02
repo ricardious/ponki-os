@@ -312,3 +312,18 @@ async def test_simulated_cli_inside_the_real_sandbox(paths, tmp_path, monkeypatc
     stored = paths.artifacts / str(context.job_id) / "out.txt"
     assert stored.read_text() == "private prompt\n"
     assert Mount(cli.parent.parent, "/opt/codex").writable is False
+
+
+def test_opencode_needs_a_session_for_the_chosen_provider(paths, monkeypatch, tmp_path):
+    monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: tmp_path / "opencode"))
+    monkeypatch.setattr(opencode, "version", lambda binary: "1.19.6")
+    agent = OpenCodeAdapter(paths)
+    agent.save_settings(
+        opencode.OpenCodeSettings(model="opencode-go/m", allowed_hosts=frozenset({"opencode.ai"}))
+    )
+    agent.auth_file.parent.mkdir(parents=True)
+    agent.auth_file.write_text('{"opencode": {"type": "api", "key": "x"}}')
+    assert "provider opencode-go" in (agent.problem() or "")
+    agent.auth_file.write_text('{"opencode-go": {"type": "api", "key": "x"}}')
+    assert agent.problem() is None
+    assert agent.login_command()[0][-2:] == ["--provider", "opencode-go"]

@@ -76,10 +76,13 @@ class OpenCodeAdapter:
         binary = self.binary()
         if binary is None:
             return "opencode native binary not found"
-        if self.settings() is None:
+        settings = self.settings()
+        if settings is None:
             return "no model chosen; run: ponki agent configure-opencode"
-        if read_auth(self.auth_file) is None:
-            return "no session; run: ponki agent login opencode"
+        auth = read_auth(self.auth_file)
+        provider = settings.model.split("/", 1)[0]
+        if auth is None or provider not in json.loads(auth):
+            return f"no session for provider {provider}; run: ponki agent login opencode"
         if not re.match(r"^1\.", version(binary)):
             return "unsupported opencode version (1.x required)"
         return None
@@ -87,6 +90,8 @@ class OpenCodeAdapter:
     def login_command(self) -> tuple[list[str], dict[str, str]]:
         self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
         argv = [str(self.binary() or "opencode"), "auth", "login", "--pure"]
+        if settings := self.settings():
+            argv += ["--provider", settings.model.split("/", 1)[0]]
         return argv, {"XDG_DATA_HOME": str(self._home)}
 
     def spec(self, payload: AgentRunPayload, *, workspace: Path, state: Path) -> SandboxSpec:

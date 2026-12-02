@@ -58,8 +58,8 @@ Neon `bold-paper-03255873` (PG 18) + Hyperdrive `55e8413f…` (caché desactivad
 
 ## Bloqueos y decisiones abiertas
 
-- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana. El Worker `ponki-api` de Cloudflare se eliminó el 2026-12-02 con autorización del propietario; la configuración de Hyperdrive sigue existiendo, sin uso.
-- **S2 — Privilegios de `ponki_app` en Neon:** tiene `DELETE` en las tablas de Fase 1 y escritura en `users` y `alembic_version`, por los privilegios por defecto de `app-grants.sql`; contradice el mínimo privilegio de `apps/api/migrations/README.md`. Las tablas de 0002 están bien. Migración 0003 preparada y probada; sin aplicar en Neon.
+- **D4 — Despliegue en Vercel** ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)): desplegado con autorización y validado ([evidencia 0003](evidence/0003-vercel-validation.md)). Falta medir consumo una semana. El Worker `ponki-api` de Cloudflare se eliminó el 2026-12-02 con autorización del propietario, y la configuración de Hyperdrive también.
+- **S2 — Privilegios de `ponki_app` en Neon:** tiene `DELETE` en las tablas de Fase 1 y escritura en `users` y `alembic_version`, por los privilegios por defecto de `app-grants.sql`; contradice el mínimo privilegio de `apps/api/migrations/README.md`. Las tablas de 0002 están bien. **Resuelto:** migración 0003 aplicada en Neon el 2026-12-02; un `echo` en la nube se completó después.
 - **S1 — Rotar la contraseña de `neondb_owner`**, usada durante el aprovisionamiento.
 - Cron Trigger para `recover_expired` (no bloquea la Fase 1).
 

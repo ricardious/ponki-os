@@ -1,0 +1,314 @@
+"""Adapters and runner. CLIs are simulated: no test here can reach a model."""
+
+import asyncio
+import json
+from dataclasses import replace
+from uuid import uuid4
+
+import pytest
+
+from ponki_contracts.jobs import AgentRunPayload, ArtifactInfo, Capability, JobType
+from ponki_worker.agents import (
+    AgentPaths,
+    AgentRunner,
+    CodexAdapter,
+    OpenCodeAdapter,
+    base,
+    codex,
+    opencode,
+    registry,
+)
+from ponki_worker.agents.base import AgentOutput, build_result, clean_text
+from ponki_worker.handlers import HandlerFailedError, JobContext
+from ponki_worker.isolation import IsolationUnavailableError, Mount, SandboxResult, SandboxSpec
+from ponki_worker.isolation.sandbox import check_isolation, run_sandboxed
+
+SECRET = "refresh-token-value-0123456789"
+AUTH = json.dumps({"tokens": {"refresh_token": SECRET}}).encode()
+
+
+def lines(*events) -> bytes:
+    return b"\n".join(e if isinstance(e, bytes) else json.dumps(e).encode() for e in events)
+
+
+def message(text):
+    return {"type": "item.completed", "item": {"id": "i", "type": "agent_message", "text": text}}
+
+
+DONE = {"type": "turn.completed", "usage": {"input_tokens": 22, "output_tokens": 10}}
+
+
+@pytest.fixture
+def paths(tmp_path) -> AgentPaths:
+    return AgentPaths(tmp_path / "config", tmp_path / "data")
+
+
+@pytest.fixture
+def adapter(paths, monkeypatch, tmp_path) -> CodexAdapter:
+    binary = tmp_path / "pkg" / "bin" / "codex"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\x7fELF")
+    monkeypatch.setattr(codex, "native_binary", lambda: binary)
+    found = CodexAdapter(paths)
+    found.auth_file.parent.mkdir(parents=True)
+    found.auth_file.write_bytes(AUTH)
+    return found
+
+
+def payload(**kw) -> AgentRunPayload:
+    return AgentRunPayload(prompt="private prompt", **kw)
+
+
+def ctx() -> JobContext:
+    return JobContext(job_id=uuid4(), attempt=1, cancel_event=asyncio.Event())
+
+
+# ---------------------------------------------------------------- parsing
+
+
+def test_codex_takes_last_message_of_a_completed_turn(paths):
+    parse = CodexAdapter(paths).parse
+    out = parse(
+        lines(b'cut "line', message("a"), {"type": "error", "message": "x"}, message("b"), DONE)
+    )
+    assert out is not None
+    assert (out.summary, out.usage.input_tokens, out.usage.output_tokens) == ("b", 22, 10)
+    assert parse(lines(message("partial"))) is None
+    assert parse(lines(message("a"), {"type": "turn.failed", "error": {}})) is None
+    assert parse(lines(DONE)) is None
+    assert parse(lines(["x"], 3, {"type": "item.completed", "item": 4}, {"type": "x"})) is None
+
+
+def oc(kind, **part):
+    return {"type": kind, "part": part}
+
+
+def test_opencode_takes_last_step_and_adds_tokens(paths):
+    parse = OpenCodeAdapter(paths).parse
+    tokens = {"input": 11, "output": 5}
+    steps = [
+        oc("step_start"),
+        oc("text", text="voy a escribir"),
+        oc("step_finish", reason="tool-calls", tokens=tokens),
+        oc("step_start"),
+        oc("text", text="Hola final"),
+    ]
+    out = parse(lines(*steps, oc("step_finish", reason="stop", tokens=tokens)))
+    assert out is not None
+    assert (out.summary, out.usage.input_tokens, out.usage.output_tokens) == ("Hola final", 22, 10)
+    assert parse(lines(*steps)) is None
+    assert parse(lines(*steps, oc("step_finish", reason="length", tokens=tokens))) is None
+    assert parse(lines({"type": "error", "error": {"name": "UnknownError"}})) is None
+
+
+# ---------------------------------------------------------------- commands
+
+
+@pytest.mark.parametrize(
+    ("mode", "sandbox"), [("read_only", "read-only"), ("workspace_write", "workspace-write")]
+)
+def test_codex_command_is_restricted_and_hides_the_prompt(adapter, tmp_path, mode, sandbox):
+    spec = adapter.spec(payload(mode=mode), workspace=tmp_path, state=tmp_path)
+    argv = " ".join(spec.argv)
+    assert f"--sandbox {sandbox} " in argv
+    for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--strict-config"):
+        assert flag in spec.argv
+    assert "--disable multi_agent" in argv
+    assert "dangerous" not in argv
+    assert "danger-full-access" not in argv
+    assert "private prompt" not in argv
+    assert spec.stdin == b"private prompt"
+    assert spec.workspace_writable is (mode == "workspace_write")
+
+
+@pytest.mark.parametrize(("mode", "edit"), [("read_only", None), ("workspace_write", "allow")])
+def test_opencode_denies_everything_but_files(paths, tmp_path, monkeypatch, mode, edit):
+    monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: tmp_path / "opencode"))
+    agent = OpenCodeAdapter(paths)
+    agent.save_settings(
+        opencode.OpenCodeSettings(model="p/m", allowed_hosts=frozenset({"api.example.com"}))
+    )
+    spec = agent.spec(payload(mode=mode), workspace=tmp_path, state=tmp_path)
+    permission = json.loads(spec.env["OPENCODE_CONFIG_CONTENT"])["permission"]
+    assert permission["*"] == "deny"
+    assert permission.get("edit") == edit
+    assert not {"bash", "webfetch", "task", "external_directory"} & set(permission)
+    assert "--auto" not in spec.argv
+    assert "private prompt" not in " ".join(spec.argv)
+    assert spec.allowed_hosts == {"api.example.com"}
+
+
+# ---------------------------------------------------------------- result text
+
+
+def test_summary_is_printable_redacted_and_bounded():
+    assert clean_text(f"a\x1b[2J\x00‮\ud800 {SECRET}\nb", {SECRET}) == "a[2J [REDACTED]\nb"
+    files = [
+        ArtifactInfo(
+            name="\U0001d7d8" * 195 + f"{i:03}",
+            media_type="text/plain",
+            size_bytes=1,
+            sha256="a" * 64,
+        )
+        for i in range(50)
+    ]
+    result = build_result(AgentOutput("\U0001d7d8" * 40_000), 1, files, 2, set())
+    size = len(json.dumps(result.model_dump(mode="json"), ensure_ascii=False).encode())
+    assert size <= base.MAX_RESULT_BYTES
+    assert "2 links" in result.summary
+
+
+# ---------------------------------------------------------------- runner
+
+
+def fake_run(monkeypatch, action=lambda spec: None, **result):
+    seen: list[SandboxSpec] = []
+
+    async def run(spec):
+        seen.append(spec)
+        action(spec)
+        done = SandboxResult(0, lines(message(f"ok {SECRET}"), DONE), b"", False, False, 5)
+        return replace(done, **result)
+
+    monkeypatch.setattr(base, "run_sandboxed", run)
+    return seen
+
+
+async def test_run_uses_a_session_copy_saves_rotation_and_cleans_up(adapter, paths, monkeypatch):
+    rotated = AUTH.replace(b"0123456789", b"9876543210")
+
+    def action(spec):
+        state = next(m.source for m in spec.mounts if m.writable)
+        assert state != adapter.auth_file.parent
+        assert (state / "auth.json").read_bytes() == AUTH
+        (state / "auth.json").write_bytes(rotated)
+        (state / "AGENTS.md").write_text("persistent injection")
+        (spec.workspace / "out.md").write_text("hola")
+
+    fake_run(monkeypatch, action)
+    context = ctx()
+    result = await AgentRunner(adapter, paths)(payload(mode="workspace_write"), context)
+    assert result.summary == "ok [REDACTED]"
+    assert [a.name for a in result.artifacts] == ["out.md"]
+    assert adapter.auth_file.read_bytes() == rotated
+    assert adapter.auth_file.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in adapter.auth_file.parent.iterdir()] == ["auth.json"]
+    assert list(paths.runs.iterdir()) == []
+    log = paths.logs / f"{context.job_id}.log"
+    assert log.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("bad", [b"", b"[1]", b"{torn", b'{"a":"' + b"x" * base.MAX_AUTH_BYTES])
+async def test_damaged_session_copy_never_replaces_the_good_one(adapter, paths, monkeypatch, bad):
+    def action(spec):
+        (next(m.source for m in spec.mounts if m.writable) / "auth.json").write_bytes(bad)
+
+    fake_run(monkeypatch, action)
+    await AgentRunner(adapter, paths)(payload(), ctx())
+    assert adapter.auth_file.read_bytes() == AUTH
+
+
+async def test_session_replaced_by_a_link_is_ignored(adapter, paths, monkeypatch, tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text('{"private": true}')
+
+    def action(spec):
+        copy = next(m.source for m in spec.mounts if m.writable) / "auth.json"
+        copy.unlink()
+        copy.symlink_to(other)
+
+    fake_run(monkeypatch, action)
+    await AgentRunner(adapter, paths)(payload(), ctx())
+    assert adapter.auth_file.read_bytes() == AUTH
+
+
+@pytest.mark.parametrize(
+    ("result", "code"),
+    [
+        ({"exit_code": 1}, "agent_failed"),
+        ({"stdout": b"garbage"}, "agent_failed"),
+        ({"exit_code": 137, "timed_out": True}, "agent_timeout"),
+    ],
+)
+async def test_failures_are_coded_not_retryable_and_leave_nothing(
+    adapter, paths, monkeypatch, result, code
+):
+    fake_run(monkeypatch, **result)
+    with pytest.raises(HandlerFailedError) as info:
+        await AgentRunner(adapter, paths)(payload(), ctx())
+    assert (info.value.code, info.value.retryable) == (code, False)
+    assert list(paths.runs.iterdir()) == []
+
+
+async def test_isolation_failure_and_missing_session(adapter, paths, monkeypatch):
+    async def broken(spec):
+        raise IsolationUnavailableError("x")
+
+    monkeypatch.setattr(base, "run_sandboxed", broken)
+    with pytest.raises(HandlerFailedError) as info:
+        await AgentRunner(adapter, paths)(payload(), ctx())
+    assert info.value.code == "isolation_unavailable"
+    adapter.auth_file.unlink()
+    with pytest.raises(HandlerFailedError) as info:
+        await AgentRunner(adapter, paths)(payload(), ctx())
+    assert info.value.code == "agent_session_missing"
+
+
+async def test_rejected_artifacts_keep_the_workspace(adapter, paths, monkeypatch):
+    def action(spec):
+        for i in range(51):
+            (spec.workspace / str(i)).write_text("x")
+
+    fake_run(monkeypatch, action)
+    with pytest.raises(HandlerFailedError) as info:
+        await AgentRunner(adapter, paths)(payload(mode="workspace_write"), ctx())
+    assert info.value.code == "artifacts_rejected"
+    assert len(list(next(paths.runs.iterdir()).iterdir())) == 51
+
+
+# ---------------------------------------------------------------- readiness
+
+
+async def test_only_ready_agents_are_offered(adapter, paths, monkeypatch):
+    async def working():
+        return None
+
+    async def broken():
+        return "missing: bwrap"
+
+    monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: None))
+    monkeypatch.setattr(registry, "check_isolation", working)
+    built = await registry.build_registry(paths)
+    assert built.job_types() == [JobType.AGENT_CODEX, JobType.ECHO]
+    assert built.get("agent_codex").timeout_for(payload(timeout_seconds=600)) == 660
+    only_echo = await registry.build_registry(paths, wanted=[Capability.ECHO])
+    assert only_echo.job_types() == [JobType.ECHO]
+    monkeypatch.setattr(registry, "check_isolation", broken)
+    assert (await registry.build_registry(paths)).job_types() == [JobType.ECHO]
+
+
+# ---------------------------------------------------------------- simulated CLI, real sandbox
+
+
+async def test_simulated_cli_inside_the_real_sandbox(paths, tmp_path, monkeypatch):
+    if reason := await check_isolation():
+        pytest.skip(f"isolation unavailable: {reason}")
+    cli = tmp_path / "pkg" / "bin" / "codex"
+    cli.parent.mkdir(parents=True)
+    cli.write_text(
+        "#!/usr/bin/bash\n"
+        'prompt=$(cat); echo "$prompt" > /workspace/out.txt; ls $CODEX_HOME >&2\n'
+        f"echo '{json.dumps(message('listo'))}'; echo '{json.dumps(DONE)}'\n"
+    )
+    cli.chmod(0o755)
+    monkeypatch.setattr(codex, "native_binary", lambda: cli)
+    agent = CodexAdapter(paths)
+    agent.auth_file.parent.mkdir(parents=True)
+    agent.auth_file.write_bytes(AUTH)
+    monkeypatch.setattr(base, "run_sandboxed", run_sandboxed)
+    context = ctx()
+    result = await AgentRunner(agent, paths)(payload(mode="workspace_write"), context)
+    assert result.summary == "listo"
+    stored = paths.artifacts / str(context.job_id) / "out.txt"
+    assert stored.read_text() == "private prompt\n"
+    assert Mount(cli.parent.parent, "/opt/codex").writable is False

@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-01). Cadena y proxy implementados; adaptadores pendientes. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md) y [0005](../evidence/0005-agent-isolation.md).
+**Accepted** por el propietario (2026-12-01). Cadena, proxy y adaptadores implementados; falta la ejecución real. Evidencia: [0004](../evidence/0004-agent-runtime-feasibility.md) , [0005](../evidence/0005-agent-isolation.md) y [0006](../evidence/0006-agent-adapters.md).
 
 ## Contexto
 

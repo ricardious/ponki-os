@@ -24,6 +24,7 @@ from ponki_contracts.jobs import (
     JOB_HANDLERS,
     JobCreateRequest,
     JobType,
+    result_digest,
     validate_result,
 )
 from ponki_contracts.workers import WorkerRegisterRequest
@@ -91,6 +92,7 @@ class FakeJob:
             "priority": self.priority,
             "payload": self.payload,
             "result": self.result,
+            "result_sha256": result_digest(self.result) if self.result else None,
             "error": self.error,
             "required_capabilities": caps,
             "assigned_worker_id": str(self.assigned_worker_id) if self.assigned_worker_id else None,
@@ -369,6 +371,27 @@ class FakeApi:
     def _route_job_cancel(self, _req: Any, params: dict[str, str], _b: Any) -> httpx.Response:
         self.cancel(UUID(params["job_id"]))
         return self._ok(200, self.jobs[UUID(params["job_id"])].view())
+
+    def _route_job_artifacts(self, _req: Any, params: dict[str, str], _b: Any) -> httpx.Response:
+        job = self.jobs[UUID(params["job_id"])]
+        items = [
+            {"id": str(uuid4()), "job_id": str(job.id), "created_at": iso(now()), **a}
+            for a in (job.result or {}).get("artifacts", [])
+        ]
+        return self._ok(200, {"items": items})
+
+    def _decide(self, params: dict[str, str], body: Any, status: str) -> httpx.Response:
+        job = self.jobs[UUID(params["job_id"])]
+        if job.result is None or body["subject_sha256"] != result_digest(job.result):
+            return self._error(ErrorCode.CONFLICT, "result version does not match")
+        job.status = status
+        return self._ok(200, job.view())
+
+    def _route_job_approve(self, _req: Any, params: dict[str, str], body: Any) -> httpx.Response:
+        return self._decide(params, body, "COMPLETED")
+
+    def _route_job_reject(self, _req: Any, params: dict[str, str], body: Any) -> httpx.Response:
+        return self._decide(params, body, "REJECTED")
 
     def _recover_expired(self) -> None:
         for job in self.jobs.values():

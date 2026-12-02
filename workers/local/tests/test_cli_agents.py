@@ -1,0 +1,100 @@
+import hashlib
+
+import pytest
+from rich.console import Console
+from typer.testing import CliRunner
+
+from ponki_contracts.jobs import result_digest
+from ponki_worker import cli
+from ponki_worker.credentials import CredentialStore
+
+
+@pytest.fixture
+def invoke(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "console", Console(width=200, color_system=None))
+    monkeypatch.setattr(cli, "err_console", Console(width=200, color_system=None, stderr=True))
+
+    def run(*args, stdin=None):
+        state = cli.CliState(
+            transport=api.transport(),
+            store=CredentialStore(tmp_path / "config"),
+            data_dir=tmp_path / "data",
+        )
+        env = {"PONKI_ADMIN_TOKEN": api.admin_token}
+        argv = ["--api-url", api.url, *args]
+        return CliRunner().invoke(cli.app, argv, obj=state, env=env, input=stdin)
+
+    return run
+
+
+@pytest.fixture
+def waiting(api, tmp_path):
+    job_id = api.add_job("agent_codex", {"prompt": "p"})
+    job = api.jobs[job_id]
+    job.status = "WAITING_APPROVAL"
+    job.result = {
+        "summary": "[red]hola[/red] \x1b[2J",
+        "duration_ms": 1,
+        "usage": None,
+        "artifacts": [
+            {
+                "name": "out.md",
+                "media_type": "text/markdown",
+                "size_bytes": 4,
+                "sha256": hashlib.sha256(b"hola").hexdigest(),
+            }
+        ],
+    }
+    stored = tmp_path / "data" / "artifacts" / str(job_id) / "out.md"
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"hola")
+    return job
+
+
+def test_agent_run_defaults_to_read_only_with_approval(api, invoke):
+    result = invoke("agent", "run", "codex", "-p", "-", stdin="resume esto")
+    assert result.exit_code == 0, result.output
+    (job,) = api.jobs.values()
+    assert (job.type, job.payload["prompt"]) == ("agent_codex", "resume esto")
+    assert (job.payload["mode"], job.payload["requires_approval"]) == ("read_only", True)
+
+
+def test_approve_shows_untrusted_text_verbatim_and_binds_the_version(api, invoke, waiting):
+    result = invoke("jobs", "approve", str(waiting.id), stdin="y\n")
+    assert result.exit_code == 0, result.output
+    assert "[red]hola[/red]" in result.output
+    assert "\x1b" not in result.output
+    assert "MISSING" not in result.output
+    sent = api.calls_to("job_approve")[0].body
+    assert sent["subject_sha256"] == result_digest(waiting.result)
+    assert waiting.status == "COMPLETED"
+
+
+def test_decision_needs_confirmation(api, invoke, waiting):
+    assert invoke("jobs", "approve", str(waiting.id), stdin="n\n").exit_code == 1
+    assert waiting.status == "WAITING_APPROVAL"
+    assert invoke("jobs", "reject", str(waiting.id), stdin="y\n").exit_code == 0
+    assert waiting.status == "REJECTED"
+    assert invoke("jobs", "approve", str(waiting.id), stdin="y\n").exit_code == 1
+
+
+def test_changed_local_file_is_flagged(invoke, waiting, tmp_path):
+    (tmp_path / "data" / "artifacts" / str(waiting.id) / "out.md").write_text("otra")
+    assert "MISSING OR CHANGED" in invoke("jobs", "artifacts", str(waiting.id)).output
+
+
+def test_jobs_cancel(invoke, waiting):
+    assert "CANCELLED" in invoke("jobs", "cancel", str(waiting.id)).output
+
+
+@pytest.mark.parametrize("host", ["*.example.com", "192.168.1.1", "localhost"])
+def test_configure_opencode_rejects_loose_hosts(invoke, host):
+    args = ("agent", "configure-opencode", "--model", "p/m", "--host")
+    assert invoke(*args, host).exit_code == 1
+    assert invoke(*args, "api.example.com").exit_code == 0
+
+
+def test_agent_status_reports_missing_sessions(invoke):
+    output = invoke("agent", "status").output
+    assert "codex: " in output
+    assert "ready" not in output

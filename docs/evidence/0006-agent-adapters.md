@@ -1,0 +1,34 @@
+# Evidencia 0006 — Adaptadores de Codex y OpenCode
+
+- Fecha: 2026-12-02. codex-cli 0.172.0 y OpenCode 1.19.6, binarios reales dentro del aislamiento ([0005](0005-agent-isolation.md)).
+- **Ningún modelo real ni credencial real.** Un servidor falso dentro del propio aislamiento respondía como modelo; los destinos externos estaban cerrados.
+
+| Comprobación | Resultado |
+|---|---|
+| Sin destinos permitidos, ambos CLI | El proxy rechaza sus conexiones; ninguno sale por otra vía |
+| Codex `read-only`: comando que escribe en `/workspace` y en `CODEX_HOME` | Ambos rechazados |
+| Codex `workspace-write`: los mismos | Solo `/workspace` |
+| Codex: red desde un comando del modelo, incluso a `127.0.0.1` | Rechazada |
+| Codex: lectura de `CODEX_HOME` desde un comando del modelo | **Permitida** (ver límites) |
+| Codex: herramientas ofrecidas tras desactivar funciones | `exec_command`, `write_stdin`, `request_user_input`, `view_image`; sin subagentes |
+| OpenCode solo lectura / escritura | `glob`, `grep`, `read` / además `edit`, `write`; nunca shell ni web |
+| OpenCode con `--title` fijo | Sin la llamada extra que genera el título |
+| Ejecución completa por adaptador y modo | Resumen, tokens y artefactos correctos |
+
+El formato de eventos y los permisos se tomaron de estas salidas. La documentación publicada de OpenCode describe la versión 2, con otro esquema de permisos: el adaptador exige 1.x.
+
+## Protección de la sesión
+
+Cada ejecución recibe una copia temporal de `auth.json`. Al terminar solo se recupera ese archivo, si sigue siendo un JSON válido: nada más que escriba el agente persiste. Los valores de la sesión se eliminan del resumen antes de enviarlo a la API.
+
+## Límites
+
+- Un comando del modelo en Codex puede leer la copia de la sesión. No tiene red, pero la salida del comando llega al proveedor del modelo. La redacción del resumen solo detecta copias literales; los artefactos no se redactan y permanecen en la PC.
+- El log completo queda en `~/.local/share/ponki/logs/` (0600) y se borra a los 30 días cuando se ejecuta otro trabajo de agente. Puede contener el prompt.
+- Reiniciar el worker durante una ejecución la da por fallida tras 30 s; no se reintenta.
+- Si el proceso muere mientras renueva la sesión, puede hacer falta iniciar sesión otra vez.
+
+## No verificado
+
+- Ejecución con un modelo y una sesión reales, incluidos los destinos que necesita cada proveedor y la renovación de tokens.
+- Recorrido completo API → worker → agente → aprobación en un mismo entorno: API con PostgreSQL y worker con API simulada se probaron por separado.

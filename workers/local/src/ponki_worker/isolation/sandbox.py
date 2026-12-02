@@ -107,6 +107,7 @@ def build_command(spec: SandboxSpec, *, unit: str, proxy_port: int) -> list[str]
         "--property=MemorySwapMax=0",
         f"--property=TasksMax={spec.tasks_max}",
         f"--property=RuntimeMaxSec={spec.timeout_seconds}",
+        "--property=KillSignal=SIGKILL",  # untrusted tree: no grace period to exploit
         f"--property=TimeoutStopSec={STOP_GRACE_SECONDS}",
         "--property=LimitFSIZE=100M",
         "--property=LimitCORE=0",
@@ -166,7 +167,7 @@ async def run_sandboxed(spec: SandboxSpec) -> SandboxResult:
         )
         work = asyncio.gather(
             _feed(process.stdin, spec.stdin),
-            _read_capped(process.stdout),
+            _read_capped(process.stdout, keep_tail=True),
             _read_capped(process.stderr),
             process.wait(),
         )
@@ -216,14 +217,24 @@ async def _feed(stream: asyncio.StreamWriter | None, data: bytes) -> None:
         await stream.wait_closed()
 
 
-async def _read_capped(stream: asyncio.StreamReader | None) -> tuple[bytes, bool]:
-    """Keep the first ``MAX_OUTPUT_BYTES`` and drain the rest so the process never blocks."""
+async def _read_capped(
+    stream: asyncio.StreamReader | None, *, keep_tail: bool = False
+) -> tuple[bytes, bool]:
+    """Keep ``MAX_OUTPUT_BYTES`` and drain the rest so the process never blocks.
+
+    Agents print their final message last, so stdout keeps its tail; stderr keeps its head,
+    where the start marker is.
+    """
     kept = bytearray()
     truncated = False
     while stream is not None and (chunk := await stream.read(65536)):
-        room = MAX_OUTPUT_BYTES - len(kept)
-        kept += chunk[:room]
-        truncated = truncated or len(chunk) > room
+        kept += chunk
+        if len(kept) > MAX_OUTPUT_BYTES:
+            truncated = True
+            if keep_tail:
+                del kept[:-MAX_OUTPUT_BYTES]
+            else:
+                del kept[MAX_OUTPUT_BYTES:]
     return bytes(kept), truncated
 
 

@@ -98,14 +98,25 @@ class NotesStore:
     def save_ledger(self, ledger: Ledger) -> None:
         write_private(self._ledger_path(), ledger.model_dump_json(indent=1))
 
-    def answer(self, document: Document) -> str | None:
+    def _answer_path(self, document: Document, practice: int) -> Path:
+        suffix = f"-practice-{practice}" if practice else ""
+        return self._dir / f"answer-{document.sha256}{suffix}.txt"
+
+    def practice_rounds(self, document: Document) -> int:
+        found = 0
+        while self._answer_path(document, found + 1).exists():
+            found += 1
+        return found
+
+    def answer(self, document: Document, practice: int = 0) -> str | None:
+        """``practice`` 0 is the first build; 1, 2... the practice rounds."""
         try:
-            return (self._dir / f"answer-{document.sha256}.txt").read_text(encoding="utf-8")
+            return self._answer_path(document, practice).read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
 
-    def save_answer(self, document: Document, text: str) -> None:
-        write_private(self._dir / f"answer-{document.sha256}.txt", text)
+    def save_answer(self, document: Document, text: str, practice: int = 0) -> None:
+        write_private(self._answer_path(document, practice), text)
 
 
 @dataclass(slots=True)
@@ -153,8 +164,16 @@ def _note(properties: dict[str, object], title: str, body: list[str]) -> str:
 
 class _Writer:
     def __init__(
-        self, store: NotesStore, course: NoteCourse, document: Document, draft: Draft, map_name: str
+        self,
+        store: NotesStore,
+        course: NoteCourse,
+        document: Document,
+        draft: Draft,
+        map_name: str,
+        practice: int,
     ) -> None:
+        # Rounds have their own titles, so they never replace earlier exercises or questions.
+        self.round = (f"práctica {practice}",) if practice else ()
         self.vault = store.vault
         self.ledger = store.ledger()
         self.course = course
@@ -266,7 +285,7 @@ class _Writer:
         if exercise.concepts:
             body += ["", "Conceptos: " + ", ".join(map(self._link, exercise.concepts))]
         body += ["", f"Basado en [[{self.source_title}]]"]
-        title = self._title("Ejercicio", exercise.title)
+        title = self._title("Ejercicio", exercise.title, *self.round)
         content = _note(self._properties("ejercicio"), exercise.title, body)
         self._write("Ejercicios", title, "ejercicio", content)
 
@@ -282,7 +301,7 @@ class _Writer:
             body.append("")
         stem = Path(self.document.name).stem
         content = _note(self._properties("preguntas"), f"Preguntas: {stem}", body)
-        self._write("Preguntas", self._title("Preguntas", stem), "preguntas", content)
+        self._write("Preguntas", self._title("Preguntas", stem, *self.round), "preguntas", content)
 
     def _titles_of(self, kind: str, **match: str) -> list[str]:
         prefix = self.base.as_posix() + "/"
@@ -391,9 +410,14 @@ def _replace(path: Path, content: str) -> None:
 
 
 def write_notes(
-    store: NotesStore, course: NoteCourse, document: Document, draft: Draft, map_name: str
+    store: NotesStore,
+    course: NoteCourse,
+    document: Document,
+    draft: Draft,
+    map_name: str,
+    practice: int = 0,
 ) -> BuildReport:
-    writer = _Writer(store, course, document, draft, map_name)
+    writer = _Writer(store, course, document, draft, map_name, practice)
     try:
         return writer.run()
     finally:

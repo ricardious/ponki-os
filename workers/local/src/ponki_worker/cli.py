@@ -72,8 +72,10 @@ from ponki_worker.isolation import AllowlistProxy
 from ponki_worker.logs import LogFormat, configure_logging
 from ponki_worker.notes import (
     Document,
+    Draft,
     NoteCourse,
     NotesStore,
+    build_practice_prompt,
     build_prompt,
     known_concepts,
     parse_draft,
@@ -943,6 +945,9 @@ def notes_build(
     reuse: Annotated[
         bool, typer.Option("--reuse", help="Use the saved answer for this PDF: no model call.")
     ] = False,
+    practice: Annotated[
+        bool, typer.Option("--practice", help="Only new questions and exercises.")
+    ] = False,
 ) -> None:
     """Turn one PDF into linked draft notes. Sends its text to the agent's provider."""
     state = _state(ctx)
@@ -955,16 +960,25 @@ def notes_build(
         if poor := document.poor_pages:
             console.print(f"! Pages with almost no text: {', '.join(map(str, poor))}")
         console.print(f"Vault: {store.vault}", markup=False)
-        answer = store.answer(document)
+        round_ = store.practice_rounds(document) + (not reuse) if practice else 0
+        if practice and store.answer(document) is None:
+            raise ConfigurationError("build the notes of this PDF first, without --practice")
+        answer = store.answer(document, round_) if round_ or not practice else None
         if reuse and answer is None:
             raise ConfigurationError("there is no saved answer for this PDF")
         if not reuse:
             if answer is not None:
                 console.print("! This PDF was already processed; --reuse avoids a new model call.")
-            answer = _ask_agent(state, agent, document, course, store)
-            store.save_answer(document, answer)
-        draft = parse_draft(answer or "")
-        report = write_notes(store, course, document, draft, map_name)
+            known = known_concepts(store, course)
+            if practice:
+                done = _previous(store, document, round_)
+                prompt = build_practice_prompt(document, course.name, known, done)
+            else:
+                prompt = build_prompt(document, course.name, known)
+            answer = _ask_agent(state, agent, document, prompt)
+            store.save_answer(document, answer, round_)
+        draft = parse_draft(answer or "", practice=practice)
+        report = write_notes(store, course, document, draft, map_name, round_)
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
     except OSError as exc:
@@ -984,9 +998,16 @@ def notes_build(
     console.print("Found quotes do not prove the explanations: review every draft.")
 
 
-def _ask_agent(
-    state: CliState, name: AgentName, document: Document, course: NoteCourse, store: NotesStore
-) -> str:
+def _previous(store: NotesStore, document: Document, round_: int) -> list[Draft]:
+    found = []
+    for number in range(round_):
+        with suppress(ConfigurationError):  # an unusable answer produced no notes to repeat
+            answer = store.answer(document, number) or ""
+            found.append(parse_draft(answer, practice=number > 0))
+    return found
+
+
+def _ask_agent(state: CliState, name: AgentName, document: Document, prompt: str) -> str:
     paths = state.agent_paths()
     adapter = next(a for a in adapters(paths) if a.name == name.value)
     if problem := _run(lambda: agent_problems(paths))[name.value]:
@@ -997,7 +1018,6 @@ def _ask_agent(
         markup=False,
     )
     typer.confirm("Send it?", abort=True)
-    prompt = build_prompt(document, course.name, known_concepts(store, course))
     try:
         output = _run(lambda: AgentRunner(adapter, paths).run_local(prompt))
     except HandlerFailedError as exc:

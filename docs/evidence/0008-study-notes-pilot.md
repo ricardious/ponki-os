@@ -15,4 +15,10 @@
 
 También se corrigió el recuento de OpenCode: no sumaba los tokens de razonamiento, así que los totales de salida anteriores pueden estar por debajo de los reales.
 
-**No probado:** una segunda llamada con los ajustes, otros PDF, Codex ni la revisión del propietario.
+## Segunda llamada, con los ajustes
+
+Otro PDF del mismo curso, de 8 páginas, también autorizado. 237 s; 6332 tokens de entrada y 25 584 de salida. **Respuesta completa:** 8 conceptos, 4 ejercicios y 10 preguntas; 43 citas encontradas y ninguna fallida. El mapa se actualizó sin tocar las notas anteriores y no hay enlaces rotos.
+
+El margen sigue siendo estrecho frente al límite de 32 000 tokens de salida: un PDF largo puede volver a cortarse.
+
+**No probado:** PDF de más de 15 páginas ni Codex. La revisión de todas las notas corresponde al propietario.

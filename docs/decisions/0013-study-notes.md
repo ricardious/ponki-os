@@ -30,7 +30,7 @@ Comprobado en la PC: `pdftotext` separa el texto por página y los apuntes de mu
 
 | Tipo | Contenido |
 |---|---|
-| Concepto | Una idea, explicación, enlaces con su motivo (requiere, parte de, contrasta con) y fuentes |
+| Concepto | Una idea, explicación, enlaces con su motivo (requiere, parte de, provoca, contrasta con) y fuentes |
 | Ejercicio | Enunciado, solución por pasos y errores típicos |
 | Preguntas | Una nota por PDF; cada respuesta está plegada, con su cita y su concepto |
 | Fuente | Archivo, SHA-256, páginas y notas que salen de él |
@@ -87,13 +87,13 @@ La primera versión genera preguntas en Markdown legible. El formato de repaso e
 ## Consecuencias
 
 - La calidad depende del PDF: figuras y fórmulas pueden perderse. Enviar imágenes de página queda para después.
-- Revisar cuesta tiempo. Se generan pocas notas por defecto: hasta 12 conceptos, 5 ejercicios y 15 preguntas por archivo.
+- Revisar cuesta tiempo. Se piden 8 conceptos, 4 ejercicios y 10 preguntas por archivo, y se aceptan como máximo 12, 5 y 15.
 - Consume suscripción; siempre con aviso previo.
 
 ## Validación
 
 1. Pruebas con un agente simulado: citas falsas, JSON inválido, rutas y HTML maliciosos, notas editadas, duplicados y repetición.
-2. Piloto real con **un** PDF de un curso, tras autorización.
+2. Piloto real con **un** PDF, hecho el 2026-12-03 ([evidencia 0008](../evidence/0008-study-notes-pilot.md)).
 3. Criterio para continuar: el propietario revisa las notas y decide si le sirven. Antes no se procesa el resto del curso.
 
 ## Referencias

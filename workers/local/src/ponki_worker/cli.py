@@ -9,12 +9,14 @@ history) and never stored. The worker token lives only in the credentials file w
 import asyncio
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
@@ -25,6 +27,7 @@ import typer
 from pydantic import SecretStr, ValidationError
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from ponki_contracts.jobs import (
     DEFAULT_LIST_LIMIT,
@@ -41,6 +44,21 @@ from ponki_contracts.jobs import (
 from ponki_contracts.lifecycle import JobStatus
 from ponki_contracts.workers import WorkerRegisterRequest
 from ponki_worker import __version__
+from ponki_worker.academic import (
+    DEFAULT_SITE,
+    AcademicSession,
+    Course,
+    MoodleClient,
+    SessionStore,
+    Snapshot,
+    SnapshotStore,
+    describe_changes,
+    download_materials,
+    login_url,
+    new_passport,
+    parse_launch_link,
+    synchronize,
+)
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.artifacts import verify
 from ponki_worker.agents.base import clean_text
@@ -74,6 +92,10 @@ app.add_typer(worker_app, name="worker")
 agent_app = typer.Typer(help="Set up and run isolated agents.", no_args_is_help=True)
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(agent_app, name="agent")
+academic_app = typer.Typer(
+    help="Read your Moodle courses. Data stays on this PC.", no_args_is_help=True
+)
+app.add_typer(academic_app, name="academic")
 
 
 @dataclass
@@ -669,6 +691,200 @@ def agent_run(
     except ValidationError as exc:
         raise _abort(f"invalid job: {exc.errors()[0]['msg'].splitlines()[0]}") from None
     _submit(_state(ctx), request, as_json)
+
+
+# ---------------------------------------------------------------- ponki academic ...
+
+
+def _academic_stores(state: CliState) -> tuple[SessionStore, SnapshotStore]:
+    paths = state.agent_paths()
+    return SessionStore(paths.config_dir), SnapshotStore(paths.data_dir)
+
+
+def _snapshot(state: CliState) -> Snapshot:
+    try:
+        snapshot = _academic_stores(state)[1].load()
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    if snapshot is None:
+        raise _abort("nothing synchronized yet; run: ponki academic sync")
+    return snapshot
+
+
+def _local(value: datetime | None) -> str:
+    return value.astimezone().strftime("%Y-%m-%d %H:%M") if value else "—"
+
+
+@academic_app.command("login")
+def academic_login(
+    ctx: typer.Context,
+    site: Annotated[str, typer.Option(help="Moodle base URL.")] = DEFAULT_SITE,
+) -> None:
+    """Log in with your own browser; PonkiOS never sees your password."""
+    state = _state(ctx)
+    try:
+        site = validate_api_url(site)
+        passport = new_passport()
+        console.print("1. Open this address in your browser and log in:")
+        console.print(login_url(site, passport), markup=False, soft_wrap=True)
+        console.print(
+            "2. On the final page, right-click the link that opens the app and copy its address.\n"
+            "3. Paste it here (hidden). It works like a password: do not share it."
+        )
+        link = typer.prompt("Link", hide_input=True)
+        token = parse_launch_link(link, site=site, passport=passport)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+
+    async def go() -> AcademicSession:
+        async with MoodleClient(site, token, transport=state.transport) as client:
+            info = await client.call("core_webservice_get_site_info")
+        try:
+            return AcademicSession(site=site, user_id=info["userid"], token=token)
+        except (KeyError, TypeError, ValidationError):
+            raise ConfigurationError("unexpected answer from Moodle") from None
+
+    session = _run(go)
+    try:
+        _academic_stores(state)[0].save(session)
+    except OSError as exc:
+        raise _abort(f"could not save the session: {type(exc).__name__}") from None
+    console.print("[green]✓[/] Academic session saved on this PC (mode 0600).")
+
+
+@academic_app.command("sync")
+def academic_sync(
+    ctx: typer.Context,
+    include_finished: Annotated[
+        bool, typer.Option("--all", help="Also read courses that already ended.")
+    ] = False,
+) -> None:
+    """Read courses, assignments, grades and the list of materials. The first run is slow."""
+    state = _state(ctx)
+    sessions, store = _academic_stores(state)
+
+    async def go() -> tuple[Snapshot | None, Snapshot]:
+        session, old = sessions.load(), store.load()
+        async with MoodleClient(session.site, session.token, transport=state.transport) as client:
+            new = await synchronize(
+                client,
+                session.user_id,
+                old,
+                include_finished=include_finished,
+                progress=lambda text: console.print(text, markup=False, highlight=False),
+            )
+        store.save(new)
+        return old, new
+
+    old, new = _run(go)
+    for change in describe_changes(old, new):
+        console.print(f"• {change}", markup=False, highlight=False)
+    for warning in new.warnings:
+        console.print(f"! {warning}", markup=False, highlight=False)
+    console.print(
+        f"{len(new.courses)} courses, {sum(len(c.assignments) for c in new.courses)} assignments, "
+        f"{sum(len(c.materials) for c in new.courses)} files listed."
+    )
+
+
+@academic_app.command("courses")
+def academic_courses(ctx: typer.Context) -> None:
+    """List synchronized courses and their IDs."""
+    table = Table(title="Courses")
+    for col in ("ID", "Course", "Assignments", "Files"):
+        table.add_column(col)
+    for c in _snapshot(_state(ctx)).courses:
+        table.add_row(str(c.id), Text(c.name), str(len(c.assignments)), str(len(c.materials)))
+    console.print(table)
+
+
+@academic_app.command("tasks")
+def academic_tasks(
+    ctx: typer.Context,
+    everything: Annotated[bool, typer.Option("--all", help="Include submitted and old.")] = False,
+) -> None:
+    """Assignments by due date, as of the last synchronization."""
+    snapshot = _snapshot(_state(ctx))
+    now = datetime.now(UTC)
+    rows = [(c, a) for c in snapshot.courses for a in c.assignments]
+    if not everything:
+        # Without a cut-off date Moodle still accepts late work, so recent ones stay listed.
+        rows = [
+            (c, a)
+            for c, a in rows
+            if a.status != "submitted"
+            and (a.due is None or (a.cutoff or a.due + timedelta(days=30)) >= now)
+        ]
+    rows.sort(key=lambda row: (row[1].due is None, row[1].due or now))
+    table = Table(title=f"Assignments ({_local(snapshot.taken_at)})")
+    for col in ("Due", "Course", "Assignment", "Status"):
+        table.add_column(col)
+    for course, task in rows:
+        table.add_row(_local(task.due), Text(course.name), Text(task.name), Text(task.status))
+    console.print(table)
+
+
+@academic_app.command("grades")
+def academic_grades(ctx: typer.Context, course_id: int) -> None:
+    """Your grades in one course, as of the last synchronization."""
+    course = _course(_snapshot(_state(ctx)), course_id)
+    table = Table(title=Text(course.name))
+    for col in ("Item", "Grade", "Maximum", "Feedback"):
+        table.add_column(col)
+    for g in course.grades:
+        maximum = "—" if g.maximum is None else f"{g.maximum:g}"
+        table.add_row(Text(g.name), Text(g.grade), maximum, Text(g.feedback))
+    console.print(table)
+
+
+def _course(snapshot: Snapshot, course_id: int) -> Course:
+    course = next((c for c in snapshot.courses if c.id == course_id), None)
+    if course is None:
+        raise _abort("unknown course; see: ponki academic courses")
+    return course
+
+
+@academic_app.command("download")
+def academic_download(ctx: typer.Context, course_id: int) -> None:
+    """Download one course's files that are missing or changed."""
+    state = _state(ctx)
+    sessions, store = _academic_stores(state)
+    course = _course(_snapshot(state), course_id)
+
+    async def go() -> tuple[int, int, list[str]]:
+        session = sessions.load()
+        async with MoodleClient(session.site, session.token, transport=state.transport) as client:
+            return await download_materials(client, course, store.materials)
+
+    downloaded, current, problems = _run(go)
+    for problem in problems:
+        console.print(f"! {problem}", markup=False, highlight=False)
+    console.print(f"{downloaded} downloaded, {current} up to date, {len(problems)} failed.")
+    console.print(str(store.materials), markup=False)
+    if problems:
+        raise typer.Exit(1)
+
+
+@academic_app.command("logout")
+def academic_logout(ctx: typer.Context) -> None:
+    """Forget the session on this PC. The token stays valid in Moodle until it expires."""
+    _academic_stores(_state(ctx))[0].delete()
+    console.print("Local session removed. To revoke it, reset your security keys in Moodle.")
+
+
+@academic_app.command("purge")
+def academic_purge(ctx: typer.Context) -> None:
+    """Delete every synchronized academic file from this PC."""
+    directory = _academic_stores(_state(ctx))[1].directory
+    if not directory.exists():
+        console.print("Nothing to delete.")
+        return
+    typer.confirm(f"Delete {directory} and all its contents?", abort=True)
+    try:
+        shutil.rmtree(directory)
+    except OSError as exc:
+        raise _abort(f"could not delete everything: {type(exc).__name__}") from None
+    console.print("Academic data deleted.")
 
 
 if __name__ == "__main__":  # pragma: no cover

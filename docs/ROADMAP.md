@@ -66,9 +66,9 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 - [x] Flujo de aprobación humana.
 
 ## Fase 3 — Academic Integrations (v0.3.0)
-- [ ] Investigar acceso autorizado a UEDi/Moodle.
-- [ ] Implementar Playwright local si procede.
-- [ ] Gestionar sesiones locales.
+- [x] Investigar acceso autorizado a UEDi/Moodle.
+- [x] Implementar Playwright local si procede. (No procede: ADR-0011.)
+- [x] Gestionar sesiones locales.
 - [ ] Sincronizar cursos, tareas, fechas, calificaciones y materiales permitidos.
 - [ ] Preparar y verificar entregas autorizadas.
 

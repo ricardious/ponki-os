@@ -61,14 +61,25 @@ from ponki_worker.academic import (
 )
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.artifacts import verify
-from ponki_worker.agents.base import clean_text
+from ponki_worker.agents.base import AgentRunner, clean_text
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
 from ponki_worker.errors import ApiError, ConfigurationError, PonkiError
+from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.isolation import AllowlistProxy
 from ponki_worker.logs import LogFormat, configure_logging
+from ponki_worker.notes import (
+    Document,
+    NoteCourse,
+    NotesStore,
+    build_prompt,
+    known_concepts,
+    parse_draft,
+    read_pdf,
+    write_notes,
+)
 from ponki_worker.runtime import WorkerRuntime
 from ponki_worker.settings import (
     ADMIN_TOKEN_ENV,
@@ -96,6 +107,8 @@ academic_app = typer.Typer(
     help="Read your Moodle courses. Data stays on this PC.", no_args_is_help=True
 )
 app.add_typer(academic_app, name="academic")
+notes_app = typer.Typer(help="Linked study notes for Obsidian.", no_args_is_help=True)
+app.add_typer(notes_app, name="notes")
 
 
 @dataclass
@@ -900,6 +913,101 @@ def academic_purge(ctx: typer.Context) -> None:
     except OSError as exc:
         raise _abort(f"could not delete everything: {type(exc).__name__}") from None
     console.print("Academic data deleted.")
+
+
+# ---------------------------------------------------------------- ponki notes ...
+
+
+def _notes_store(state: CliState) -> NotesStore:
+    paths = state.agent_paths()
+    return NotesStore(paths.config_dir, paths.data_dir)
+
+
+@notes_app.command("configure")
+def notes_configure(
+    ctx: typer.Context,
+    vault: Annotated[Path, typer.Option(help="Folder opened as a vault in Obsidian.")],
+) -> None:
+    """Choose the vault. Existing notes are not moved."""
+    _notes_store(_state(ctx)).configure(vault.expanduser().absolute())
+    console.print("[green]✓[/] Vault saved.")
+
+
+@notes_app.command("build")
+def notes_build(
+    ctx: typer.Context,
+    course_id: Annotated[int, typer.Argument(help="See: ponki academic courses")],
+    pdf: Annotated[Path, typer.Argument(help="Course notes with text.")],
+    agent: Annotated[AgentName, typer.Option(help="Who reads the PDF.")] = AgentName.OPENCODE,
+    map_name: Annotated[str, typer.Option("--map", help="For example, an exam.")] = "Curso",
+    reuse: Annotated[
+        bool, typer.Option("--reuse", help="Use the saved answer for this PDF: no model call.")
+    ] = False,
+) -> None:
+    """Turn one PDF into linked draft notes. Sends its text to the agent's provider."""
+    state = _state(ctx)
+    store = _notes_store(state)
+    found = _course(_snapshot(state), course_id)
+    course = NoteCourse(found.id, found.name)
+    try:
+        document = read_pdf(pdf)
+        console.print(f"{document.name}: {len(document.pages)} pages", markup=False)
+        if poor := document.poor_pages:
+            console.print(f"! Pages with almost no text: {', '.join(map(str, poor))}")
+        console.print(f"Vault: {store.vault}", markup=False)
+        answer = store.answer(document)
+        if reuse and answer is None:
+            raise ConfigurationError("there is no saved answer for this PDF")
+        if not reuse:
+            if answer is not None:
+                console.print("! This PDF was already processed; --reuse avoids a new model call.")
+            answer = _ask_agent(state, agent, document, course, store)
+            store.save_answer(document, answer)
+        draft = parse_draft(answer or "")
+        report = write_notes(store, course, document, draft, map_name)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    except OSError as exc:
+        raise _abort(f"could not write the notes: {type(exc).__name__}") from None
+    for label, items in (
+        ("created", report.created),
+        ("updated", report.updated),
+        ("proposed (you changed the original, or it has another source)", report.proposed),
+        ("skipped", report.skipped),
+        ("rejected", draft.rejected),
+    ):
+        if items:
+            console.print(f"{label}: {len(items)}", markup=False)
+            for item in items:
+                console.print(f"  {clean_text(item)}", markup=False, highlight=False)
+    console.print(f"Quotes found in the PDF: {report.verified}; not found: {report.unverified}.")
+    console.print("Found quotes do not prove the explanations: review every draft.")
+
+
+def _ask_agent(
+    state: CliState, name: AgentName, document: Document, course: NoteCourse, store: NotesStore
+) -> str:
+    paths = state.agent_paths()
+    adapter = next(a for a in adapters(paths) if a.name == name.value)
+    if problem := _run(lambda: agent_problems(paths))[name.value]:
+        raise ConfigurationError(f"{name.value}: {problem}")
+    console.print(
+        f"The text of {document.name} will be sent to the provider configured for {name.value}, "
+        "using your subscription.",
+        markup=False,
+    )
+    typer.confirm("Send it?", abort=True)
+    prompt = build_prompt(document, course.name, known_concepts(store, course))
+    try:
+        output = _run(lambda: AgentRunner(adapter, paths).run_local(prompt))
+    except HandlerFailedError as exc:
+        raise ConfigurationError(str(exc)) from None
+    if output.usage:
+        console.print(
+            f"Tokens: {output.usage.input_tokens} in, {output.usage.output_tokens} out.",
+            highlight=False,
+        )
+    return output.summary
 
 
 if __name__ == "__main__":  # pragma: no cover

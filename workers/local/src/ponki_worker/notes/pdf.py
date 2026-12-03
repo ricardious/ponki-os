@@ -1,0 +1,71 @@
+"""Page-by-page text of one PDF, extracted locally with poppler."""
+
+import hashlib
+import re
+import subprocess
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+from ponki_worker.errors import ConfigurationError
+
+MAX_PDF_BYTES = 50 * 1024 * 1024
+MAX_TEXT_CHARS = 200_000
+MIN_PAGE_CHARS = 40
+MIN_QUOTE_CHARS = 15
+
+
+@dataclass(frozen=True, slots=True)
+class Document:
+    name: str
+    sha256: str
+    pages: tuple[str, ...]
+
+    @property
+    def poor_pages(self) -> list[int]:
+        """Pages whose content is probably an image."""
+        return [n for n, text in enumerate(self.pages, 1) if len(normalize(text)) < MIN_PAGE_CHARS]
+
+    def has_quote(self, page: int, quote: str) -> bool:
+        wanted = normalize(quote)
+        return (
+            len(wanted) >= MIN_QUOTE_CHARS
+            and 1 <= page <= len(self.pages)
+            and wanted in normalize(self.pages[page - 1])
+        )
+
+
+def normalize(text: str) -> str:
+    """Ignore case, spacing and hyphenation; keep every other symbol."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = text.translate({0x201C: '"', 0x201D: '"', 0x2018: "'", 0x2019: "'"})
+    return re.sub("[\\s\\-\\u00ad\\u2010-\\u2015]+", "", text)
+
+
+def read_pdf(path: Path) -> Document:
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(MAX_PDF_BYTES + 1)
+    except OSError as exc:
+        raise ConfigurationError(f"cannot read the PDF: {type(exc).__name__}") from None
+    if len(data) > MAX_PDF_BYTES or not data.startswith(b"%PDF-"):
+        raise ConfigurationError("not a PDF, or larger than 50 MiB")
+    try:
+        done = subprocess.run(
+            ["pdftotext", "-enc", "UTF-8", "-", "-"],  # noqa: S607 - system poppler
+            input=data,
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+    except FileNotFoundError:
+        raise ConfigurationError("pdftotext not found; install poppler-utils") from None
+    except subprocess.SubprocessError:
+        raise ConfigurationError("the PDF text could not be extracted") from None
+    pages = tuple(done.stdout.decode("utf-8", "replace").split("\f")[:-1])
+    document = Document(path.name, hashlib.sha256(data).hexdigest(), pages)
+    if len(document.poor_pages) == len(pages):
+        raise ConfigurationError("this PDF has no text (scanned images are not supported)")
+    if sum(map(len, pages)) > MAX_TEXT_CHARS:
+        raise ConfigurationError("too much text for one run; split the PDF")
+    return document

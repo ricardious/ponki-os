@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Proposed** (2026-12-03). Diseño pedido por el propietario; adelanta una parte de la Fase 5. Sin código. La bóveda es provisional hasta que el propietario indique la suya.
+**Accepted** por el propietario (2026-12-03), incluida la prueba con OpenCode y un PDF. Adelanta una parte de la Fase 5. La bóveda es provisional hasta que el propietario indique la suya.
 
 ## Contexto
 
@@ -13,16 +13,16 @@ El objetivo es preparar exámenes con un sistema de notas enlazadas, no con res�
 
 Comprobado en la PC: `pdftotext` separa el texto por página y los apuntes de muestra tienen texto en todas. Algún PDF es solo imagen. Las figuras no se extraen como texto.
 
-## Decisión propuesta
+## Decisión
 
 ### Flujo
 
-`ponki notes build CURSO archivo.pdf`, en una terminal interactiva:
+`ponki notes build CURSO archivo.pdf`:
 
 1. **Extraer** el texto por página, en local. Si una página apenas tiene texto, avisar; si no hay ninguno, parar.
 2. **Mostrar** archivo, páginas, tamaño, agente y proveedor que lo recibirá. **Confirmar.**
-3. **Ejecutar el agente en local**, con el aislamiento de ADR-0009 y sin crear un trabajo en la API. Recibe las páginas y la lista de conceptos existentes del curso, en solo lectura.
-4. **Recibir JSON** con un esquema estricto. El agente nunca escribe en la bóveda.
+3. **Ejecutar el agente en local**, con el aislamiento de ADR-0009 y sin crear un trabajo en la API. Recibe en el prompt las páginas y los nombres de conceptos existentes; su espacio de trabajo está vacío y es de solo lectura.
+4. **Recibir JSON** con un esquema estricto, validado elemento a elemento. La respuesta se guarda en la PC: `--reuse` la aprovecha sin volver a llamar al modelo. El agente nunca escribe en la bóveda.
 5. **Validar y generar** el Markdown con plantillas de PonkiOS.
 6. **Dejar todo en borrador** y mostrar qué se creó, qué se rechazó y por qué.
 
@@ -32,13 +32,13 @@ Comprobado en la PC: `pdftotext` separa el texto por página y los apuntes de mu
 |---|---|
 | Concepto | Una idea, explicación, enlaces con su motivo (requiere, parte de, contrasta con) y fuentes |
 | Ejercicio | Enunciado, solución por pasos y errores típicos |
-| Pregunta | Una pregunta y su respuesta, enlazada a su concepto |
+| Preguntas | Una nota por PDF; cada respuesta está plegada, con su cita y su concepto |
 | Fuente | Archivo, SHA-256, páginas y notas que salen de él |
 | Mapa | Por curso y por parcial: conceptos en orden de estudio. Qué entra en cada parcial lo indica el propietario |
 
 ### Fiabilidad
 
-- Cada afirmación de un concepto lleva página y una **cita literal breve**. PonkiOS comprueba que la cita aparece en esa página, normalizando espacios y guiones. Si no aparece, la nota se marca `sin-verificar`.
+- Cada afirmación de un concepto lleva página y una **cita literal breve**. PonkiOS comprueba que la cita aparece en esa página, normalizando espacios y guiones. Si no aparece, la nota se marca `sin-verificar`; si no aparece ninguna, el concepto se descarta.
 - La comprobación demuestra que la cita existe, **no que la explicación sea correcta**. Por eso la revisión es del propietario.
 - Lo que el agente añada por su cuenta va en una sección aparte, «Fuera de los apuntes».
 - Los ejercicios generados se marcan como tales y no se dan por resueltos correctamente hasta revisarlos.
@@ -47,13 +47,13 @@ Comprobado en la PC: `pdftotext` separa el texto por página y los apuntes de mu
 
 ```text
 <bóveda>/Universidad/<Curso>/
-  Mapa - <Curso>.md
+  <Prefijo> - Mapa - <Parcial>.md
   Conceptos/  Ejercicios/  Preguntas/  Fuentes/
 ```
 
 - Markdown con propiedades YAML: `ponki_id`, `tipo`, `curso`, `estado` (`borrador`, `revisada`) y `fuentes`. Sin depender de complementos de Obsidian.
 - Nombres únicos con prefijo del curso y enlaces por nombre, para poder mover la carpeta a otra bóveda.
-- El texto del agente es dato no confiable: se eliminan HTML, incrustaciones, bloques de código ejecutables por complementos y enlaces externos; las rutas las decide PonkiOS.
+- El texto del agente es dato no confiable: se eliminan HTML, incrustaciones, código y enlaces externos; las rutas las decide PonkiOS.
 
 ### Las notas del propietario no se tocan
 
@@ -71,11 +71,11 @@ La bóveda puede estar en un servicio de sincronización elegido por el propieta
 
 La primera versión genera preguntas en Markdown legible. El formato de repaso espaciado se decidirá con la bóveda definitiva, según los complementos que use.
 
-## Cambios necesarios
+## Cambios en el worker
 
 - Ejecución local de un agente con archivos de entrada, sin pasar por la API.
-- Bloqueo entre procesos de la sesión del agente: hoy solo protege dentro del worker y dos procesos podrían rotarla a la vez.
-- Los registros locales del agente contendrían texto de los apuntes durante 30 días; para estas ejecuciones se borran al terminar bien.
+- Bloqueo entre procesos de la sesión del agente: antes solo protegía dentro del worker.
+- Los registros locales del agente contienen texto de los apuntes; en estas ejecuciones solo se guardan si fallan, hasta 30 días.
 
 ## Alternativas
 

@@ -192,7 +192,7 @@ async def test_run_uses_a_session_copy_saves_rotation_and_cleans_up(adapter, pat
     assert [a.name for a in result.artifacts] == ["out.md"]
     assert adapter.auth_file.read_bytes() == rotated
     assert adapter.auth_file.stat().st_mode & 0o777 == 0o600
-    assert [p.name for p in adapter.auth_file.parent.iterdir()] == ["auth.json"]
+    assert {p.name for p in adapter.auth_file.parent.iterdir()} == {"auth.json", ".lock"}
     assert list(paths.runs.iterdir()) == []
     log = paths.logs / f"{context.job_id}.log"
     assert log.stat().st_mode & 0o777 == 0o600

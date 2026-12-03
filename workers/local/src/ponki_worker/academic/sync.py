@@ -22,6 +22,9 @@ from ponki_worker.errors import ConfigurationError
 
 # Older assignments keep their known status: asking costs one request each.
 SETTLED_AFTER = timedelta(days=60)
+TIMELINE_PAST = timedelta(days=30)
+TIMELINE_PAGE = 50  # Moodle's maximum
+TIMELINE_MAX_PAGES = 10
 
 
 class Assignment(BaseModel):
@@ -58,9 +61,20 @@ class Course(BaseModel):
     materials: list[Material] = []
 
 
+class Event(BaseModel):
+    """One pending activity of the dashboard timeline: quizzes, forums, assignments..."""
+
+    id: int
+    name: str
+    course: str = ""
+    module: str = ""
+    when: AwareDatetime
+
+
 class Snapshot(BaseModel):
     taken_at: AwareDatetime
     courses: list[Course]
+    events: list[Event] | None = None  # None: never read
     warnings: list[str] = []
 
 
@@ -180,7 +194,38 @@ async def synchronize(
                 ),
             )
         )
-    return Snapshot(taken_at=now, courses=courses, warnings=warnings)
+    events = await part(
+        "dashboard timeline",
+        previous.events if previous else None,
+        lambda: _timeline(client, now - TIMELINE_PAST),
+    )
+    return Snapshot(taken_at=now, courses=courses, events=events, warnings=warnings)
+
+
+async def _timeline(client: MoodleClient, since: datetime) -> list[Event] | None:
+    found: dict[int, Event] = {}
+    after = 0
+    for _ in range(TIMELINE_MAX_PAGES):
+        page = await client.call(
+            "core_calendar_get_action_events_by_timesort",
+            timesortfrom=int(since.timestamp()),
+            aftereventid=after,
+            limitnum=TIMELINE_PAGE,
+            limittononsuspendedevents=1,
+        )
+        events = page["events"]
+        for item in events:
+            found[int(item["id"])] = Event(
+                id=item["id"],
+                name=plain(item.get("activityname") or item["name"]),
+                course=plain((item.get("course") or {}).get("fullname")),
+                module=plain(item.get("modulename")),
+                when=datetime.fromtimestamp(item["timesort"], UTC),
+            )
+        if len(events) < TIMELINE_PAGE:
+            return list(found.values())
+        after = int(events[-1]["id"])
+    raise MoodleError("too many events")
 
 
 async def _assignments(
@@ -262,6 +307,13 @@ def describe_changes(old: Snapshot | None, new: Snapshot) -> list[str]:
         return []
     before = {c.id: c for c in old.courses}
     changes = []
+    if old.events is not None:
+        seen_events = {e.id: e.when for e in old.events}
+        for event in new.events or []:
+            if event.module == "assign" or seen_events.get(event.id) == event.when:
+                continue  # assignments are compared below
+            kind = "date changed for" if event.id in seen_events else "new on the dashboard:"
+            changes.append(f"{event.course}: {kind} {event.name}")
     for course in new.courses:
         previous = before.get(course.id)
         if previous is None:

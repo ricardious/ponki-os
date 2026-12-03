@@ -47,4 +47,5 @@ El propietario inició sesión en su navegador. No se registran datos de la cuen
 | `login` | Correcto; sesión 0600 |
 | Primer `sync` | Correcto en unos 5 minutos: cursos, tareas, notas y materiales, sin avisos |
 | Segundo `sync`, sin repetir tareas cerradas hace más de 60 días | 148 s, 0 cambios, 0 avisos |
-| `download` | **Sin probar** con la cuenta real |
+| `download` de un curso, dos veces | Archivos completos, 0600; la segunda vez no repitió ninguno |
+| `upcoming`: línea de tiempo del tablero (`core_calendar_get_action_events_by_timesort`) | Correcto: incluye cuestionarios, foros y recursos, además de tareas |

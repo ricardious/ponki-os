@@ -1,0 +1,80 @@
+# ADR-0012: Assignment Submissions
+
+## Estado
+
+**Proposed** (2026-12-03). Pendiente del propietario. Sin código y sin ningún envío a UEDi.
+
+## Contexto
+
+PROJECT_SPEC §11 exige aprobación específica antes de enviar y comprobar la confirmación. ADR-0011 dejó las entregas fuera de la primera versión. Lo siguiente se leyó en el código de [Moodle 4.5](https://github.com/moodle/moodle/tree/MOODLE_405_STABLE); no se ha probado en UEDi:
+
+| Paso | Función | Efecto |
+|---|---|---|
+| Subir a borrador privado | `webservice/upload.php` | No entrega. Moodle puede normalizar el nombre del archivo |
+| Guardar | `mod_assign_save_submission` | El área de archivos pasa a ser la del borrador: **los archivos anteriores que no estén en él se eliminan**. Si la tarea no usa borradores (`submissiondrafts=0`), **guardar ya es entregar** |
+| Enviar a calificar | `mod_assign_submit_for_grading` | Solo con `submissiondrafts=1`. Cambia el estado a `submitted`; después el estudiante podría no poder editar |
+| Comprobar | `mod_assign_get_submission_status` | Estado, fecha y archivos entregados |
+
+Moodle puede responder sin error y con avisos (`warnings`) que indican que **no** guardó. En entregas de grupo, guardar puede entregar por todos los miembros.
+
+## Decisión propuesta
+
+### Comando
+
+`ponki academic submit TAREA archivo...`, solo en una terminal interactiva. Sin opción para omitir la confirmación. No hay tipo de trabajo en la API: ni la nube, ni el worker, ni el temporizador, ni un agente pueden entregar.
+
+### Pasos
+
+1. **Leer la tarea en vivo**, no la copia local.
+2. **Copiar los archivos** a un directorio privado y calcular su SHA-256. Se envía esa copia, aunque el original cambie.
+3. **Mostrar** curso, tarea, fecha límite, nombre, tamaño y huella de cada archivo, archivos que se sustituirían y si el envío es definitivo. Si va tarde, avisarlo.
+4. **Confirmar** escribiendo el identificador de la tarea. Vale para esa tarea y esos archivos, una vez.
+5. **Anotar el intento** en la PC antes de la primera escritura en la entrega.
+6. **Subir** al borrador y **volver a leer** el estado. Si la entrega cambió desde el paso 3, parar.
+7. **Guardar** y, si procede, **enviar a calificar**. Un solo intento por llamada.
+8. **Comprobar:** estado `submitted`, mismos archivos y, al descargarlos de nuevo, mismas huellas.
+
+### Resultados
+
+| Resultado | Significado | Siguiente paso |
+|---|---|---|
+| `CONFIRMED` | Comprobación completa | Se guarda un comprobante local |
+| `NOT_SENT` | Falló antes de guardar, o Moodle indica que no hay cambios | Se puede repetir con otra confirmación |
+| `DRAFT` | Guardado, pero sin enviar a calificar | Avisar claramente: **no está entregado** |
+| `UNCERTAIN` | Se cortó la respuesta o la comprobación no coincide | Nunca reintentar solo. Bloquea otro envío de esa tarea hasta que el propietario la revise en UEDi |
+
+### Casos que se rechazan en la primera versión
+
+Entregas de grupo, texto en línea u otros tipos que no sean archivos, tareas con límite de tiempo, tareas cerradas, bloqueadas o ya calificadas, y extensiones o tamaños no admitidos. También las que exigen aceptar una declaración: la acepta el propietario en UEDi, no PonkiOS.
+
+Los cuestionarios y exámenes quedan fuera de forma permanente: PonkiOS no los abre, responde ni envía.
+
+### Separación del cliente
+
+El cliente de lectura no cambia. Otro distinto admite solo `upload.php`, `mod_assign_save_submission` y `mod_assign_submit_for_grading`, y solo lo importa este comando.
+
+### Uso de agentes
+
+Un agente puede preparar un borrador si el propietario lo pide y las reglas del curso lo permiten. El propietario revisa los archivos y ejecuta `submit` por su cuenta. Dar materiales a un agente sigue sujeto a ADR-0011.
+
+## Alternativas
+
+- **Aprobar desde la nube o el móvil:** más cómodo, pero llevaría datos de la entrega a Neon y daría a la API capacidad de entregar. Reconsiderar en la Fase 4, con aprobaciones autenticadas.
+- **Entrega programada:** descartada; la confirmación no sería del momento.
+- **Solo preparar y entregar en UEDi a mano:** lo más seguro y sin código nuevo. Siempre disponible.
+
+## Consecuencias
+
+- Entregar exige estar en la PC.
+- La comprobación no garantiza que el profesor acepte el contenido.
+- No hay garantía de exactamente una vez: por eso existe `UNCERTAIN`.
+
+## Validación
+
+1. Pruebas con un Moodle simulado: avisos con respuesta correcta, cortes en cada paso, cambio de la entrega a mitad, nombre normalizado, huella distinta y cada caso rechazado.
+2. `--check`, que hace los pasos 1 a 3 sin escribir nada, con una tarea real.
+3. Primera entrega real: la ejecuta el propietario, con una tarea que quiera entregar y margen para corregir.
+
+## Referencias
+
+[ADR-0010](0010-agent-jobs-approvals-artifacts.md), [ADR-0011](0011-academic-access-and-data.md), [evidencia 0007](../evidence/0007-academic-access-research.md).

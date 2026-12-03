@@ -2,16 +2,18 @@
 
 import asyncio
 import contextlib
+import fcntl
 import json
 import logging
 import os
 import shutil
 import tempfile
 import time
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
+from uuid import uuid4
 
 from ponki_contracts.jobs import (
     AgentMode,
@@ -83,6 +85,7 @@ class AgentPaths:
 class AgentOutput:
     summary: str
     usage: AgentUsage | None = None
+    complete: bool = True  # False: cut by the model's output limit
 
 
 class AgentAdapter(Protocol):
@@ -136,6 +139,33 @@ class AgentRunner:
             await ctx.checkpoint()
             return await self._run(payload, ctx)
 
+    async def run_local(self, prompt: str, *, timeout_seconds: int = 900) -> AgentOutput:
+        """Run read-only in an empty workspace, outside the API: nothing reaches the cloud.
+
+        The log holds the owner's material, so it is kept only when the run fails. A cut answer
+        is returned with ``complete=False``: it was paid for and may be partly usable.
+        """
+        # The 32k limit of the contract belongs to API jobs; this prompt never travels there.
+        payload = AgentRunPayload(prompt="local", timeout_seconds=timeout_seconds).model_copy(
+            update={"prompt": prompt}
+        )
+        runs = self._paths.runs
+        for directory in (self._paths.logs, runs):
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        async with self._lock:
+            with (
+                tempfile.TemporaryDirectory(prefix=SESSION_PREFIX, dir=runs) as workspace,
+                tempfile.TemporaryDirectory(prefix=SESSION_PREFIX, dir=runs) as state,
+            ):
+                result, secrets = await self._execute(payload, Path(workspace), Path(state))
+        output = self._adapter.parse(result.stdout)
+        if result.timed_out or result.exit_code != 0 or output is None:
+            log = self._paths.logs / f"local-{uuid4()}.log"
+            write_log(log, result)
+            reason = "timed out" if result.timed_out else "gave no usable result"
+            raise HandlerFailedError("agent_failed", f"{self._adapter.name} {reason}; see {log}")
+        return replace(output, summary=clean_text(output.summary, secrets))
+
     async def _run(self, payload: AgentRunPayload, ctx: JobContext) -> AgentRunResult:
         job = str(ctx.job_id)
         paths = self._paths
@@ -154,7 +184,7 @@ class AgentRunner:
             output = self._adapter.parse(result.stdout)
             if result.timed_out:
                 raise HandlerFailedError("agent_timeout", "the agent exceeded its time limit")
-            if result.exit_code != 0 or output is None:
+            if result.exit_code != 0 or output is None or not output.complete:
                 raise HandlerFailedError(
                     "agent_failed",
                     f"{self._adapter.name} exited with code {result.exit_code} and no usable "
@@ -185,6 +215,13 @@ class AgentRunner:
                 shutil.rmtree(workspace, ignore_errors=True)
 
     async def _execute(
+        self, payload: AgentRunPayload, workspace: Path, state: Path
+    ) -> tuple[SandboxResult, set[str]]:
+        # The worker service and a CLI command may want the same session, which can be rotated.
+        async with session_lock(self._adapter.auth_file):
+            return await self._execute_locked(payload, workspace, state)
+
+    async def _execute_locked(
         self, payload: AgentRunPayload, workspace: Path, state: Path
     ) -> tuple[SandboxResult, set[str]]:
         stored = self._adapter.auth_file
@@ -250,6 +287,25 @@ def clean_text(text: str, secrets: Iterable[str] = ()) -> str:
 
 
 # ---------------------------------------------------------------- session files
+
+
+@contextlib.asynccontextmanager
+async def session_lock(auth_file: Path) -> AsyncIterator[None]:
+    """Exclusive between processes; waits without blocking the event loop."""
+    if not auth_file.parent.is_dir():  # no session: the caller reports it
+        yield
+        return
+    fd = os.open(auth_file.parent / ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
 
 
 def read_auth(path: Path) -> bytes | None:

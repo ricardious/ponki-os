@@ -127,17 +127,18 @@ class OpenCodeAdapter:
     def parse(self, stdout: bytes) -> AgentOutput | None:
         texts: list[str] = []
         tokens_in = tokens_out = 0
-        finished = False
+        finished = cut = False
         for event in json_events(stdout):
             kind = event.get("type")
             raw = event.get("part")
             part = raw if isinstance(raw, dict) else {}
             if kind == "step_start":
-                texts, finished = [], False
+                texts, finished, cut = [], False, False
             elif kind == "text" and isinstance(part.get("text"), str):
                 texts.append(part["text"])
             elif kind == "step_finish":
                 finished = part.get("reason") == "stop"
+                cut = part.get("reason") == "length"
                 tokens = part.get("tokens")
                 if isinstance(tokens, dict) and (
                     usage := make_usage(tokens.get("input"), tokens.get("output"))
@@ -150,10 +151,16 @@ class OpenCodeAdapter:
                     ):
                         tokens_in += cached.input_tokens + cached.output_tokens
                     tokens_out += usage.output_tokens
+                    # Also reported apart, and billed as output.
+                    reasoning = tokens.get("reasoning")
+                    if extra := make_usage(0, reasoning):
+                        tokens_out += extra.output_tokens
             elif kind == "error":
                 return None
         text = "\n".join(texts)
-        return AgentOutput(text, make_usage(tokens_in, tokens_out)) if finished and text else None
+        if not text or not (finished or cut):
+            return None
+        return AgentOutput(text, make_usage(tokens_in, tokens_out), complete=finished)
 
 
 def version(binary: Path) -> str:

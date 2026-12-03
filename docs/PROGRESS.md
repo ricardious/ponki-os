@@ -2,7 +2,7 @@
 
 Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador; `ROADMAP.md` refleja únicamente lo integrado en `main`.
 
-**Última revisión:** 2026-12-01 · `main` = `12c3659` (PR #1–#5).
+**Última revisión:** 2026-12-02 · `main` = `9ba6f77` (PR #1–#8).
 
 ## Fase 2 — Agent Engine
 
@@ -14,6 +14,10 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 | Aislamiento y proxy de red con lista permitida | Implementado y verificado en la PC ([evidencia 0005](evidence/0005-agent-isolation.md)) |
 | Adaptadores Codex y OpenCode, artefactos y CLI | Implementados; binarios reales probados con un modelo falso ([evidencia 0006](evidence/0006-agent-adapters.md)) |
 | Ejecución real con un modelo | Codex: una ejecución mínima correcta en local ([evidencia 0006](evidence/0006-agent-adapters.md)). OpenCode Go: otra igual. Escritura y tareas largas, sin probar con modelos reales |
+
+## Fase 3 — Academic Integrations
+
+Investigación con fuentes públicas hecha el 2026-12-02 ([evidencia 0007](evidence/0007-academic-access-research.md)); el servicio móvil de UEDi está activo. [ADR-0011](decisions/0011-academic-access-and-data.md) aceptado. Cliente de solo lectura `ponki academic` implementado; `login` y `sync` verificados con la cuenta real, `download` solo con un Moodle simulado. Entregas, sincronización automática y uso por agentes: sin empezar.
 
 ## Estado por módulo (Fase 1)
 

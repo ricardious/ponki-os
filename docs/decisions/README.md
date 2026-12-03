@@ -18,6 +18,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0010](0010-agent-jobs-approvals-artifacts.md) | Trabajos de agente, artefactos y aprobación humana | Aceptada |
 | [0011](0011-academic-access-and-data.md) | Acceso académico y tratamiento de datos | Aceptada |
 | [0012](0012-assignment-submissions.md) | Entregas de tareas | Propuesta |
+| [0013](0013-study-notes.md) | Notas de estudio locales | Propuesta |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

@@ -81,7 +81,7 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 - [ ] Integrar Google Calendar, Meet y Drive.
 - [ ] Recuperar transcripciones autorizadas.
 - [ ] Generar resúmenes y extraer tareas y fechas.
-- [ ] Exportar resúmenes de estudio a Obsidian.
+- [ ] Sistema de notas de estudio enlazadas en Obsidian (no simples resúmenes).
 - [ ] Base de conocimiento y planificación por curso.
 - [ ] Evaluar pgvector si la búsqueda semántica lo justifica.
 

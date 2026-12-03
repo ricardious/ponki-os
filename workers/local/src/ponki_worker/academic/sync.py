@@ -1,0 +1,338 @@
+"""Local snapshot of courses, assignments, grades and materials. Moodle text is untrusted."""
+
+import os
+import re
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+from pydantic import AwareDatetime, BaseModel, ValidationError
+
+from ponki_worker.academic.moodle import (
+    MoodleClient,
+    MoodleError,
+    MoodleSessionError,
+    MoodleUnavailableError,
+)
+from ponki_worker.academic.session import write_private
+from ponki_worker.agents.base import clean_text
+from ponki_worker.errors import ConfigurationError
+
+# Older assignments keep their known status: asking costs one request each.
+SETTLED_AFTER = timedelta(days=60)
+
+
+class Assignment(BaseModel):
+    id: int
+    name: str
+    description: str = ""
+    due: AwareDatetime | None = None
+    cutoff: AwareDatetime | None = None
+    status: str = "unknown"  # Moodle's own: new, draft, submitted, reopened
+
+
+class Grade(BaseModel):
+    id: int
+    name: str
+    grade: str
+    maximum: float | None = None
+    feedback: str = ""
+
+
+class Material(BaseModel):
+    module_id: int
+    module: str
+    path: str
+    size: int
+    modified: int
+    url: str
+
+
+class Course(BaseModel):
+    id: int
+    name: str
+    assignments: list[Assignment] = []
+    grades: list[Grade] = []
+    materials: list[Material] = []
+
+
+class Snapshot(BaseModel):
+    taken_at: AwareDatetime
+    courses: list[Course]
+    warnings: list[str] = []
+
+
+class SnapshotStore:
+    def __init__(self, data_dir: Path) -> None:
+        self.directory = data_dir / "academic"
+        self.path = self.directory / "snapshot.json"
+        self.materials = self.directory / "materials"
+
+    def load(self) -> Snapshot | None:
+        try:
+            return Snapshot.model_validate_json(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValidationError):
+            raise ConfigurationError(
+                f"{self.path} is unreadable; run: ponki academic purge"
+            ) from None
+
+    def save(self, snapshot: Snapshot) -> None:
+        write_private(self.path, snapshot.model_dump_json(indent=2))
+
+
+class _Text(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("script", "style"):
+            self._skip += 1
+        elif tag in ("p", "br", "li", "div", "tr"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip:
+            self.parts.append(data)
+
+
+def plain(value: object) -> str:
+    parser = _Text()
+    parser.feed(str(value or ""))
+    parser.close()
+    lines = (" ".join(line.split()) for line in clean_text("".join(parser.parts)).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+def _when(value: object) -> datetime | None:
+    return datetime.fromtimestamp(int(value), UTC) if isinstance(value, int) and value else None
+
+
+async def synchronize(
+    client: MoodleClient,
+    user_id: int,
+    previous: Snapshot | None,
+    *,
+    include_finished: bool = False,
+    now: datetime | None = None,
+    progress: Callable[[str], None] = lambda _: None,
+) -> Snapshot:
+    """Read everything again. A part that fails keeps its previous value plus a warning."""
+    now = now or datetime.now(UTC)
+    before = {c.id: c for c in previous.courses} if previous else {}
+    warnings: list[str] = []
+
+    async def part[T](label: str, old: T, load: Callable[[], Awaitable[T]]) -> T:
+        try:
+            return await load()
+        except (MoodleSessionError, MoodleUnavailableError):
+            raise
+        except MoodleError as exc:
+            warnings.append(f"{label}: {exc}")
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            warnings.append(f"{label}: unexpected response ({type(exc).__name__})")
+        return old
+
+    try:
+        enrolled = [
+            (int(c["id"]), plain(c["fullname"]), _when(c.get("enddate")))
+            for c in await client.call("core_enrol_get_users_courses", userid=user_id)
+        ]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise MoodleError("core_enrol_get_users_courses: unexpected response") from None
+
+    courses = []
+    settled = None if include_finished else now - SETTLED_AFTER
+    for number, (course_id, name, end) in enumerate(enrolled, 1):
+        old = before.get(course_id, Course(id=course_id, name=name))
+        if end and end < now and not include_finished:
+            if course_id in before:
+                courses.append(old)
+            continue
+        progress(f"{number}/{len(enrolled)} {name}")
+        courses.append(
+            Course(
+                id=course_id,
+                name=name,
+                assignments=await part(
+                    f"{name}, assignments",
+                    old.assignments,
+                    lambda cid=course_id, o=old: _assignments(client, cid, o, part, settled),
+                ),
+                grades=await part(
+                    f"{name}, grades",
+                    old.grades,
+                    lambda cid=course_id: _grades(client, cid, user_id),
+                ),
+                materials=await part(
+                    f"{name}, materials",
+                    old.materials,
+                    lambda cid=course_id: _materials(client, cid),
+                ),
+            )
+        )
+    return Snapshot(taken_at=now, courses=courses, warnings=warnings)
+
+
+async def _assignments(
+    client: MoodleClient,
+    course_id: int,
+    old: Course,
+    part: Callable[..., Awaitable[Any]],
+    settled: datetime | None,
+) -> list[Assignment]:
+    data = await client.call("mod_assign_get_assignments", **{"courseids[0]": course_id})
+    known = {a.id: a.status for a in old.assignments}
+    found = []
+    for course in data["courses"]:
+        for item in course["assignments"]:
+            assign_id, name = int(item["id"]), plain(item["name"])
+            due, cutoff = _when(item.get("duedate")), _when(item.get("cutoffdate"))
+            last = max((d for d in (due, cutoff) if d), default=None)
+            current = known.get(assign_id, "unknown")
+            skip = settled and last and last < settled and current != "unknown"
+
+            async def status(assign_id: int = assign_id) -> str:
+                reply = await client.call("mod_assign_get_submission_status", assignid=assign_id)
+                attempt = reply.get("lastattempt") or {}
+                submission = attempt.get("submission") or attempt.get("teamsubmission") or {}
+                return plain(submission.get("status") or "new")
+
+            found.append(
+                Assignment(
+                    id=assign_id,
+                    name=name,
+                    description=plain(item.get("intro")),
+                    due=due,
+                    cutoff=cutoff,
+                    status=current if skip else await part(f"{name}, status", current, status),
+                )
+            )
+    return found
+
+
+async def _grades(client: MoodleClient, course_id: int, user_id: int) -> list[Grade]:
+    data = await client.call("gradereport_user_get_grade_items", courseid=course_id, userid=user_id)
+    return [
+        Grade(
+            id=int(item["id"]),
+            name=plain(item.get("itemname")) or f"Total ({item['itemtype']})",
+            grade=plain(item.get("gradeformatted")) or "-",
+            maximum=item.get("grademax"),
+            feedback=plain(item.get("feedback")),
+        )
+        for user in data["usergrades"]
+        if user["userid"] == user_id  # never keep anybody else's grades
+        for item in user["gradeitems"]
+    ]
+
+
+async def _materials(client: MoodleClient, course_id: int) -> list[Material]:
+    sections = await client.call("core_course_get_contents", courseid=course_id)
+    return [
+        Material(
+            module_id=int(module["id"]),
+            module=plain(module["name"]),
+            path=f"{content.get('filepath') or '/'}{content['filename']}".lstrip("/"),
+            size=int(content.get("filesize") or 0),
+            modified=int(content.get("timemodified") or 0),
+            url=content["fileurl"],
+        )
+        for section in sections
+        for module in section["modules"]
+        for content in module.get("contents") or []
+        if content.get("type") == "file"
+        and content.get("fileurl")
+        and client.is_site_file(content["fileurl"])
+    ]
+
+
+def describe_changes(old: Snapshot | None, new: Snapshot) -> list[str]:
+    """Human-readable differences; nothing on the first synchronization."""
+    if old is None:
+        return []
+    before = {c.id: c for c in old.courses}
+    changes = []
+    for course in new.courses:
+        previous = before.get(course.id)
+        if previous is None:
+            changes.append(f"{course.name}: new course")
+            continue
+        tasks = {a.id: a for a in previous.assignments}
+        for task in course.assignments:
+            seen = tasks.get(task.id)
+            if seen is None:
+                changes.append(f"{course.name}: new assignment {task.name}")
+                continue
+            if seen.due != task.due:
+                changes.append(f"{course.name}: due date changed for {task.name}")
+            if seen.description != task.description:
+                changes.append(f"{course.name}: instructions changed for {task.name}")
+            if seen.status != task.status:
+                changes.append(f"{course.name}: {task.name} is now {task.status}")
+        grades = {g.id: (g.grade, g.feedback) for g in previous.grades}
+        changes += [
+            f"{course.name}: grade updated for {g.name}"
+            for g in course.grades
+            if grades.get(g.id, ("-", "")) != (g.grade, g.feedback)
+        ]
+        files = {(m.module_id, m.path): (m.size, m.modified) for m in previous.materials}
+        changes += [
+            f"{course.name}: new or updated file {clean_text(m.path)}"
+            for m in course.materials
+            if files.get((m.module_id, m.path)) != (m.size, m.modified)
+        ]
+    return changes
+
+
+def _component(text: str) -> str:
+    """One safe path component: no separators, control characters or leading dots."""
+    name = re.sub(r'[/\\:*?"<>|\n\t]', "_", clean_text(text)).strip(". ")
+    if len(name.encode()) > 150:
+        stem, dot, suffix = name.rpartition(".")
+        tail = dot + suffix if stem and len(suffix.encode()) <= 10 else ""
+        name = name.encode()[: 150 - len(tail.encode())].decode(errors="ignore") + tail
+    return name or "_"
+
+
+def material_path(root: Path, course: Course, material: Material) -> Path:
+    folder = root / f"{course.id} {_component(course.name)}"
+    folder /= f"{material.module_id} {_component(material.module)}"
+    return folder.joinpath(*(_component(p) for p in material.path.split("/") if p))
+
+
+async def download_materials(
+    client: MoodleClient, course: Course, root: Path
+) -> tuple[int, int, list[str]]:
+    """Download what is missing or changed: (downloaded, already up to date, problems)."""
+    downloaded = current = 0
+    problems = []
+    for material in course.materials:
+        target = material_path(root, course, material)
+        try:
+            if target.is_file():
+                info = target.stat()
+                same_size = not material.size or info.st_size == material.size
+                if same_size and int(info.st_mtime) == material.modified:
+                    current += 1
+                    continue
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            await client.download(material.url, target, expected_size=material.size)
+            os.utime(target, (material.modified, material.modified))
+            downloaded += 1
+        except (MoodleSessionError, MoodleUnavailableError):
+            raise
+        except MoodleError as exc:
+            problems.append(f"{clean_text(material.path)}: {exc}")
+        except OSError as exc:
+            problems.append(f"{clean_text(material.path)}: {type(exc).__name__}")
+    return downloaded, current, problems

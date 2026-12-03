@@ -69,7 +69,7 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 - [x] Investigar acceso autorizado a UEDi/Moodle.
 - [x] Implementar Playwright local si procede. (No procede: ADR-0011.)
 - [x] Gestionar sesiones locales.
-- [ ] Sincronizar cursos, tareas, fechas, calificaciones y materiales permitidos.
+- [x] Sincronizar cursos, tareas, fechas, calificaciones y materiales permitidos.
 - [ ] Preparar y verificar entregas autorizadas.
 
 ## Fase 4 — Communications (v0.4.0)

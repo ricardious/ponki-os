@@ -824,6 +824,21 @@ def academic_tasks(
     console.print(table)
 
 
+@academic_app.command("upcoming")
+def academic_upcoming(ctx: typer.Context) -> None:
+    """Pending activities of the Moodle dashboard, including quizzes and forums."""
+    snapshot = _snapshot(_state(ctx))
+    if snapshot.events is None:
+        raise _abort("the dashboard was not read yet; run: ponki academic sync")
+    table = Table(title=f"Dashboard ({_local(snapshot.taken_at)})")
+    for col in ("Date", "Course", "Activity", "Type"):
+        table.add_column(col)
+    for e in sorted(snapshot.events, key=lambda event: event.when):
+        late = " (overdue)" if e.when < datetime.now(UTC) else ""
+        table.add_row(_local(e.when) + late, Text(e.course), Text(e.name), Text(e.module))
+    console.print(table)
+
+
 @academic_app.command("grades")
 def academic_grades(ctx: typer.Context, course_id: int) -> None:
     """Your grades in one course, as of the last synchronization."""

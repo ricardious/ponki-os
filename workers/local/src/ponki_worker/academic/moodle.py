@@ -19,6 +19,7 @@ READ_FUNCTIONS = frozenset(
         "core_webservice_get_site_info",
         "core_enrol_get_users_courses",
         "core_course_get_contents",
+        "core_calendar_get_action_events_by_timesort",
         "mod_assign_get_assignments",
         "mod_assign_get_submission_status",
         "gradereport_user_get_grade_items",

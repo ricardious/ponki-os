@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-02) con un cambio: usar directamente el servicio móvil de Moodle con su propia cuenta. No se localizó una norma de UEDi que autorice ni prohíba clientes propios. Cliente implementado; `login` y `sync` probados con su cuenta.
+**Accepted** por el propietario (2026-12-02) con un cambio: usar directamente el servicio móvil de Moodle con su propia cuenta. No se localizó una norma de UEDi que autorice ni prohíba clientes propios. Cliente implementado; `login`, `sync` y `download` probados con su cuenta.
 
 ## Contexto
 
@@ -54,7 +54,7 @@ UEDi podría desactivar el servicio o no aceptar este uso. El token permite más
 
 ## Validación
 
-Pruebas con un Moodle simulado en `workers/local/tests/test_academic.py`. `login` y `sync` verificados con la cuenta real (evidencia 0007); `download`, pendiente.
+Pruebas con un Moodle simulado en `workers/local/tests/test_academic.py`. `login`, `sync`, `download` y `upcoming` verificados con la cuenta real (evidencia 0007).
 
 ## Referencias
 

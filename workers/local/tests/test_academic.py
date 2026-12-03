@@ -34,6 +34,7 @@ class FakeMoodle:
         self.duedate = 4_000_000_000
         self.grade = "-"
         self.file = b"%PDF"
+        self.events = []
 
     def handle(self, request):
         assert TOKEN not in str(request.url)
@@ -49,6 +50,12 @@ class FakeMoodle:
             if isinstance(error, int):
                 return httpx.Response(error, headers={"location": "https://evil.test/"})
             return httpx.Response(200, json={"errorcode": error, "message": f"secret {TOKEN}"})
+        if name == "core_calendar_get_action_events_by_timesort":
+            ids = [e["id"] for e in self.events]
+            start = ids.index(int(form["aftereventid"])) + 1 if form["aftereventid"] != "0" else 0
+            return httpx.Response(
+                200, json={"events": self.events[start : start + int(form["limitnum"])]}
+            )
         return httpx.Response(200, json=self.replies()[name])
 
     def replies(self):
@@ -301,6 +308,38 @@ def test_old_tasks_are_not_asked_again(invoke, logged_in, moodle):
     assert moodle.calls.count("mod_assign_get_submission_status") == 1
     invoke("sync", "--all")
     assert moodle.calls.count("mod_assign_get_submission_status") > 1
+
+
+def event(number, module="quiz", when=4_000_000_000):
+    course = {"fullname": "Redes"}
+    name = f"Corto {number}"
+    return {"id": number, "name": name, "modulename": module, "timesort": when, "course": course}
+
+
+def test_dashboard_timeline(invoke, logged_in, moodle):
+    moodle.events = [event(n) for n in range(1, 121)]
+    assert "•" not in invoke("sync").output
+    output = invoke("upcoming").output
+    assert output.count("quiz") == 120  # every page was read
+    moodle.events = [event(1, when=4_000_000_500), event(500), event(501, "assign")]
+    changed = invoke("sync").output
+    assert "Redes: date changed for Corto 1\n" in changed
+    assert "Redes: new on the dashboard: Corto 500" in changed
+    assert "Corto 501" not in changed
+    moodle.errors["core_calendar_get_action_events_by_timesort"] = "nopermission"
+    assert "dashboard timeline" in invoke("sync").output
+    assert "Corto 500" in invoke("upcoming").output
+
+
+def test_snapshot_from_before_the_timeline(invoke, logged_in, moodle, tmp_path):
+    invoke("sync")
+    path = tmp_path / "data" / "academic" / "snapshot.json"
+    data = json.loads(path.read_text())
+    del data["events"]
+    path.write_text(json.dumps(data))
+    assert "was not read yet" in invoke("upcoming").output
+    moodle.events = [event(1)]
+    assert "•" not in invoke("sync").output
 
 
 def test_logout_and_purge(invoke, logged_in, tmp_path):

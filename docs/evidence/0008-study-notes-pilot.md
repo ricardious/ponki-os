@@ -21,4 +21,8 @@ Otro PDF del mismo curso, de 8 páginas, también autorizado. 237 s; 6332 tokens
 
 El margen sigue siendo estrecho frente al límite de 32 000 tokens de salida: un PDF largo puede volver a cortarse.
 
+## Modo `--practice`
+
+Tercera llamada autorizada, con el PDF de la primera: 189 s; 11 298 tokens de entrada y 19 819 de salida. Respuesta completa: 12 preguntas y 5 ejercicios nuevos, 12 citas encontradas y ninguna fallida. El coordinador revisó los cálculos: correctos. No sustituyó notas anteriores; varios ejercicios repiten el tipo de problema con otros datos.
+
 **No probado:** PDF de más de 15 páginas ni Codex. La revisión de todas las notas corresponde al propietario.

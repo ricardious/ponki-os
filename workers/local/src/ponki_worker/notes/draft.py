@@ -13,6 +13,7 @@ from ponki_worker.notes.pdf import Document
 MAX_CONCEPTS = 12
 MAX_EXERCISES = 5
 MAX_QUESTIONS = 15
+PRACTICE_QUESTIONS = 12
 
 
 class _Item(BaseModel):
@@ -106,7 +107,24 @@ APUNTES ({document.name}):
 """
 
 
-def parse_draft(answer: str) -> Draft:
+def build_practice_prompt(
+    document: Document, course: str, known: list[str], done: list[Draft]
+) -> str:
+    """More exercises and questions about a PDF that already has its concepts."""
+    exercises = [e.statement for draft in done for e in draft.exercises]
+    questions = [q.question for draft in done for q in draft.questions]
+    return f"""{build_prompt(document, course, known)}
+PETICIÓN DE ESTA VEZ (manda sobre las cantidades anteriores): solo práctica para el examen.
+- "concepts": lista vacía []. En las demás listas usa los nombres exactos de conceptos existentes.
+- Primero las preguntas, después los ejercicios: {PRACTICE_QUESTIONS} preguntas y \
+{MAX_EXERCISES} ejercicios.
+- Cubre todo el documento, con más peso en lo que se calcula. Varía los datos y la dificultad.
+- No repitas ni parafrasees estos ejercicios: {json.dumps(exercises, ensure_ascii=False)}
+- Ni estas preguntas: {json.dumps(questions, ensure_ascii=False)}
+"""
+
+
+def parse_draft(answer: str, *, practice: bool = False) -> Draft:
     """Accept item by item: one malformed note must not waste a paid run."""
     start, end = answer.find("{"), answer.rfind("}")
     draft = Draft()
@@ -117,11 +135,12 @@ def parse_draft(answer: str) -> Draft:
         draft.rejected.append("the answer was cut or malformed: only complete items were kept")
     if not isinstance(data, dict):
         raise ConfigurationError("the agent did not answer with JSON")
-    draft.concepts = _items(data, "concepts", Concept, MAX_CONCEPTS, draft.rejected)
+    if not practice:
+        draft.concepts = _items(data, "concepts", Concept, MAX_CONCEPTS, draft.rejected)
     draft.exercises = _items(data, "exercises", Exercise, MAX_EXERCISES, draft.rejected)
     draft.questions = _items(data, "questions", Question, MAX_QUESTIONS, draft.rejected)
-    if not draft.concepts:
-        raise ConfigurationError("the agent gave no usable concepts")
+    if not (draft.exercises or draft.questions if practice else draft.concepts):
+        raise ConfigurationError("the agent gave no usable notes")
     return draft
 
 
@@ -130,10 +149,9 @@ def _recover(answer: str) -> dict[str, Any]:
     decoder = json.JSONDecoder(strict=False)
     separators = re.compile(r"[\s,]*")
     found: dict[str, Any] = {}
-    position = 0
     for key in ("concepts", "exercises", "questions"):
         # Lists of objects only: an exercise also has a "concepts" list, of strings.
-        match = re.compile(rf'"{key}"\s*:\s*\[\s*(?=\{{)').search(answer, position)
+        match = re.compile(rf'"{key}"\s*:\s*\[\s*(?=\{{)').search(answer)
         if match is None:
             continue
         items, position = [], match.end()

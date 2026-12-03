@@ -139,6 +139,36 @@ def test_reuse_needs_no_model_and_changes_nothing(setup):
     assert not any(word in again.output for word in ("created", "updated", "proposed"))
 
 
+def test_practice_rounds_add_without_replacing(setup):
+    assert "build the notes of this PDF first" in setup.build("--practice").output
+    setup.build("--map", "P1")
+    first = setup.note("Ejercicios/SO2 - Ejercicio - Traducir.md")
+    before = first.read_text()
+    assert "no saved answer" in setup.build("--practice", "--reuse").output
+    setup.reply = answer(
+        concepts=[], exercises=[{"title": "Traducir", "statement": "N", "steps": ["x"]}]
+    )
+    for number in (1, 2):
+        result = setup.build("--practice", "--map", "P1")
+        assert result.exit_code == 0, result.output
+        assert setup.note(f"Ejercicios/SO2 - Ejercicio - Traducir - práctica {number}.md").exists()
+        assert setup.note(f"Preguntas/SO2 - Preguntas - M-1.2 - práctica {number}.md").exists()
+    assert first.read_text() == before
+    assert 'estos ejercicios: ["Calcula", "N"]' in setup.prompts[-1]
+    assert "práctica 2]]" in setup.note("SO2 - Mapa - P1.md").read_text()
+    assert "created" not in setup.build("--practice", "--reuse", "--map", "P1").output
+    assert len(setup.prompts) == 3
+
+
+def test_a_cut_practice_answer_with_questions_first():
+    item = json.loads(answer())
+    text = json.dumps(
+        {"concepts": [], "questions": item["questions"], "exercises": item["exercises"] * 2}
+    )
+    draft = parse_draft(text[:-20], practice=True)
+    assert [len(x) for x in (draft.questions, draft.exercises)] == [1, 1]
+
+
 def test_owner_changes_are_never_overwritten(setup):
     setup.build()
     edited = setup.note("Conceptos/SO2 - Tabla de páginas.md")

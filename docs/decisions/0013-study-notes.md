@@ -26,6 +26,8 @@ Comprobado en la PC: `pdftotext` separa el texto por página y los apuntes de mu
 5. **Validar y generar** el Markdown con plantillas de PonkiOS.
 6. **Dejar todo en borrador** y mostrar qué se creó, qué se rechazó y por qué.
 
+`--practice` pide solo preguntas y ejercicios nuevos de un PDF ya procesado. Cada ronda tiene sus propias notas y recibe las anteriores para no repetirlas.
+
 ### Tipos de nota
 
 | Tipo | Contenido |

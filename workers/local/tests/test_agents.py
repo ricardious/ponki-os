@@ -97,7 +97,9 @@ def test_opencode_takes_last_step_and_adds_tokens(paths):
     assert out is not None
     assert (out.summary, out.usage.input_tokens, out.usage.output_tokens) == ("Hola final", 22, 10)
     assert parse(lines(*steps)) is None
-    assert parse(lines(*steps, oc("step_finish", reason="length", tokens=tokens))) is None
+    cut = parse(lines(*steps, oc("step_finish", reason="length", tokens=tokens)))
+    assert cut is not None
+    assert not cut.complete
     assert parse(lines({"type": "error", "error": {"name": "UnknownError"}})) is None
 
 
@@ -327,3 +329,19 @@ def test_opencode_needs_a_session_for_the_chosen_provider(paths, monkeypatch, tm
     agent.auth_file.write_text('{"opencode-go": {"type": "api", "key": "x"}}')
     assert agent.problem() is None
     assert agent.login_command()[0][-2:] == ["--provider", "opencode-go"]
+
+
+def test_opencode_answer_cut_by_the_output_limit(paths):
+    tokens = {"input": 1, "output": 2, "reasoning": 30}
+    finish = oc("step_finish", reason="length", tokens=tokens)
+    out = OpenCodeAdapter(paths).parse(lines(oc("step_start"), oc("text", text="a"), finish))
+    assert out is not None
+    assert (out.complete, out.usage.output_tokens) == (False, 32)
+
+
+async def test_a_cut_answer_fails_an_api_job(adapter, paths, monkeypatch):
+    fake_run(monkeypatch, lambda spec: None)
+    monkeypatch.setattr(adapter, "parse", lambda stdout: AgentOutput("a", complete=False))
+    with pytest.raises(HandlerFailedError) as info:
+        await AgentRunner(adapter, paths)(payload(), ctx())
+    assert info.value.code == "agent_failed"

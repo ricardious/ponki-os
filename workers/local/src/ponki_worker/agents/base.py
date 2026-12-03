@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 from uuid import uuid4
@@ -85,6 +85,7 @@ class AgentPaths:
 class AgentOutput:
     summary: str
     usage: AgentUsage | None = None
+    complete: bool = True  # False: cut by the model's output limit
 
 
 class AgentAdapter(Protocol):
@@ -141,7 +142,8 @@ class AgentRunner:
     async def run_local(self, prompt: str, *, timeout_seconds: int = 900) -> AgentOutput:
         """Run read-only in an empty workspace, outside the API: nothing reaches the cloud.
 
-        The log holds the owner's material, so it is kept only when the run fails.
+        The log holds the owner's material, so it is kept only when the run fails. A cut answer
+        is returned with ``complete=False``: it was paid for and may be partly usable.
         """
         # The 32k limit of the contract belongs to API jobs; this prompt never travels there.
         payload = AgentRunPayload(prompt="local", timeout_seconds=timeout_seconds).model_copy(
@@ -162,7 +164,7 @@ class AgentRunner:
             write_log(log, result)
             reason = "timed out" if result.timed_out else "gave no usable result"
             raise HandlerFailedError("agent_failed", f"{self._adapter.name} {reason}; see {log}")
-        return AgentOutput(clean_text(output.summary, secrets), output.usage)
+        return replace(output, summary=clean_text(output.summary, secrets))
 
     async def _run(self, payload: AgentRunPayload, ctx: JobContext) -> AgentRunResult:
         job = str(ctx.job_id)
@@ -182,7 +184,7 @@ class AgentRunner:
             output = self._adapter.parse(result.stdout)
             if result.timed_out:
                 raise HandlerFailedError("agent_timeout", "the agent exceeded its time limit")
-            if result.exit_code != 0 or output is None:
+            if result.exit_code != 0 or output is None or not output.complete:
                 raise HandlerFailedError(
                     "agent_failed",
                     f"{self._adapter.name} exited with code {result.exit_code} and no usable "

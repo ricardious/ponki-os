@@ -1,6 +1,7 @@
 """What the agent is asked for and what is accepted back. Its answer is untrusted data."""
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -26,7 +27,7 @@ class Claim(_Item):
 
 class Relation(_Item):
     concept: str = Field(min_length=1, max_length=100)
-    kind: Literal["requires", "part_of", "contrasts_with"]
+    kind: Literal["requires", "part_of", "causes", "contrasts_with"]
     reason: str = Field(min_length=1, max_length=400)
 
 
@@ -61,11 +62,13 @@ class Draft:
     rejected: list[str] = field(default_factory=list)
 
 
+# Asking for less than is accepted leaves room for the model's reasoning.
+_ASKED = (8, 4, 10)
 _SHAPE = """{
  "concepts": [{"name": "", "aliases": [""],
    "claims": [{"text": "", "page": 1, "quote": ""}],
    "beyond": "",
-   "relations": [{"concept": "", "kind": "requires|part_of|contrasts_with", "reason": ""}]}],
+   "relations": [{"concept": "", "kind": "requires|part_of|causes|contrasts_with", "reason": ""}]}],
  "exercises": [{"title": "", "statement": "", "steps": [""], "mistakes": [""], "concepts": [""]}],
  "questions": [{"question": "", "text": "respuesta", "page": 1, "quote": "", "concept": ""}]
 }"""
@@ -80,13 +83,14 @@ Responde SOLO con un objeto JSON válido, sin texto antes ni después y sin bloq
 {_SHAPE}
 
 Reglas:
-- Como máximo {MAX_CONCEPTS} conceptos, {MAX_EXERCISES} ejercicios y {MAX_QUESTIONS} preguntas. \
-Prefiere pocos y buenos.
+- Como máximo {_ASKED[0]} conceptos, {_ASKED[1]} ejercicios y {_ASKED[2]} preguntas. \
+Prefiere pocos y buenos, con textos breves.
 - Un concepto es UNA idea. "claims": de 2 a 6 afirmaciones claras, con tus palabras.
 - "quote": copia literal y seguida de esa página, de 5 a 25 palabras, sin puntos suspensivos ni \
 correcciones. Se comprobará automáticamente.
 - Si algo no está en los apuntes, va solo en "beyond" (o déjalo vacío).
-- "relations": enlaza conceptos de esta respuesta o de la lista de existentes, por nombre exacto.
+- "relations": enlaza conceptos de esta respuesta o de la lista de existentes, por nombre exacto. \
+"part_of" solo si uno es un componente del otro; si lo provoca, "causes".
 - Si un concepto ya existe, usa exactamente el mismo nombre.
 - "exercises": problemas resolubles como los de un examen, con números concretos si procede. \
 Comprueba cada cálculo antes de responder.
@@ -105,19 +109,43 @@ APUNTES ({document.name}):
 def parse_draft(answer: str) -> Draft:
     """Accept item by item: one malformed note must not waste a paid run."""
     start, end = answer.find("{"), answer.rfind("}")
+    draft = Draft()
     try:
         data = json.loads(answer[start : end + 1], strict=False)
     except (ValueError, RecursionError):
-        data = None
+        data = _recover(answer)
+        draft.rejected.append("the answer was cut or malformed: only complete items were kept")
     if not isinstance(data, dict):
         raise ConfigurationError("the agent did not answer with JSON")
-    draft = Draft()
     draft.concepts = _items(data, "concepts", Concept, MAX_CONCEPTS, draft.rejected)
     draft.exercises = _items(data, "exercises", Exercise, MAX_EXERCISES, draft.rejected)
     draft.questions = _items(data, "questions", Question, MAX_QUESTIONS, draft.rejected)
     if not draft.concepts:
         raise ConfigurationError("the agent gave no usable concepts")
     return draft
+
+
+def _recover(answer: str) -> dict[str, Any]:
+    """Every complete object of each top-level list, up to the point where the text breaks."""
+    decoder = json.JSONDecoder(strict=False)
+    separators = re.compile(r"[\s,]*")
+    found: dict[str, Any] = {}
+    position = 0
+    for key in ("concepts", "exercises", "questions"):
+        # Lists of objects only: an exercise also has a "concepts" list, of strings.
+        match = re.compile(rf'"{key}"\s*:\s*\[\s*(?=\{{)').search(answer, position)
+        if match is None:
+            continue
+        items, position = [], match.end()
+        while answer.startswith("{", position):
+            try:
+                item, position = decoder.raw_decode(answer, position)
+            except (ValueError, RecursionError):
+                break
+            items.append(item)
+            position = separators.match(answer, position).end()  # type: ignore[union-attr]
+        found[key] = items
+    return found
 
 
 def _items[T: BaseModel](

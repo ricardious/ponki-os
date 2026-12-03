@@ -1002,6 +1002,8 @@ def _ask_agent(
         output = _run(lambda: AgentRunner(adapter, paths).run_local(prompt))
     except HandlerFailedError as exc:
         raise ConfigurationError(str(exc)) from None
+    if not output.complete:
+        console.print("! The model reached its output limit: the answer is incomplete.")
     if output.usage:
         console.print(
             f"Tokens: {output.usage.input_tokens} in, {output.usage.output_tokens} out.",

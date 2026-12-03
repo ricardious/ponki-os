@@ -21,7 +21,12 @@ from ponki_worker.notes.draft import Claim, Concept, Draft, Exercise
 from ponki_worker.notes.pdf import Document
 
 ROOT = "Universidad"
-KINDS = {"requires": "Requiere", "part_of": "Es parte de", "contrasts_with": "Contrasta con"}
+KINDS = {
+    "requires": "Requiere",
+    "part_of": "Es parte de",
+    "causes": "Provoca",
+    "contrasts_with": "Contrasta con",
+}
 
 
 class Entry(BaseModel):

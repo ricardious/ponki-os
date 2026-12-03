@@ -207,6 +207,14 @@ def test_bad_items_are_dropped_one_by_one():
             parse_draft(bad)
 
 
+def test_a_cut_answer_keeps_its_complete_items():
+    whole = answer(exercises=[json.loads(answer())["exercises"][0] | {"concepts": ["a"]}] * 2)
+    cut = whole[: whole.index('"questions"') + 40]
+    draft = parse_draft("texto " + cut)
+    assert [len(x) for x in (draft.concepts, draft.exercises, draft.questions)] == [1, 2, 0]
+    assert "cut or malformed" in draft.rejected[0]
+
+
 def test_quotes_need_length_and_the_right_page():
     document = Document("a", "0", (PAGE, "otra página con bastante texto dentro de ella"))
     assert document.has_quote(1, QUOTE.upper())

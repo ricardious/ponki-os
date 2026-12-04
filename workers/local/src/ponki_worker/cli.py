@@ -87,6 +87,7 @@ from ponki_worker.agents.artifacts import verify
 from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
+from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
@@ -390,6 +391,7 @@ def worker_start(
                 registry=await build_registry(state.agent_paths(), wanted=creds.capabilities),
                 config=config,
                 wake_file=WakeFile(state.credential_store().directory),
+                on_outcome=ApprovalInbox(state.agent_paths().data_dir).record,
             )
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -1263,7 +1265,38 @@ def _bot(state: CliState) -> Bot:
             return {i: await still_pending(c, i) for i in ids}
 
     sender = TelegramSender(config, transport=state.transport)
-    return Bot(sender, BotStore(paths.data_dir), snapshots, ask, live=live)
+    return Bot(
+        sender,
+        BotStore(paths.data_dir),
+        snapshots,
+        ask,
+        live=live,
+        approver=_approver(state),
+        inbox=ApprovalInbox(paths.data_dir),
+    )
+
+
+def _approver(state: CliState) -> Approver | None:
+    """Only when ~/.config/ponki/admin.token exists (ADR-0016)."""
+    paths = state.agent_paths()
+    admin = load_admin_token(paths.config_dir)
+    if admin is None:
+        return None
+
+    async def fetch(job_id: UUID) -> tuple[JobView, list[ArtifactView]]:
+        return await _load_review(state, admin, job_id)
+
+    async def decide(job_id: UUID, result_sha256: str, approve: bool) -> JobView:
+        request = JobDecisionRequest(subject_sha256=result_sha256, note="Telegram")
+        async with state.client(admin) as client:
+            return await client.decide_job(job_id, request, approve=approve)
+
+    async def waiting() -> list[JobView]:
+        async with state.client(admin) as client:
+            found = await client.list_jobs(status=JobStatus.WAITING_APPROVAL, limit=20)
+        return found.items
+
+    return Approver(fetch, decide, waiting, paths.artifacts)
 
 
 @bot_app.command("serve")

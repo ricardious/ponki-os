@@ -13,13 +13,16 @@ from contextlib import suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
+from ponki_contracts.jobs import JobStatus
 from ponki_worker.academic.alerts import format_summary, kind_name, utcnow
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput
+from ponki_worker.approvals import ApprovalInbox, Approver, code, describe
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.telegram import TelegramError, TelegramSender
@@ -45,9 +48,12 @@ Comandos rápidos (sin IA):
 /tareas — lo pendiente de los próximos 14 días
 /resumen — los próximos 7 días
 /olvidar — borra la conversación reciente
+/pendientes — resultados de agentes por aprobar
+/aprobar CÓDIGO, /rechazar CÓDIGO — decidir sobre uno de ellos
 /ayuda — este mensaje
 
-Solo respondo: no entrego tareas ni cambio nada en UEDi."""
+No entrego tareas ni cambio nada en UEDi. Aprobar un resultado solo lo acepta: no ejecuta nada."""
+APPROVAL_DAYS = 7
 
 LIVE_AHEAD = timedelta(days=7)
 LIVE_MAX = 10
@@ -63,8 +69,15 @@ class Turn(BaseModel):
     at: AwareDatetime
 
 
+class Waiting(BaseModel):
+    job_id: UUID
+    result_sha256: str
+    at: AwareDatetime
+
+
 class BotState(BaseModel):
     offset: int | None = None
+    approvals: dict[str, Waiting] = {}  # code -> the exact version announced
     history: list[Turn] = []
     day: date | None = None
     asked: int = 0
@@ -209,15 +222,19 @@ class Bot:
         ask: Ask,
         *,
         live: Live | None = None,
+        approver: Approver | None = None,
+        inbox: ApprovalInbox | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self.sender, self.store, self.snapshots = sender, store, snapshots
         self.ask, self.live, self.now = ask, live, now
+        self.approver, self.inbox = approver, inbox
         self.state = store.load()
 
     async def poll_once(self, *, wait: int = 50) -> int:
         """Handle one batch. The offset is saved before answering: a crash never repeats a
         paid question (at most once)."""
+        await self.announce()
         updates = await self.sender.updates(self.state.offset, wait=wait)
         stale = 0
         for update in sorted(updates, key=lambda u: int(u.get("update_id", 0))):
@@ -255,9 +272,85 @@ class Bot:
             self.state.history = []
             self.store.save(self.state)
             return "Listo, olvidé la conversación reciente."
+        if command in ("/aprobar", "/rechazar", "/pendientes"):
+            if self.approver is None:
+                return "Las aprobaciones desde Telegram no están activadas en la PC (ADR-0016)."
+            if command == "/pendientes":
+                return await self._waiting()
+            argument = text.split()[1] if len(text.split()) > 1 else ""
+            return await self._decide(argument, approve=command == "/aprobar")
         if command is not None:
             return HELP
         return await self._ask(text, snapshot, now)
+
+    # ------------------------------------------------------------ approvals (ADR-0016)
+
+    def _remember(self, job_id: UUID, result_sha256: str) -> str:
+        now = self.now()
+        self.state.approvals = {
+            k: v
+            for k, v in self.state.approvals.items()
+            if now - v.at < timedelta(days=APPROVAL_DAYS) and v.job_id != job_id
+        }
+        self.state.approvals[code(result_sha256)] = Waiting(
+            job_id=job_id, result_sha256=result_sha256, at=now
+        )
+        self.store.save(self.state)
+        return code(result_sha256)
+
+    async def announce(self) -> None:
+        """Tell the owner about jobs the worker left waiting. Kept in the inbox on errors."""
+        if self.approver is None or self.inbox is None:
+            return
+        for job_id in self.inbox.pending():
+            try:
+                job, files = await self.approver.fetch(job_id)
+                if job.status is JobStatus.WAITING_APPROVAL and job.result_sha256:
+                    self._remember(job.id, job.result_sha256)
+                    await self.sender.send(describe(job, files, self.approver.artifacts_dir))
+            except PonkiError as exc:
+                logger.warning("approval %s not announced yet: %s", job_id, exc)
+                return
+            self.inbox.done(job_id)
+
+    async def _waiting(self) -> str:
+        try:
+            jobs = await self.approver.waiting() if self.approver else []
+        except PonkiError as exc:
+            return f"No pude consultar la API: {exc}"
+        if not jobs:
+            return "No hay resultados esperando aprobación."
+        lines = ["Esperando aprobación:"]
+        for job in jobs:
+            if job.result_sha256:
+                key = self._remember(job.id, job.result_sha256)
+                summary = _line(str((job.result or {}).get("summary") or ""), 160)
+                lines.append(f"• {job.type.value} · {summary}\n  /aprobar {key} · /rechazar {key}")
+        return "\n".join(lines)
+
+    async def _decide(self, argument: str, *, approve: bool) -> str:
+        verb = "aprobar" if approve else "rechazar"
+        waiting = self.state.approvals.get(argument.strip().lower())
+        if waiting is None or self.approver is None:
+            return "No tengo ningún resultado pendiente con ese código. Usa /pendientes."
+        try:
+            job, _ = await self.approver.fetch(waiting.job_id)
+            if job.status is not JobStatus.WAITING_APPROVAL:
+                result = f"Ese trabajo ya está {job.status.value}: no hice nada."
+            elif job.result_sha256 != waiting.result_sha256:
+                result = (
+                    "El resultado cambió desde que te lo mostré: no hice nada. Usa /pendientes."
+                )
+            else:
+                # Bound to the version shown: the API answers 409 if it changed meanwhile.
+                done = await self.approver.decide(job.id, waiting.result_sha256, approve)
+                label = "✅ Aprobado" if approve else "❌ Rechazado"
+                result = f"{label}: {done.id} ({done.status.value})"
+        except PonkiError as exc:
+            return f"No pude {verb}: {exc}. Revisa el estado con /pendientes."
+        self.state.approvals.pop(argument.strip().lower(), None)
+        self.store.save(self.state)
+        return result
 
     def _snapshot(self) -> Snapshot | None:
         try:

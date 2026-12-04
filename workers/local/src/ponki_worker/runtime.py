@@ -66,6 +66,7 @@ class WorkerRuntime:
         clock: Callable[[], float] = time.monotonic,
         uniform: Uniform | None = None,
         wake_file: WakeFile | None = None,
+        on_outcome: Callable[[JobOutcome], None] | None = None,
     ) -> None:
         self._client = client
         self._creds = credentials
@@ -76,6 +77,7 @@ class WorkerRuntime:
         )
         self._stop = asyncio.Event()
         self._wake_file = wake_file
+        self._on_outcome = on_outcome  # e.g. tell the Telegram bot about a pending approval
         self._wake = asyncio.Event()  # "check now" requested locally
         self._polled = asyncio.Event()  # a claim just reached the API
         self._slots = asyncio.Semaphore(self._config.max_concurrency)
@@ -302,6 +304,11 @@ class WorkerRuntime:
             outcome = await coro
             self.outcomes[outcome.outcome.value] += 1
             self.last_outcomes = [*self.last_outcomes[-49:], outcome]
+            if self._on_outcome is not None:
+                try:
+                    self._on_outcome(outcome)
+                except Exception:  # a notification must never affect the job loop
+                    logger.warning("outcome hook failed", extra={"job_id": str(outcome.job_id)})
         except asyncio.CancelledError:
             self.outcomes["cancelled_on_shutdown"] += 1
             raise

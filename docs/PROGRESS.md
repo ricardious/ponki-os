@@ -21,7 +21,7 @@ Investigación con fuentes públicas hecha el 2026-12-02 ([evidencia 0007](evide
 
 ## Fase 4 — Communications
 
-Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-alerts.md), aceptado con detalle): cambios tras cada sincronización, recordatorios 24 h y 3 h antes del cierre y resumen diario de 7 días, enviados desde la PC a un único chat. Primer envío real correcto el 2026-12-03 (un recordatorio y el resumen). Bot con IA ([ADR-0015](decisions/0015-telegram-bot-with-ai.md)): solo atiende el chat privado del propietario; comandos rápidos y preguntas respondidas por OpenCode en local, sin capacidad de actuar. `ponki bot ask` respondió una pregunta real en 18 s. Las aprobaciones por Telegram siguen pendientes.
+Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-alerts.md), aceptado con detalle): cambios tras cada sincronización, recordatorios 24 h y 3 h antes del cierre y resumen diario de 7 días, enviados desde la PC a un único chat. Primer envío real correcto el 2026-12-03 (un recordatorio y el resumen). Bot con IA ([ADR-0015](decisions/0015-telegram-bot-with-ai.md)): solo atiende el chat privado del propietario; comandos rápidos y preguntas respondidas por OpenCode en local, sin capacidad de actuar. `ponki bot ask` respondió una pregunta real en 18 s. Aprobaciones por Telegram ([ADR-0016](decisions/0016-telegram-approvals.md)): solo resultados de agentes en `WAITING_APPROVAL`, con código ligado a `result_sha256`; nunca entregas. Probadas con API simulada; sin aprobación real todavía.
 
 ## Estado por módulo (Fase 1)
 

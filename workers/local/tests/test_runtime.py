@@ -194,3 +194,18 @@ async def test_expired_lease_job_is_reclaimed_after_reconnect(api, client, fast_
     assert job.status == "COMPLETED"
     assert job.attempts == 2
     assert rt.outcomes == {"abandoned": 1, "completed": 1}
+
+
+async def test_outcome_hook_sees_every_job_and_never_breaks_the_loop(api, client, fast_config):
+    seen = []
+
+    def hook(outcome):
+        seen.append(outcome.job_id)
+        raise RuntimeError("notification failed")
+
+    first, second = api.add_job(), api.add_job()
+    rt = runtime(api, client, fast_config, on_outcome=hook)
+    await asyncio.wait_for(rt.run(max_jobs=2), 3)
+    assert sorted(seen) == sorted([first, second])
+    assert api.jobs[first].status == api.jobs[second].status == "COMPLETED"
+    assert rt.outcomes == {"completed": 2}

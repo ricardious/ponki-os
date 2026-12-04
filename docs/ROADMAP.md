@@ -75,7 +75,7 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 ## Fase 4 — Communications (v0.4.0)
 - [x] Telegram: bot, notificaciones y comandos.
 - [ ] Aprobaciones autenticadas.
-- [ ] Evaluar e integrar WhatsApp autorizado. (Evaluado: [evidencia 0010](evidence/0010-whatsapp-evaluation.md); propuesta de no integrar, [ADR-0017](decisions/0017-whatsapp-not-now.md).)
+- [x] Evaluar e integrar WhatsApp autorizado. (Evaluado; no procede por ahora: [evidencia 0010](evidence/0010-whatsapp-evaluation.md), [ADR-0017](decisions/0017-whatsapp-not-now.md).)
 
 ## Fase 5 — Academic Intelligence (v0.5.0)
 - [ ] Integrar Google Calendar, Meet y Drive.

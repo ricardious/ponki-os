@@ -24,4 +24,4 @@ Integrar WhatsApp de forma autorizada exigiría:
 - plantillas de pago;
 - un relé público en la nube.
 
-A cambio no añade nada que Telegram no haga ya. Además, la parte de IA choca con las condiciones de Meta. Recomendación: no integrarlo ahora y reconsiderarlo solo si el propietario necesita WhatsApp de verdad (ver [ADR-0017](../decisions/0017-whatsapp-not-now.md)).
+A cambio no añade nada que Telegram no haga ya. Además, la parte de IA choca con las condiciones de Meta. Decisión del propietario: no integrarlo ahora y reconsiderarlo solo si necesita WhatsApp de verdad ([ADR-0017](../decisions/0017-whatsapp-not-now.md)).

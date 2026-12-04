@@ -2,13 +2,13 @@
 
 ## Estado
 
-**Proposed** (2026-12-03). Pendiente de decisión del propietario.
+**Accepted** por el propietario (2026-12-03).
 
 ## Contexto
 
 La Fase 4 pide evaluar e integrar WhatsApp de forma autorizada. El canal de Telegram ya cubre avisos, preguntas con IA y aprobaciones (ADR-0014, ADR-0015 y ADR-0016). La evaluación está en la [evidencia 0010](../evidence/0010-whatsapp-evaluation.md).
 
-## Decisión propuesta
+## Decisión
 
 No integrar WhatsApp por ahora. Telegram es el único canal.
 

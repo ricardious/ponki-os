@@ -157,9 +157,9 @@ def summary_due(state: AlertState, now: datetime) -> bool:
     return local.hour >= SUMMARY_HOUR and state.summary_day != local.date()
 
 
-def format_summary(snapshot: Snapshot, now: datetime) -> str:
-    items = pending(snapshot, now, now + timedelta(days=SUMMARY_DAYS))
-    lines = [f"☀️ Próximos {SUMMARY_DAYS} días"]
+def format_summary(snapshot: Snapshot, now: datetime, *, days: int = SUMMARY_DAYS) -> str:
+    items = pending(snapshot, now, now + timedelta(days=days))
+    lines = [f"☀️ Próximos {days} días"]
     if not items:
         lines.append("Nada pendiente en UEDi.")
     day = None

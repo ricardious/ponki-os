@@ -1,0 +1,268 @@
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from ponki_worker import bot as bot_module
+from ponki_worker.academic import Course, Snapshot, SnapshotStore
+from ponki_worker.academic.sync import Assignment, Event, Grade
+from ponki_worker.agents.base import AgentOutput
+from ponki_worker.bot import (
+    DAILY_LIMIT,
+    HISTORY_TURNS,
+    Bot,
+    BotStore,
+    academic_context,
+    owner_message,
+)
+from ponki_worker.handlers import HandlerFailedError
+from ponki_worker.telegram import TelegramConfig, TelegramSender
+
+BOT = "123456:" + "B" * 35
+OWNER = 42
+NOW = datetime.now(UTC).replace(microsecond=0)
+
+
+def snapshot() -> Snapshot:
+    course = Course(
+        id=7,
+        name="SO2",
+        assignments=[
+            Assignment(
+                id=1,
+                name="Pr-2.1",
+                description="<p>Implementar <b>paginación</b></p>",
+                due=NOW + timedelta(days=2),
+                status="new",
+            ),
+            Assignment(id=2, name="Pr-0 vieja", due=NOW - timedelta(days=60), status="new"),
+            Assignment(
+                id=3,
+                name="Pr-1.3",
+                description="ya entregada",
+                due=NOW - timedelta(days=1),
+                status="submitted",
+            ),
+        ],
+        grades=[Grade(id=1, name="Pr-1.3", grade="95.00", maximum=100)],
+    )
+    quiz = Event(id=9, name="Quiz 2", course="SO2", module="quiz", when=NOW + timedelta(days=3))
+    return Snapshot(taken_at=NOW, courses=[course], events=[quiz])
+
+
+class FakeTelegram:
+    def __init__(self) -> None:
+        self.queue: list[dict] = []
+        self.sent: list[str] = []
+        self.offsets: list[int | None] = []
+        self.typing = 0
+        self.next_id = 100
+
+    def message(self, text, *, sender=OWNER, chat=OWNER, kind="private", age=timedelta(0)):
+        self.next_id += 1
+        self.queue.append(
+            {
+                "update_id": self.next_id,
+                "message": {
+                    "message_id": self.next_id,
+                    "date": int((NOW - age).timestamp()),
+                    "chat": {"id": chat, "type": kind},
+                    "from": {"id": sender, "is_bot": False},
+                    "text": text,
+                },
+            }
+        )
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.telegram.org"
+        method = request.url.path.rsplit("/", 1)[1]
+        body = json.loads(request.content)
+        if method == "getUpdates":
+            self.offsets.append(body.get("offset"))
+            assert body["allowed_updates"] == ["message"]
+            batch, self.queue = self.queue, []
+            return httpx.Response(200, json={"ok": True, "result": batch})
+        assert body["chat_id"] == OWNER
+        if method == "sendChatAction":
+            self.typing += 1
+        else:
+            self.sent.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+
+class FakeAgent:
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+        self.fail = False
+
+    async def __call__(self, prompt: str) -> AgentOutput:
+        self.prompts.append(prompt)
+        if self.fail:
+            raise HandlerFailedError("agent_failed", "opencode gave no usable result")
+        return AgentOutput(summary=f"respuesta {len(self.prompts)}")
+
+
+@pytest.fixture
+def telegram():
+    return FakeTelegram()
+
+
+@pytest.fixture
+def agent():
+    return FakeAgent()
+
+
+@pytest.fixture
+def make_bot(telegram, agent, tmp_path):
+    SnapshotStore(tmp_path).save(snapshot())
+
+    def make(**kwargs):
+        sender = TelegramSender(
+            TelegramConfig(token=SecretStr(BOT), chat_id=OWNER),
+            transport=httpx.MockTransport(telegram.handle),
+        )
+        return Bot(
+            sender, BotStore(tmp_path), SnapshotStore(tmp_path), agent, now=lambda: NOW, **kwargs
+        )
+
+    return make
+
+
+def test_only_the_owner_in_private():
+    def update(chat=OWNER, sender=OWNER, kind="private", is_bot=False):
+        return {
+            "message": {
+                "chat": {"id": chat, "type": kind},
+                "from": {"id": sender, "is_bot": is_bot},
+            }
+        }
+
+    assert owner_message(update(), OWNER) is not None
+    assert owner_message(update(sender=7, chat=7), OWNER) is None
+    assert owner_message(update(chat=-100, kind="group"), OWNER) is None
+    assert owner_message(update(chat=OWNER, kind="group"), OWNER) is None
+    assert owner_message(update(is_bot=True), OWNER) is None
+    assert owner_message({"edited_message": {}}, OWNER) is None
+
+
+async def test_strangers_get_nothing_and_cost_nothing(make_bot, telegram, agent):
+    telegram.message("hola", sender=7, chat=7)
+    telegram.message("hola", chat=-100, kind="group", sender=OWNER)
+    await make_bot().poll_once(wait=0)
+    assert telegram.sent == []
+    assert agent.prompts == []
+
+
+async def test_question_goes_to_the_agent_with_the_data(make_bot, telegram, agent):
+    telegram.message("¿qué tengo esta semana?")
+    bot = make_bot()
+    await bot.poll_once(wait=0)
+    assert telegram.sent == ["respuesta 1"]
+    assert telegram.typing >= 1
+    (prompt,) = agent.prompts
+    assert "Pr-2.1" in prompt
+    assert "Implementar paginación" in prompt  # plain text, no HTML
+    assert "Quiz 2 (cuestionario)" in prompt
+    assert "Pr-0 vieja" not in prompt  # outside the window
+    assert "ya entregada" not in prompt  # no statement for submitted work
+    assert "95.00" not in prompt  # grades only when asked
+    assert "¿qué tengo esta semana?" in prompt
+    # The offset moves on: nothing is answered twice.
+    await bot.poll_once(wait=0)
+    assert telegram.offsets == [None, 102]
+    assert len(agent.prompts) == 1
+
+
+async def test_grades_only_when_the_question_is_about_them(make_bot, telegram, agent):
+    telegram.message("¿qué nota saqué en la Pr-1.3?")
+    await make_bot().poll_once(wait=0)
+    assert "Pr-1.3: 95.00 de 100" in agent.prompts[0]
+
+
+async def test_commands_do_not_use_the_agent(make_bot, telegram, agent):
+    for text in ("/start", "/tareas", "/resumen@ponki_bot", "/raro"):
+        telegram.message(text)
+    await make_bot().poll_once(wait=0)
+    assert agent.prompts == []
+    start, tasks, summary, unknown = telegram.sent
+    assert "Comandos rápidos" in start
+    assert tasks.startswith("☀️ Próximos 14 días")
+    assert "Pr-2.1" in tasks
+    assert summary.startswith("☀️ Próximos 7 días")
+    assert unknown == start
+
+
+async def test_old_messages_are_not_answered(make_bot, telegram, agent):
+    telegram.message("¿algo para hoy?", age=timedelta(hours=8))
+    await make_bot().poll_once(wait=0)
+    assert agent.prompts == []
+    assert "Ignoré 1 mensaje" in telegram.sent[0]
+
+
+async def test_history_is_short_and_can_be_forgotten(make_bot, telegram, agent, tmp_path):
+    bot = make_bot()
+    for i in range(HISTORY_TURNS + 2):
+        telegram.message(f"pregunta {i}")
+        await bot.poll_once(wait=0)
+    assert len(bot.state.history) == 2 * HISTORY_TURNS
+    assert "pregunta 0" not in agent.prompts[-1]
+    assert "Estudiante: pregunta 6" in agent.prompts[-1]
+    saved = BotStore(tmp_path).path
+    assert saved.stat().st_mode & 0o077 == 0
+    telegram.message("/olvidar")
+    await bot.poll_once(wait=0)
+    assert make_bot().state.history == []
+
+
+async def test_agent_failure_and_daily_limit(make_bot, telegram, agent):
+    agent.fail = True
+    telegram.message("hola")
+    bot = make_bot()
+    await bot.poll_once(wait=0)
+    assert "la IA falló" in telegram.sent[-1]
+    agent.fail = False
+    bot.state.asked = DAILY_LIMIT
+    bot.state.day = NOW.astimezone().date()
+    telegram.message("otra")
+    await bot.poll_once(wait=0)
+    assert "límite" in telegram.sent[-1]
+    assert len(agent.prompts) == 1
+
+
+async def test_long_and_non_text_messages(make_bot, telegram, agent):
+    telegram.message("x" * (bot_module.MAX_QUESTION + 1))
+    telegram.message(None)
+    await make_bot().poll_once(wait=0)
+    assert "muy largo" in telegram.sent[0]
+    assert "solo entiendo mensajes de texto" in telegram.sent[1]
+    assert agent.prompts == []
+
+
+async def test_due_soon_is_checked_live(make_bot, telegram, agent):
+    asked: list[list[int]] = []
+
+    async def live(ids):
+        asked.append(ids)
+        return dict.fromkeys(ids, False)  # submitted after the last synchronization
+
+    telegram.message("¿qué me falta?")
+    await make_bot(live=live).poll_once(wait=0)
+    assert asked == [[1]]
+    assert "Pr-2.1» | cierra" in agent.prompts[0]
+    assert "estado: submitted" in agent.prompts[0]
+    assert "Implementar paginación" not in agent.prompts[0]
+
+
+async def test_live_check_failure_keeps_the_snapshot(make_bot, telegram, agent):
+    async def live(ids):
+        raise bot_module.PonkiError("down")
+
+    telegram.message("¿qué me falta?")
+    await make_bot(live=live).poll_once(wait=0)
+    assert "estado: new" in agent.prompts[0]
+
+
+def test_context_without_data():
+    assert "No hay datos" in academic_context(None, NOW, grades=True)

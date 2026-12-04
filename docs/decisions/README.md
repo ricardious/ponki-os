@@ -20,6 +20,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0012](0012-assignment-submissions.md) | Entregas de tareas | Aceptada; sin entrega real |
 | [0013](0013-study-notes.md) | Notas de estudio locales | Aceptada |
 | [0014](0014-telegram-academic-alerts.md) | Alertas académicas por Telegram | Aceptada |
+| [0015](0015-telegram-bot-with-ai.md) | Bot de Telegram con respuestas de IA | Aceptada |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

@@ -84,9 +84,10 @@ from ponki_worker.academic.submit import writer as submit_writer
 from ponki_worker.academic.sync import plain
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.artifacts import verify
-from ponki_worker.agents.base import AgentRunner, clean_text
+from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
+from ponki_worker.bot import Bot, BotStore
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
 from ponki_worker.errors import ApiError, ConfigurationError, PonkiError
@@ -129,6 +130,8 @@ app.add_typer(worker_app, name="worker")
 agent_app = typer.Typer(help="Set up and run isolated agents.", no_args_is_help=True)
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(agent_app, name="agent")
+bot_app = typer.Typer(help="Your Telegram bot (ADR-0015).", no_args_is_help=True)
+app.add_typer(bot_app, name="bot")
 academic_app = typer.Typer(
     help="Read your Moodle courses. Data stays on this PC.", no_args_is_help=True
 )
@@ -1235,6 +1238,48 @@ def _ask_agent(state: CliState, name: AgentName, document: Document, prompt: str
             highlight=False,
         )
     return output.summary
+
+
+# ---------------------------------------------------------------- ponki bot ...
+
+
+def _bot(state: CliState) -> Bot:
+    paths = state.agent_paths()
+    config = load_config(paths.config_dir)
+    if config is None:
+        raise ConfigurationError("Telegram is not configured on this PC (see ADR-0014)")
+    adapter = next(a for a in adapters(paths) if a.name == AgentName.OPENCODE.value)
+
+    async def ask(prompt: str) -> AgentOutput:
+        if problem := (await agent_problems(paths))[adapter.name]:
+            raise ConfigurationError(f"{adapter.name}: {problem}")
+        return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=300)
+
+    sessions, snapshots = _academic_stores(state)
+
+    async def live(ids: list[int]) -> dict[int, bool | None]:
+        session = sessions.load()
+        async with MoodleClient(session.site, session.token, transport=state.transport) as c:
+            return {i: await still_pending(c, i) for i in ids}
+
+    sender = TelegramSender(config, transport=state.transport)
+    return Bot(sender, BotStore(paths.data_dir), snapshots, ask, live=live)
+
+
+@bot_app.command("serve")
+def bot_serve(ctx: typer.Context) -> None:
+    """Answer your messages until stopped. Each question uses your OpenCode subscription."""
+    configure_logging("console", "INFO")
+    bot = _bot(_state(ctx))
+    with suppress(KeyboardInterrupt):
+        _run(bot.serve)
+
+
+@bot_app.command("ask")
+def bot_ask(ctx: typer.Context, question: str) -> None:
+    """Answer one question here, as the bot would. Uses your OpenCode subscription."""
+    bot = _bot(_state(ctx))
+    console.print(_run(lambda: bot.answer(question)), markup=False, highlight=False)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -43,6 +43,10 @@ class MoodleSessionError(MoodleError):
 
 
 class MoodleClient:
+    """Can only read. Writing needs ``MoodleWriter``, used by the submit command alone."""
+
+    allowed: frozenset[str] = READ_FUNCTIONS
+
     def __init__(
         self,
         site: str,
@@ -69,30 +73,39 @@ class MoodleClient:
         await self._http.aclose()
 
     async def call(self, function: str, **params: int | str) -> Any:
-        if function not in READ_FUNCTIONS:
-            raise ValueError(f"{function} is not an allowed read function")
+        if function not in self.allowed:
+            raise ValueError(f"{function} is not an allowed function")
         data = {
             "wstoken": self._token.get_secret_value(),
             "wsfunction": function,
             "moodlewsrestformat": "json",
         } | {key: str(value) for key, value in params.items()}
+        return await self._post("webservice/rest/server.php", function, data)
+
+    async def _post(
+        self,
+        path: str,
+        label: str,
+        data: dict[str, str],
+        files: list[tuple[str, tuple[str, bytes]]] | None = None,
+    ) -> Any:
         body = bytearray()
         await asyncio.sleep(self._pause)
         try:
-            url = f"{self._site}/webservice/rest/server.php"
-            async with self._http.stream("POST", url, data=data) as response:
+            url = f"{self._site}/{path}"
+            async with self._http.stream("POST", url, data=data, files=files) as response:
                 _check_status(response)
                 async for chunk in response.aiter_bytes():
                     body += chunk
                     if len(body) > MAX_RESPONSE_BYTES:
-                        raise MoodleError(f"{function}: response too large")
+                        raise MoodleError(f"{label}: response too large")
         except httpx.HTTPError as exc:
             raise MoodleUnavailableError(f"Moodle unreachable: {type(exc).__name__}") from None
         try:
             result = json.loads(body)
         except ValueError:
-            raise MoodleError(f"{function}: response is not JSON") from None
-        _raise_for_error(result, function)
+            raise MoodleError(f"{label}: response is not JSON") from None
+        _raise_for_error(result, label)
         return result
 
     def is_site_file(self, url: str) -> bool:

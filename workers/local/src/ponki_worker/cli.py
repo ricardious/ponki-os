@@ -59,6 +59,15 @@ from ponki_worker.academic import (
     parse_launch_link,
     synchronize,
 )
+from ponki_worker.academic.submit import (
+    Journal,
+    Outcome,
+    Plan,
+    plan,
+    read_files,
+    submit,
+)
+from ponki_worker.academic.submit import writer as submit_writer
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.artifacts import verify
 from ponki_worker.agents.base import AgentRunner, clean_text
@@ -832,10 +841,11 @@ def academic_tasks(
         ]
     rows.sort(key=lambda row: (row[1].due is None, row[1].due or now))
     table = Table(title=f"Assignments ({_local(snapshot.taken_at)})")
-    for col in ("Due", "Course", "Assignment", "Status"):
+    for col in ("Due", "Course", "Assignment", "Status", "ID"):
         table.add_column(col)
     for course, task in rows:
-        table.add_row(_local(task.due), Text(course.name), Text(task.name), Text(task.status))
+        row = (_local(task.due), Text(course.name), Text(task.name), Text(task.status))
+        table.add_row(*row, str(task.id))
     console.print(table)
 
 
@@ -892,6 +902,83 @@ def academic_download(ctx: typer.Context, course_id: int) -> None:
     console.print(f"{downloaded} downloaded, {current} up to date, {len(problems)} failed.")
     console.print(str(store.materials), markup=False)
     if problems:
+        raise typer.Exit(1)
+
+
+@academic_app.command("submit")
+def academic_submit(
+    ctx: typer.Context,
+    assignment_id: Annotated[int, typer.Argument(help="ID from: ponki academic tasks")],
+    files: Annotated[list[Path] | None, typer.Argument(help="Files to submit.")] = None,
+    check: Annotated[
+        bool, typer.Option("--check", help="Only show what would happen; changes nothing.")
+    ] = False,
+    resolve: Annotated[
+        bool, typer.Option("--resolve", help="After checking an uncertain submission in Moodle.")
+    ] = False,
+) -> None:
+    """Submit files to an assignment, once, after you confirm. Quizzes are never touched."""
+    state = _state(ctx)
+    sessions = _academic_stores(state)[0]
+    journal = Journal(state.agent_paths().data_dir)
+    if resolve:
+        if journal.blocking(assignment_id) is None:
+            raise _abort("nothing to resolve for this assignment")
+        typer.confirm("Did you check this submission in Moodle?", abort=True)
+        journal.resolve(assignment_id)
+        console.print("Unblocked.")
+        return
+    owner = next(
+        (c for c in _snapshot(state).courses if any(a.id == assignment_id for a in c.assignments)),
+        None,
+    )
+    if owner is None:
+        raise _abort("unknown assignment; run: ponki academic sync, then see: tasks")
+    if (blocked := journal.blocking(assignment_id)) is not None:
+        raise _abort(
+            f"an earlier attempt ended {blocked.get('outcome') or 'unfinished'}: check it in "
+            "Moodle, then run this command with --resolve"
+        )
+    try:
+        local = read_files(files or [])
+        session = sessions.load()
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+
+    async def prepare() -> Plan:
+        async with submit_writer(session.site, session.token, transport=state.transport) as c:
+            return await plan(c, owner.id, assignment_id, local)
+
+    current = _run(prepare)
+    table = Table(title="Submission", show_header=False)
+    table.add_row("Course", Text(current.course))
+    table.add_row("Assignment", Text(current.name))
+    table.add_row("Due", _local(current.due))
+    table.add_row("Status now", Text(current.status))
+    for f in current.files:
+        table.add_row(Text(f.name), f"{len(f.data)} bytes · SHA-256 {f.sha256[:16]}")
+    console.print(table)
+    for notice in current.notices:
+        console.print(f"! {notice}", markup=False, highlight=False)
+    if current.problems:
+        for problem in current.problems:
+            console.print(f"✗ {problem}", markup=False, highlight=False)
+        raise _abort("PonkiOS will not submit this")
+    if check:
+        console.print("Check only: nothing was sent.")
+        return
+    answer = typer.prompt(f"Type {assignment_id} to submit exactly these files", default="")
+    if answer.strip() != str(assignment_id):
+        raise _abort("not confirmed; nothing was sent")
+
+    async def send() -> tuple[Outcome, str]:
+        async with submit_writer(session.site, session.token, transport=state.transport) as c:
+            return await submit(c, current, journal)
+
+    outcome, why = _run(send)
+    colour = {Outcome.CONFIRMED: "green", Outcome.NOT_SENT: "yellow"}.get(outcome, "red")
+    console.print(f"[bold {colour}]{outcome.value}[/] {why}", highlight=False)
+    if outcome is not Outcome.CONFIRMED:
         raise typer.Exit(1)
 
 

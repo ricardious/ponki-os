@@ -19,6 +19,10 @@ Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador;
 
 Investigación con fuentes públicas hecha el 2026-12-02 ([evidencia 0007](evidence/0007-academic-access-research.md)); el servicio móvil de UEDi está activo. [ADR-0011](decisions/0011-academic-access-and-data.md) aceptado. Cliente de solo lectura `ponki academic` implementado; `login`, `sync`, `download` y `upcoming` (tablero) verificados con la cuenta real. PR #9 fusionado. Sincronización automática activa en la PC desde el 2026-12-02: temporizador systemd de usuario `ponki-academic-sync.timer`, cada 6 horas; primera ejecución del servicio correcta en 141 s, sin avisos. Entregas: [ADR-0012](decisions/0012-assignment-submissions.md) aceptado; `ponki academic submit` implementado y probado con un Moodle simulado y un `--check` real ([evidencia 0009](evidence/0009-submissions.md)); sin entrega real. Notas de estudio (parte de la Fase 5): [ADR-0013](decisions/0013-study-notes.md) aceptado; `ponki notes` implementado y probado con un PDF real ([evidencia 0008](evidence/0008-study-notes-pilot.md)). Pendiente de que el propietario valore las notas.
 
+## Fase 4 — Communications
+
+Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-alerts.md), aceptado con detalle): cambios tras cada sincronización, recordatorios 24 h y 3 h antes del cierre y resumen diario de 7 días, enviados desde la PC a un único chat. Primer envío real correcto el 2026-12-03 (un recordatorio y el resumen). Solo envío: los comandos del bot y las aprobaciones siguen pendientes.
+
 ## Estado por módulo (Fase 1)
 
 | Módulo | Rama | HEAD | Estado | Verificación del coordinador |

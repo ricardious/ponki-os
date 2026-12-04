@@ -59,6 +59,18 @@ from ponki_worker.academic import (
     parse_launch_link,
     synchronize,
 )
+from ponki_worker.academic.alerts import (
+    AlertStore,
+    Pending,
+    format_changes,
+    format_reminders,
+    format_summary,
+    is_quiet,
+    reminders,
+    still_pending,
+    summary_due,
+    utcnow,
+)
 from ponki_worker.academic.submit import (
     Journal,
     Outcome,
@@ -104,6 +116,7 @@ from ponki_worker.settings import (
     resolve_api_url,
     validate_api_url,
 )
+from ponki_worker.telegram import TelegramSender, load_config
 from ponki_worker.wake import WakeFile
 
 console = Console()
@@ -784,6 +797,9 @@ def academic_sync(
     include_finished: Annotated[
         bool, typer.Option("--all", help="Also read courses that already ended.")
     ] = False,
+    notify: Annotated[
+        bool, typer.Option("--notify", help="Send the changes to Telegram (ADR-0014).")
+    ] = False,
 ) -> None:
     """Read courses, assignments, grades and the list of materials. The first run is slow."""
     state = _state(ctx)
@@ -803,7 +819,8 @@ def academic_sync(
         return old, new
 
     old, new = _run(go)
-    for change in describe_changes(old, new):
+    changes = describe_changes(old, new)
+    for change in changes:
         console.print(f"• {change}", markup=False, highlight=False)
     for warning in new.warnings:
         console.print(f"! {warning}", markup=False, highlight=False)
@@ -811,6 +828,86 @@ def academic_sync(
         f"{len(new.courses)} courses, {sum(len(c.assignments) for c in new.courses)} assignments, "
         f"{sum(len(c.materials) for c in new.courses)} files listed."
     )
+    message = format_changes(changes, new.warnings)
+    if notify and message:
+        # The snapshot is already saved: a failed message must not fail the synchronization.
+        try:
+            _telegram(state).send_now(message)
+            console.print("Changes sent to Telegram.")
+        except PonkiError as exc:
+            err_console.print(f"! Telegram: {_describe(exc)}", markup=False, highlight=False)
+
+
+class _Telegram:
+    def __init__(self, sender: TelegramSender) -> None:
+        self.sender = sender
+
+    def send_now(self, text: str) -> None:
+        asyncio.run(self.sender.send(text, silent=is_quiet(utcnow())))
+
+
+def _telegram(state: CliState) -> _Telegram:
+    config = load_config(state.agent_paths().config_dir)
+    if config is None:
+        raise ConfigurationError("Telegram is not configured on this PC (see ADR-0014)")
+    return _Telegram(TelegramSender(config, transport=state.transport))
+
+
+@academic_app.command("alerts")
+def academic_alerts(
+    ctx: typer.Context,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the messages; send and record nothing.")
+    ] = False,
+    summary: Annotated[bool, typer.Option("--summary", help="Send the daily summary now.")] = False,
+) -> None:
+    """Telegram reminders 24 h and 3 h before, and a morning summary. Run by a timer."""
+    state = _state(ctx)
+    sessions, _ = _academic_stores(state)
+    store = AlertStore(state.agent_paths().data_dir)
+    snapshot, alert_state, now = _snapshot(state), store.load(), utcnow()
+    due = reminders(snapshot, alert_state, now)
+
+    async def check() -> list[bool | None]:
+        if not any(item.kind == "assign" for _, item in due):
+            return [None] * len(due)
+        try:
+            session = sessions.load()
+        except PonkiError:
+            return [None] * len(due)
+        async with MoodleClient(session.site, session.token, transport=state.transport) as c:
+            return [
+                await still_pending(c, item.id) if item.kind == "assign" else None
+                for _, item in due
+            ]
+
+    live = _run(check)
+    keys = [key for key, _ in due]
+    items: list[tuple[Pending, bool | None]] = [
+        (item, ok) for (_, item), ok in zip(due, live, strict=True) if ok is not False
+    ]
+    messages = [format_reminders(items, now)] if items else []
+    send_summary = summary or summary_due(alert_state, now)
+    if send_summary:
+        messages.append(format_summary(snapshot, now))
+    if dry_run:
+        for text in messages:
+            console.print(text, markup=False, highlight=False)
+            console.print()
+        console.print("Dry run: nothing was sent." if messages else "Nothing to send.")
+        return
+    if messages:
+        try:
+            telegram = _telegram(state)
+            for text in messages:
+                telegram.send_now(text)
+        except PonkiError as exc:
+            raise _abort(_describe(exc)) from None
+    alert_state.reminded |= dict.fromkeys(keys, now)  # submitted ones are settled too
+    if send_summary:
+        alert_state.summary_day = now.astimezone().date()
+    store.save(alert_state, now)
+    console.print(f"{len(items)} reminder(s){' and the summary' if send_summary else ''} sent.")
 
 
 @academic_app.command("courses")

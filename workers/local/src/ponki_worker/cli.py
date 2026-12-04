@@ -65,9 +65,11 @@ from ponki_worker.academic.submit import (
     Plan,
     plan,
     read_files,
+    read_text,
     submit,
 )
 from ponki_worker.academic.submit import writer as submit_writer
+from ponki_worker.academic.sync import plain
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.artifacts import verify
 from ponki_worker.agents.base import AgentRunner, clean_text
@@ -916,6 +918,10 @@ def academic_submit(
     resolve: Annotated[
         bool, typer.Option("--resolve", help="After checking an uncertain submission in Moodle.")
     ] = False,
+    text_file: Annotated[
+        Path | None,
+        typer.Option("--text", help="UTF-8 file for the online text (replaces the current one)."),
+    ] = None,
 ) -> None:
     """Submit files to an assignment, once, after you confirm. Quizzes are never touched."""
     state = _state(ctx)
@@ -941,13 +947,14 @@ def academic_submit(
         )
     try:
         local = read_files(files or [])
+        text = read_text(text_file) if text_file else None
         session = sessions.load()
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
 
     async def prepare() -> Plan:
         async with submit_writer(session.site, session.token, transport=state.transport) as c:
-            return await plan(c, owner.id, assignment_id, local)
+            return await plan(c, owner.id, assignment_id, local, text)
 
     current = _run(prepare)
     table = Table(title="Submission", show_header=False)
@@ -957,23 +964,37 @@ def academic_submit(
     table.add_row("Status now", Text(current.status))
     for f in current.files:
         table.add_row(Text(f.name), f"{len(f.data)} bytes · SHA-256 {f.sha256[:16]}")
+    if current.text is not None:
+        words = len(plain(current.text).split())
+        table.add_row("Online text", f"{'new' if current.new_text else 'kept'}, {words} words")
     console.print(table)
     for notice in current.notices:
         console.print(f"! {notice}", markup=False, highlight=False)
+    if current.statement:
+        console.print("Submission statement:", style="bold")
+        console.print(current.statement, markup=False, highlight=False)
     if current.problems:
         for problem in current.problems:
             console.print(f"✗ {problem}", markup=False, highlight=False)
         raise _abort("PonkiOS will not submit this")
     if check:
+        if current.statement:
+            console.print("You will be asked to accept this statement.")
         console.print("Check only: nothing was sent.")
         return
-    answer = typer.prompt(f"Type {assignment_id} to submit exactly these files", default="")
+    accepted = False
+    if current.statement:
+        reply = typer.prompt("Type 'accept' to accept it as yourself", default="")
+        if reply.strip().lower() != "accept":
+            raise _abort("statement not accepted; nothing was sent")
+        accepted = True
+    answer = typer.prompt(f"Type {assignment_id} to submit exactly this", default="")
     if answer.strip() != str(assignment_id):
         raise _abort("not confirmed; nothing was sent")
 
     async def send() -> tuple[Outcome, str]:
         async with submit_writer(session.site, session.token, transport=state.transport) as c:
-            return await submit(c, current, journal)
+            return await submit(c, current, journal, accepted=accepted)
 
     outcome, why = _run(send)
     colour = {Outcome.CONFIRMED: "green", Outcome.NOT_SENT: "yellow"}.get(outcome, "red")

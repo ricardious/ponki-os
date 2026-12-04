@@ -8,6 +8,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -21,8 +22,10 @@ from ponki_worker.academic import (
     SnapshotStore,
 )
 from ponki_worker.academic.moodle import MoodleClient
+from ponki_worker.academic.submit import Journal, plan, read_files, submit, writer
 from ponki_worker.academic.sync import Assignment
 from ponki_worker.credentials import CredentialStore
+from ponki_worker.errors import ConfigurationError
 
 TOKEN = "b2" * 16
 NOW = int(datetime.now(UTC).timestamp())
@@ -42,6 +45,9 @@ class FakeMoodle:
         self.fail: dict[str, object] = {}
         self.warn: set[str] = set()
         self.corrupt = False
+        self.online = False  # the assignment has online text
+        self.text = ""
+        self.forms: dict[str, dict[str, str]] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.url.host == "uedi.ingenieria.usac.edu.gt"
@@ -57,6 +63,7 @@ class FakeMoodle:
         assert form["wstoken"] == TOKEN
         name = form["wsfunction"]
         self.calls.append(name)
+        self.forms[name] = form
         if name in self.fail:
             error = self.fail[name]
             if error == "network":
@@ -83,6 +90,10 @@ class FakeMoodle:
             {"plugin": "file", "subtype": "assignsubmission", "name": k, "value": v}
             for k, v in self.configs.items()
         ] + [{"plugin": "comments", "subtype": "assignsubmission", "name": "e", "value": "1"}]
+        if self.online:
+            configs.append(
+                {"plugin": "onlinetext", "subtype": "assignsubmission", "name": "e", "value": "1"}
+            )
         item = {
             "id": 9,
             "name": "Pr-1.3",
@@ -101,15 +112,28 @@ class FakeMoodle:
             for n, _ in self.stored
         ]
         plugin = {"type": "file", "fileareas": [{"area": "submission_files", "files": files}]}
-        submission = {"status": self.status, "timemodified": self.modified, "plugins": [plugin]}
+        plugins = [plugin]
+        if self.online:
+            field = {"name": "onlinetext", "text": self.text, "format": 1}
+            plugins.append({"type": "onlinetext", "editorfields": [field]})
+        submission = {"status": self.status, "timemodified": self.modified, "plugins": plugins}
         attempt = {"submissionsenabled": True, "canedit": True, "locked": False, "graded": False}
         return {"lastattempt": attempt | self.attempt | {"submission": submission}}
 
+    def core_files_get_unused_draft_itemid(self, form):
+        return {"component": "user", "contextid": 1, "userid": 7, "filearea": "draft", "itemid": 55}
+
     def mod_assign_save_submission(self, form):
-        assert form["plugindata[files_filemanager]"] == "77"
+        if "plugindata[files_filemanager]" in form:
+            assert form["plugindata[files_filemanager]"] == "77"
+            self.stored = self.draft
         if "save" in self.warn:
             return [{"warningcode": "couldnotsavesubmission", "message": "m"}]
-        self.stored, self.modified = self.draft, self.modified + 10
+        if self.online:
+            assert form["plugindata[onlinetext_editor][itemid]"] == "55"
+            assert form["plugindata[onlinetext_editor][format]"] == "1"
+            self.text = form["plugindata[onlinetext_editor][text]"]
+        self.modified += 10
         self.status = "draft" if self.drafts else "submitted"
         return []
 
@@ -246,7 +270,6 @@ def test_submission_changed_meanwhile(run, moodle, monkeypatch):
     [
         ({"extra": {"teamsubmission": 1}}, "group submission"),
         ({"extra": {"timelimit": 600}}, "timed"),
-        ({"extra": {"requiresubmissionstatement": 1}}, "statement"),
         ({"extra": {"cutoffdate": NOW - 60}}, "cut-off"),
         ({"attempt": {"canedit": False}}, "does not let you"),
         ({"attempt": {"locked": True}}, "locked"),
@@ -264,17 +287,78 @@ def test_refused_cases(run, moodle, change, message):
     assert writes(moodle) == []
 
 
-def test_online_text_is_refused(run, moodle, monkeypatch):
-    original = moodle.mod_assign_get_assignments
+STATEMENT = "<p>Declaro que este trabajo es <b>mío</b>.</p>"
 
-    def with_text(form):
-        data = original(form)
-        text = {"plugin": "onlinetext", "subtype": "assignsubmission", "name": "e", "value": "1"}
-        data["courses"][0]["assignments"][0]["configs"].append(text)
-        return data
 
-    monkeypatch.setattr(moodle, "mod_assign_get_assignments", with_text)
-    assert "onlinetext" in run(9, run.file).output
+def test_statement_must_be_accepted(run, moodle):
+    moodle.extra = {"requiresubmissionstatement": 1, "submissionstatement": STATEMENT}
+    result = run(9, run.file, stdin="no\n")
+    assert "Declaro que este trabajo es mío." in result.output
+    assert "statement not accepted" in result.output
+    assert writes(moodle) == []
+    result = run(9, run.file, stdin="accept\n9\n")
+    assert "CONFIRMED" in result.output
+    assert json.loads(run.journal.read_text())["statement_accepted"] is True
+
+
+def test_statement_with_drafts_is_sent_as_accepted(run, moodle):
+    moodle.drafts = 1
+    moodle.extra = {"requiresubmissionstatement": 1, "submissionstatement": STATEMENT}
+    assert "CONFIRMED" in run(9, run.file, stdin="ACCEPT\n9\n").output
+    assert moodle.forms["mod_assign_submit_for_grading"]["acceptsubmissionstatement"] == "1"
+
+
+def test_empty_statement_is_not_asked(run, moodle):
+    moodle.extra = {"requiresubmissionstatement": 1, "submissionstatement": ""}
+    result = run(9, run.file)
+    assert "statement" not in result.output.lower()
+    assert "CONFIRMED" in result.output
+
+
+async def test_submit_refuses_without_acceptance(moodle, tmp_path):
+    moodle.extra = {"requiresubmissionstatement": 1, "submissionstatement": STATEMENT}
+    (tmp_path / "a.pdf").write_bytes(b"%PDF a")
+    transport = httpx.MockTransport(moodle.handle)
+    async with writer(DEFAULT_SITE, SecretStr(TOKEN), transport=transport) as client:
+        current = await plan(client, 1, 9, read_files([tmp_path / "a.pdf"]))
+        with pytest.raises(ConfigurationError, match="statement"):
+            await submit(client, current, Journal(tmp_path))
+    assert writes(moodle) == []
+
+
+def test_online_text_is_kept_with_files(run, moodle):
+    moodle.online, moodle.text = True, "<p>Enlace: repo</p>"
+    result = run(9, run.file)
+    assert "kept as it is" in result.output
+    assert "CONFIRMED" in result.output
+    assert moodle.text == "<p>Enlace: repo</p>"
+
+
+def test_online_text_from_file(run, moodle, tmp_path):
+    moodle.online = True
+    answer = tmp_path / "respuesta.txt"
+    answer.write_text("Primera línea <x>\nsegunda\n\nOtro párrafo", encoding="utf-8")
+    result = run(9, run.file, "--text", answer)
+    assert "CONFIRMED" in result.output
+    assert moodle.text == "<p>Primera línea &lt;x&gt;<br>segunda</p><p>Otro párrafo</p>"
+    original = moodle.mod_assign_save_submission
+
+    def save_but_lose_text(form):
+        result = original(form)
+        moodle.text = "<p>otra cosa</p>"
+        return result
+
+    moodle.mod_assign_save_submission = save_but_lose_text
+    assert "UNCERTAIN" in run(9, run.file, "--text", answer).output
+
+
+def test_online_text_problems(run, moodle, tmp_path):
+    answer = tmp_path / "respuesta.txt"
+    answer.write_text("hola", encoding="utf-8")
+    assert "no online text" in run(9, run.file, "--text", answer).output
+    moodle.online = True
+    moodle.text = '<img src="https://x/pluginfile.php/1/a.png">'
+    assert "embedded files" in run(9, run.file).output
     assert writes(moodle) == []
 
 

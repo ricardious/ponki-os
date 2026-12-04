@@ -3,9 +3,12 @@
 Moodle 4.5 facts this relies on: the draft area replaces every submitted file; without drafts,
 saving already submits; save and submit report refusals as warnings, not errors; the accepted
 file types are not checked when saving through the web service, so they are checked here.
+The submission statement is handled like the official Moodle app does: shown to the owner and
+required before saving; with drafts it is sent as ``acceptsubmissionstatement``.
 """
 
 import hashlib
+import html
 import json
 import mimetypes
 import re
@@ -30,10 +33,18 @@ from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import plain
 from ponki_worker.errors import ConfigurationError
 
-WRITE_FUNCTIONS = frozenset({"mod_assign_save_submission", "mod_assign_submit_for_grading"})
+WRITE_FUNCTIONS = frozenset(
+    {
+        "mod_assign_save_submission",
+        "mod_assign_submit_for_grading",
+        "core_files_get_unused_draft_itemid",
+    }
+)
+MAX_TEXT_CHARS = 100_000
+FORMAT_HTML = 1
 MAX_FILES = 20
 # Plugins other than files would be emptied or left inconsistent by a files-only save.
-ALLOWED_PLUGINS = frozenset({"file", "comments"})
+ALLOWED_PLUGINS = frozenset({"file", "onlinetext", "comments"})
 
 
 class Outcome(StrEnum):
@@ -85,14 +96,18 @@ class Plan:
     current: list[str]
     status: str
     modified: int
+    takes_files: bool = True
+    text: str | None = None  # what will be in the online text; None: not used
+    new_text: bool = False
+    statement: str = ""  # must be accepted by the owner when not empty
     problems: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
 
 
 def read_files(paths: list[Path]) -> list[LocalFile]:
     """Copy into memory once: what is shown, hashed and sent is the same bytes."""
-    if not paths or len(paths) > MAX_FILES:
-        raise ConfigurationError(f"give between 1 and {MAX_FILES} files")
+    if len(paths) > MAX_FILES:
+        raise ConfigurationError(f"at most {MAX_FILES} files")
     found = []
     for path in paths:
         if not path.is_file():
@@ -112,6 +127,37 @@ def read_files(paths: list[Path]) -> list[LocalFile]:
 def _submission(status: dict[str, Any]) -> dict[str, Any]:
     attempt = status.get("lastattempt") or {}
     return attempt.get("submission") or {}
+
+
+def submitted_text(status: dict[str, Any]) -> str | None:
+    for plugin in _submission(status).get("plugins") or []:
+        if plugin.get("type") == "onlinetext":
+            for item in plugin.get("editorfields") or []:
+                if item.get("name") == "onlinetext":
+                    return str(item.get("text") or "")
+    return None
+
+
+def to_html(text: str) -> str:
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    return "".join(
+        "<p>" + "<br>".join(html.escape(line) for line in p.splitlines()) + "</p>"
+        for p in paragraphs
+    )
+
+
+def same_text(a: str, b: str) -> bool:
+    return " ".join(plain(a).split()) == " ".join(plain(b).split())
+
+
+def read_text(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise ConfigurationError(f"{path.name}: not a readable UTF-8 text file") from None
+    if not text.strip() or len(text) > MAX_TEXT_CHARS:
+        raise ConfigurationError(f"{path.name}: empty or longer than {MAX_TEXT_CHARS} characters")
+    return text
 
 
 def submitted_files(status: dict[str, Any]) -> list[dict[str, Any]]:
@@ -137,7 +183,11 @@ def _accepts(types: str, filename: str) -> bool | None:
 
 
 async def plan(
-    client: MoodleClient, course_id: int, assignment_id: int, files: list[LocalFile]
+    client: MoodleClient,
+    course_id: int,
+    assignment_id: int,
+    files: list[LocalFile],
+    text: str | None = None,
 ) -> Plan:
     data = await client.call("mod_assign_get_assignments", **{"courseids[0]": course_id})
     found = [
@@ -171,8 +221,21 @@ async def plan(
     setting = {c.get("name"): str(c.get("value")) for c in configs if c.get("plugin") == "file"}
     now = datetime.now(UTC)
     refuse = result.problems.append
-    if "file" not in plugins:
+    result.takes_files = "file" in plugins
+    if result.takes_files and not files:
+        refuse("give the files: the ones in Moodle are replaced by exactly these")
+    if not result.takes_files and files:
         refuse("this assignment does not take files")
+    if "onlinetext" in plugins:
+        existing = submitted_text(status) or ""
+        if "pluginfile.php" in existing or "@@PLUGINFILE@@" in existing:
+            refuse("its online text has embedded files: edit it in Moodle")
+        result.text = to_html(text) if text is not None else existing
+        result.new_text = text is not None
+    elif text is not None:
+        refuse("this assignment has no online text")
+    if not files and not (result.text and plain(result.text)):
+        refuse("nothing to submit")
     if extra := sorted(str(p) for p in plugins - ALLOWED_PLUGINS):
         refuse(f"it also asks for {', '.join(extra)}: submit it in Moodle")
     if item.get("teamsubmission"):
@@ -180,7 +243,8 @@ async def plan(
     if item.get("timelimit") or attempt.get("timelimit"):
         refuse("timed assignment: submit it in Moodle")
     if item.get("requiresubmissionstatement"):
-        refuse("you must accept a statement: submit it in Moodle")
+        # Same rule as the Moodle app: an empty statement is not required.
+        result.statement = plain(item.get("submissionstatement"))
     if not attempt.get("submissionsenabled", True) or attempt.get("locked"):
         refuse("submissions are closed or locked")
     if attempt.get("graded") or attempt.get("gradingstatus") == "graded":
@@ -207,8 +271,12 @@ async def plan(
             refuse(f"{f.name}: type not accepted ({setting.get('filetypeslist')})")
     if result.due and now > result.due:
         result.notices.append("LATE: the due date has passed")
-    if result.current:
+    if result.current and result.takes_files:
         result.notices.append("these files will be REPLACED: " + ", ".join(result.current))
+    if result.new_text and plain(submitted_text(status) or ""):
+        result.notices.append("the online text already in Moodle will be REPLACED")
+    elif result.text is not None and not result.new_text and plain(result.text):
+        result.notices.append("the online text already in Moodle is kept as it is")
     if not result.drafts:
         result.notices.append("this assignment has no drafts: saving is the final submission")
     return result
@@ -239,13 +307,19 @@ class Journal:
         self._path(assignment_id).unlink(missing_ok=True)
 
 
-async def submit(client: MoodleWriter, current: Plan, journal: Journal) -> tuple[Outcome, str]:
+async def submit(
+    client: MoodleWriter, current: Plan, journal: Journal, *, accepted: bool = False
+) -> tuple[Outcome, str]:
     """Steps 5 to 8 of ADR-0012. Never retries a write."""
+    if current.statement and not accepted:
+        raise ConfigurationError("the submission statement was not accepted")
     record: dict[str, Any] = {
         "started": datetime.now(UTC).isoformat(),
         "course": current.course,
         "assignment": current.name,
         "files": {f.name: f.sha256 for f in current.files},
+        "text_sha256": hashlib.sha256((current.text or "").encode()).hexdigest(),
+        "statement_accepted": accepted if current.statement else None,
         "outcome": None,
     }
     journal.write(current.assignment_id, record)
@@ -254,12 +328,22 @@ async def submit(client: MoodleWriter, current: Plan, journal: Journal) -> tuple
         journal.write(current.assignment_id, record | {"outcome": outcome, "detail": why})
         return outcome, why
 
+    plugindata: dict[str, int | str] = {}
     try:
-        item_id = await client.upload(current.files)
+        if current.takes_files:
+            plugindata["plugindata[files_filemanager]"] = await client.upload(current.files)
+        if current.text is not None:
+            # An empty draft area: the text has no embedded files.
+            draft = await client.call("core_files_get_unused_draft_itemid")
+            plugindata |= {
+                "plugindata[onlinetext_editor][text]": current.text,
+                "plugindata[onlinetext_editor][format]": FORMAT_HTML,
+                "plugindata[onlinetext_editor][itemid]": int(draft["itemid"]),
+            }
         again = await client.call(
             "mod_assign_get_submission_status", assignid=current.assignment_id
         )
-    except (MoodleError, OSError) as exc:
+    except (MoodleError, OSError, KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, MoodleSessionError):
             return finish(Outcome.NOT_SENT, str(exc))
         # Nothing reached the submission: the draft area is private and temporary.
@@ -271,13 +355,13 @@ async def submit(client: MoodleWriter, current: Plan, journal: Journal) -> tuple
         warnings = await client.call(
             "mod_assign_save_submission",
             assignmentid=current.assignment_id,
-            **{"plugindata[files_filemanager]": item_id},
+            **plugindata,
         )
         if current.drafts and not warnings:
             warnings = await client.call(
                 "mod_assign_submit_for_grading",
                 assignmentid=current.assignment_id,
-                acceptsubmissionstatement=0,
+                acceptsubmissionstatement=int(accepted),
             )
     except (MoodleUnavailableError, MoodleError, OSError) as exc:
         return finish(Outcome.UNCERTAIN, f"no clear answer ({exc}); check it in Moodle")
@@ -297,7 +381,9 @@ async def verify(client: MoodleWriter, current: Plan) -> tuple[Outcome, str]:
         state = plain(submission.get("status"))
         if int(submission.get("timemodified") or 0) == current.modified:
             return Outcome.NOT_SENT, "Moodle did not save anything"
-        remote = submitted_files(status)
+        if current.text is not None and not same_text(submitted_text(status) or "", current.text):
+            return Outcome.UNCERTAIN, "the online text in Moodle is not the one sent"
+        remote = submitted_files(status) if current.takes_files else []
         expected = {f.name: f for f in current.files}
         if sorted(plain(r.get("filename")) for r in remote) != sorted(expected):
             return Outcome.UNCERTAIN, "the files in Moodle are not the ones sent"
@@ -313,7 +399,8 @@ async def verify(client: MoodleWriter, current: Plan) -> tuple[Outcome, str]:
     except (MoodleError, OSError, KeyError, TypeError, ValueError) as exc:
         return Outcome.UNCERTAIN, f"could not verify ({type(exc).__name__}); check it in Moodle"
     if state == "submitted":
-        return Outcome.CONFIRMED, "submitted; files checked byte by byte"
+        checked = "files checked byte by byte" if current.files else "text checked"
+        return Outcome.CONFIRMED, f"submitted; {checked}"
     if state == "draft":
         return Outcome.DRAFT, "saved as a DRAFT: it is NOT submitted; finish it in Moodle"
     return Outcome.UNCERTAIN, f"unexpected status {state!r}; check it in Moodle"

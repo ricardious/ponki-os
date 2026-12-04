@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Proposed** (2026-12-03). Pendiente del propietario. Sin código y sin ningún envío a UEDi.
+**Accepted** por el propietario (2026-12-03). Implementado (`ponki academic submit`); sin ninguna entrega real todavía ([evidencia 0009](../evidence/0009-submissions.md)).
 
 ## Contexto
 
@@ -15,9 +15,9 @@ PROJECT_SPEC §11 exige aprobación específica antes de enviar y comprobar la c
 | Enviar a calificar | `mod_assign_submit_for_grading` | Solo con `submissiondrafts=1`. Cambia el estado a `submitted`; después el estudiante podría no poder editar |
 | Comprobar | `mod_assign_get_submission_status` | Estado, fecha y archivos entregados |
 
-Moodle puede responder sin error y con avisos (`warnings`) que indican que **no** guardó. En entregas de grupo, guardar puede entregar por todos los miembros.
+Moodle puede responder sin error y con avisos (`warnings`) que indican que **no** guardó. En entregas de grupo, guardar puede entregar por todos los miembros. Al guardar por el servicio web, Moodle **no comprueba los tipos de archivo admitidos**: los comprueba PonkiOS, y si la tarea usa grupos de tipos que no puede resolver, rechaza la entrega.
 
-## Decisión propuesta
+## Decisión
 
 ### Comando
 
@@ -26,7 +26,7 @@ Moodle puede responder sin error y con avisos (`warnings`) que indican que **no*
 ### Pasos
 
 1. **Leer la tarea en vivo**, no la copia local.
-2. **Copiar los archivos** a un directorio privado y calcular su SHA-256. Se envía esa copia, aunque el original cambie.
+2. **Leer los archivos** una vez a memoria y calcular su SHA-256. Se envían esos bytes, aunque el original cambie.
 3. **Mostrar** curso, tarea, fecha límite, nombre, tamaño y huella de cada archivo, archivos que se sustituirían y si el envío es definitivo. Si va tarde, avisarlo.
 4. **Confirmar** escribiendo el identificador de la tarea. Vale para esa tarea y esos archivos, una vez.
 5. **Anotar el intento** en la PC antes de la primera escritura en la entrega.

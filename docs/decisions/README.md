@@ -17,7 +17,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0009](0009-agent-isolation.md) | Aislamiento de agentes en el worker local | Aceptada |
 | [0010](0010-agent-jobs-approvals-artifacts.md) | Trabajos de agente, artefactos y aprobación humana | Aceptada |
 | [0011](0011-academic-access-and-data.md) | Acceso académico y tratamiento de datos | Aceptada |
-| [0012](0012-assignment-submissions.md) | Entregas de tareas | Propuesta |
+| [0012](0012-assignment-submissions.md) | Entregas de tareas | Aceptada; sin entrega real |
 | [0013](0013-study-notes.md) | Notas de estudio locales | Aceptada |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).

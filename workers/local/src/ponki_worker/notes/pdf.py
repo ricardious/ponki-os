@@ -16,6 +16,7 @@ MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_TEXT_CHARS = 200_000
 MIN_PAGE_CHARS = 40
 MIN_QUOTE_CHARS = 15
+PART_PAGES = 6  # a class longer than 60 min is read in parts
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,24 @@ class Document:
             and 1 <= page <= len(self.pages)
             and wanted in normalize(self.pages[page - 1])
         )
+
+
+def split(document: Document, size: int = PART_PAGES) -> list[tuple[int, Document]]:
+    """Even parts of a long class, each with the page offset it starts at. PDFs stay whole."""
+    total = len(document.pages)
+    if not document.is_transcript or total <= size:
+        return [(0, document)]
+    count = -(-total // size)
+    per = -(-total // count)
+    parts = []
+    for start in range(0, total, per):
+        end = min(start + per, total)
+        digest = hashlib.sha256(f"{document.sha256}:{start}:{end}".encode()).hexdigest()
+        part = Document(
+            document.name, digest, document.pages[start:end], document.labels[start:end]
+        )
+        parts.append((start, part))
+    return parts
 
 
 def normalize(text: str) -> str:

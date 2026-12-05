@@ -60,7 +60,7 @@ Instala OpenCode (<https://opencode.ai>) y luego:
 
 ```bash
 uv run ponki agent login opencode          # sesión solo para PonkiOS
-uv run ponki agent configure-opencode --model opencode-go/deepseek-v4.1-flash --host opencode.ai
+uv run ponki agent configure-opencode --model opencode-go/deepseek-v4.1-flash --host opencode.ai --variant low
 uv run ponki agent status                  # debe decir que puede ejecutarse
 ```
 

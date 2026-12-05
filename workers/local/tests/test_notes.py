@@ -140,7 +140,7 @@ def test_reuse_needs_no_model_and_changes_nothing(setup):
 
 
 def test_practice_rounds_add_without_replacing(setup):
-    assert "build the notes of this PDF first" in setup.build("--practice").output
+    assert "build the notes of this document first" in setup.build("--practice").output
     setup.build("--map", "P1")
     first = setup.note("Ejercicios/SO2 - Ejercicio - Traducir.md")
     before = first.read_text()
@@ -328,3 +328,81 @@ async def test_session_is_exclusive_between_holders(runner):
                 pass
     async with asyncio.timeout(1), session_lock(adapter.auth_file):
         pass
+
+
+# ------------------------------------------------------------ classes in parts
+
+
+def long_class(tmp_path, minutes: int = 125) -> str:
+    from ponki_worker.classes.transcript import TEACHER, ClassStore, Cue, Transcript
+
+    cues = [
+        Cue(
+            start=m * 60,
+            end=m * 60 + 50,
+            speaker=TEACHER,
+            text=f"Minuto {m}: la tabla de páginas traduce cada dirección virtual a un marco.",
+        )
+        for m in range(0, minutes, 5)
+    ]
+    transcript = Transcript(
+        drive_id="live-20261204-0710",
+        title="SO2",
+        recorded_at=datetime(2026, 12, 4, 13, 10, tzinfo=UTC),
+        cues=cues,
+    )
+    ClassStore(tmp_path / "data").save(transcript)
+    return transcript.drive_id
+
+
+def test_split_only_long_classes():
+    pdf_doc = Document("a.pdf", "s", tuple("p" * 50 for _ in range(20)))
+    assert pdf.split(pdf_doc) == [(0, pdf_doc)]
+    short = Document("c.txt", "s", ("a",) * 6, ("x",) * 6)
+    assert pdf.split(short) == [(0, short)]
+    long = Document("c.txt", "s", tuple(map(str, range(13))), tuple(f"m{i}" for i in range(13)))
+    parts = pdf.split(long)
+    assert [(o, p.pages) for o, p in parts] == [
+        (0, tuple("01234")),
+        (5, ("5", "6", "7", "8", "9")),
+        (10, ("10", "11", "12")),
+    ]
+    assert parts[1][1].labels[0] == "m5"
+    assert len({p.sha256 for _, p in parts}) == 3
+
+
+def test_long_class_in_parts_with_summary_by_minute(setup, tmp_path):
+    ref = long_class(tmp_path)
+    timeline = [{"page": 1, "text": "Se explicó la tabla de páginas."}]
+    setup.reply = answer(timeline=timeline)
+    result = setup.run("class", 1, ref)
+    assert result.exit_code == 0, result.output
+    assert "read in 3 parts" in result.output
+    assert result.output.count("Send it?") == 1
+    assert len(setup.prompts) == 3
+    assert "parte 2 de 3" in setup.prompts[1]
+    assert "Como máximo 6 conceptos" in setup.prompts[1]
+    assert '"Tabla de páginas"' in setup.prompts[1]  # known from part 1
+    source = setup.note("Fuentes/SO2 - Fuente - SO2.md").read_text()
+    assert "## Resumen por minuto" in source
+    for where in ("min 0\u201310", "min 50\u201360", "min 100\u2013110"):
+        assert f"**{where}**: Se explicó la tabla de páginas." in source
+    concept = setup.note("Conceptos/SO2 - Tabla de páginas.md").read_text()
+    assert "min 50\u201360" in concept  # claims of every part, merged into one note
+    assert "min 100\u2013110" in concept
+
+    setup.prompts.clear()
+    assert setup.run("class", 1, ref, "--reuse").exit_code == 0
+    assert setup.prompts == []
+
+    setup.reply = answer(concepts=[])
+    result = setup.run("class", 1, ref, "--practice")
+    assert result.exit_code == 0, result.output
+    assert len(setup.prompts) == 1
+    assert "## Resumen por minuto" in setup.note("Fuentes/SO2 - Fuente - SO2.md").read_text()
+
+
+def test_unknown_live_class(setup):
+    result = setup.run("class", 1, "live-20990101-0000")
+    assert result.exit_code == 1
+    assert "no saved class" in result.output

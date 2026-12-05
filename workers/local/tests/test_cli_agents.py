@@ -92,6 +92,8 @@ def test_configure_opencode_rejects_loose_hosts(invoke, host):
     args = ("agent", "configure-opencode", "--model", "p/m", "--host")
     assert invoke(*args, host).exit_code == 1
     assert invoke(*args, "api.example.com").exit_code == 0
+    assert invoke(*args, "api.example.com", "--variant", "low").exit_code == 0
+    assert invoke(*args, "api.example.com", "--variant", "LOW!").exit_code == 1
 
 
 def test_agent_status_reports_missing_sessions(invoke):

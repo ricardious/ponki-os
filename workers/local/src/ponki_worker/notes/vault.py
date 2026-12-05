@@ -328,6 +328,17 @@ class _Writer:
             ]
         else:
             body += ["Las figuras no se han leído.", ""]
+        if transcript and self.draft.timeline:
+            body += ["## Resumen por minuto", ""]
+            moments: dict[int, list[str]] = {}
+            for moment in self.draft.timeline:
+                moments.setdefault(moment.page, []).append(line(moment.text))
+            body += [
+                f"- **{self.document.where(page)}**: {' '.join(texts)}"
+                for page, texts in sorted(moments.items())
+                if 1 <= page <= len(self.document.pages)
+            ]
+            body.append("")
         for kind, heading in (("concepto", "Conceptos"), ("ejercicio", "Ejercicios")):
             body += [f"## {heading}", "", *self._titles_of(kind, source=self.document.sha256), ""]
         properties = self._properties(

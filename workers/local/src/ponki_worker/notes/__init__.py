@@ -26,6 +26,13 @@ from ponki_worker.notes.knowledge import (
     write_course_map,
 )
 from ponki_worker.notes.pdf import Document, read_pdf, split
+from ponki_worker.notes.plan import (
+    CoursePlan,
+    DayBlock,
+    WeeklyPlan,
+    build_weekly_plan,
+    format_weekly_plan,
+)
 from ponki_worker.notes.vault import (
     BuildReport,
     NoteCourse,
@@ -39,6 +46,8 @@ __all__ = [
     "BuildReport",
     "ConceptInfo",
     "CourseKnowledge",
+    "CoursePlan",
+    "DayBlock",
     "Document",
     "Draft",
     "ExerciseInfo",
@@ -49,9 +58,12 @@ __all__ = [
     "ReviewGaps",
     "SourceInfo",
     "UpcomingDate",
+    "WeeklyPlan",
     "build_practice_prompt",
     "build_prompt",
+    "build_weekly_plan",
     "course_upcoming",
+    "format_weekly_plan",
     "known_concepts",
     "matches_course",
     "merge",

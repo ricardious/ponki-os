@@ -47,6 +47,10 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
   - ordenan los conceptos por prerrequisitos (`Requiere` y `Es parte de`), listan fuentes, fechas próximas y huecos de repaso antes de cada parcial;
   - respetan ediciones manuales (van a `Propuestas/`) e incluyen notas propias del propietario.
   - **Pendiente de validar con la bóveda definitiva.**
+- **Plan de estudio semanal y deduplicación de fechas** ([ADR-0023](decisions/0023-weekly-study-plan-and-dedupe.md)):
+  - deduplicación conservadora en lectura entre fechas anunciadas en clase (`notices.json`) y tareas/eventos de UEDi en recordatorios, resumen diario, bot, mapas y plan semanal (sin borrar avisos);
+  - `ponki notes plan`, `/plan` en Telegram (sin IA) y envío automático dominical desde `ponki academic alerts` una vez por semana ISO.
+  - **Pendiente de validar durante una semana real de clases.**
 - **Instalación en otra PC:** [SETUP.md](SETUP.md) y plantillas en `infrastructure/systemd/`, idénticas a las instaladas.
 
 ## Pendientes
@@ -58,15 +62,15 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
 - Fase 5:
   - primera clase real con la extensión y `ponki classes live` (ADR-0019);
   - validar `ponki notes map` y `ponki notes status` con la bóveda definitiva (ADR-0022);
-  - después, aceptar o ajustar ADR-0019, ADR-0020, ADR-0021 y ADR-0022, que siguen como «Propuesta».
+  - validar el plan de estudio semanal por Telegram y la deduplicación de fechas durante una semana real (ADR-0023);
+  - después, aceptar o ajustar ADR-0019, ADR-0020, ADR-0021, ADR-0022 y ADR-0023, que siguen como «Propuesta».
 - El propietario valora las notas de estudio y las pasa a su bóveda de Obsidian.
 
 ### Desarrollo (en orden sugerido)
 
-1. Fase 5 — plan de estudio semanal por Telegram, a partir de las fechas de UEDi, de las clases y de la base de conocimiento.
-2. Unir una fecha anunciada en clase con la tarea de UEDi equivalente, para que no aparezca dos veces (ADR-0020).
-3. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
-4. Fases 6 (dashboard) y 7 (producción), según el roadmap.
+1. Evaluar si `pgvector` se justifica (o documentar por qué no es necesario aún en Fase 5).
+2. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
+3. Fases 6 (dashboard) y 7 (producción), según el roadmap.
 
 ### Del propietario (seguridad y operación)
 

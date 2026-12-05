@@ -403,9 +403,13 @@ async def follow(
     await reporter.alerts()
 
 
+def live_id(at: datetime) -> str:
+    return f"live-{at:%Y%m%d-%H%M}"
+
+
 def save(store: ClassStore, live: LiveClass, title: str, at: datetime) -> Transcript | None:
     if not live.words:
         return None
-    transcript = live.transcript(f"live-{at:%Y%m%d-%H%M}", title, at)
+    transcript = live.transcript(live_id(at), title, at)
     store.save(transcript)
     return transcript

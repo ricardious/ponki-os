@@ -97,9 +97,18 @@ from ponki_worker.classes.live import (
     LiveReporter,
     Receiver,
     follow,
+    live_id,
     load_token,
 )
 from ponki_worker.classes.live import save as save_live
+from ponki_worker.classes.notices import (
+    Notice,
+    NoticeStore,
+    course_of,
+    notices_prompt,
+    parse_notices,
+)
+from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.classes.transcript import (
     ClassStore,
     Transcript,
@@ -896,7 +905,8 @@ def academic_alerts(
     sessions, _ = _academic_stores(state)
     store = AlertStore(state.agent_paths().data_dir)
     snapshot, alert_state, now = _snapshot(state), store.load(), utcnow()
-    due = reminders(snapshot, alert_state, now)
+    notices = _notices(state)
+    due = reminders(snapshot, alert_state, now, notices)
 
     async def check() -> list[bool | None]:
         if not any(item.kind == "assign" for _, item in due):
@@ -919,7 +929,7 @@ def academic_alerts(
     messages = [format_reminders(items, now)] if items else []
     send_summary = summary or summary_due(alert_state, now)
     if send_summary:
-        messages.append(format_summary(snapshot, now))
+        messages.append(format_summary(snapshot, now, notices=notices))
     if dry_run:
         for text in messages:
             console.print(text, markup=False, highlight=False)
@@ -1390,6 +1400,105 @@ def classes_fetch(
     console.print(f"{transcript.title}: {minutes} min, {words} words.", markup=False)
 
 
+def _notices(state: CliState) -> list[Notice]:
+    try:
+        return NoticeStore(state.agent_paths().data_dir).all()
+    except ConfigurationError as exc:
+        err_console.print(f"! {exc}", markup=False, highlight=False)
+        return []
+
+
+def _saved_class(state: CliState, ref: str) -> Transcript:
+    """A number from ``classes list`` or a saved transcript id such as live-20261204-0710."""
+    if ref.isdigit():
+        return _fetch_class(state, int(ref))
+    if (saved := ClassStore(state.agent_paths().data_dir).load(ref)) is None:
+        raise ConfigurationError(f"no saved class {ref!r}; see: ponki classes list")
+    return saved
+
+
+async def extract_notices(
+    transcript: Transcript, course: str, ask: Callable[[str], Coroutine[Any, Any, AgentOutput]]
+) -> tuple[list[Notice], list[str]]:
+    output = await ask(notices_prompt(transcript))
+    return parse_notices(output.summary, transcript, course)
+
+
+@classes_app.command("dates")
+def classes_dates(
+    ctx: typer.Context,
+    ref: Annotated[str, typer.Argument(help="Number from 'classes list' or a live-… id.")],
+    course: Annotated[
+        str | None, typer.Option(help="Course name for reminders (default: from the title).")
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Add them without asking.")] = False,
+) -> None:
+    """Find dates announced in one class (exams, tasks…) and add them to your reminders."""
+    state = _state(ctx)
+    paths = state.agent_paths()
+    try:
+        transcript = _saved_class(state, ref)
+        name = course or course_of(transcript.title)
+        adapter = next(a for a in adapters(paths) if a.name == AgentName.OPENCODE.value)
+        if problem := _run(lambda: agent_problems(paths))[adapter.name]:
+            raise ConfigurationError(f"{adapter.name}: {problem}")
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print(
+        f"The anonymized transcript of {transcript.title} will be sent to {adapter.name}, "
+        "using your subscription.",
+        markup=False,
+    )
+    typer.confirm("Send it?", abort=True)
+
+    async def ask(prompt: str) -> AgentOutput:
+        return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=600)
+
+    try:
+        found, dropped = _run(lambda: extract_notices(transcript, name, ask))
+    except (ConfigurationError, HandlerFailedError) as exc:
+        raise _abort(str(exc)) from None
+    for reason in dropped:
+        console.print(f"  dropped: {reason}", markup=False, highlight=False)
+    if not found:
+        console.print("No dates announced in this class.")
+        return
+    for notice in found:
+        console.print(f"• {describe_notice(notice)}", markup=False, highlight=False)
+        console.print(f'  min {notice.minute}: "{notice.quote}"', markup=False, highlight=False)
+    if not yes:
+        typer.confirm("Add them to your reminders?", abort=True)
+    try:
+        added = NoticeStore(paths.data_dir).add(found)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print(f"Added {len(added)}, updated {len(found) - len(added)}.")
+
+
+@classes_app.command("announced")
+def classes_announced(ctx: typer.Context) -> None:
+    """Dates announced in class that are in your reminders."""
+    notices = _notices(_state(ctx))
+    if not notices:
+        console.print("None yet. Use: ponki classes dates N")
+    for notice in notices:
+        console.print(describe_notice(notice), markup=False, highlight=False)
+
+
+@classes_app.command("forget")
+def classes_forget(
+    ctx: typer.Context, number: Annotated[int, typer.Argument(help="See: classes announced")]
+) -> None:
+    """Remove a date announced in class from your reminders (a wrong or cancelled one)."""
+    try:
+        found = NoticeStore(_state(ctx).agent_paths().data_dir).forget(number)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    if found is None:
+        raise _abort(f"no announced date #{number}")
+    console.print(f"Removed: {describe_notice(found)}", markup=False, highlight=False)
+
+
 @classes_app.command("token")
 def classes_token(ctx: typer.Context) -> None:
     """Show the token to paste in the extension's options (made on first use)."""
@@ -1474,6 +1583,24 @@ def classes_live(
             await reporter.final()
         except (PonkiError, HandlerFailedError) as exc:
             error(f"final summary failed: {exc}")
+        if no_ai or not live.words:
+            return
+        try:
+            found, _ = await extract_notices(
+                live.transcript(live_id(started), title, started), title, ask
+            )
+            added = NoticeStore(paths.data_dir).add(found)
+        except (PonkiError, HandlerFailedError) as exc:
+            error(f"dates not extracted: {exc}")
+            return
+        if found:
+            lines = [describe_notice(n) for n in found]
+            await send(
+                "📅 Fechas de la clase, agregadas a tus recordatorios "
+                f"({len(added)} nuevas):\n"
+                + "\n".join(lines)
+                + "\nSi alguna está mal: ponki classes forget N"
+            )
 
     console.print(
         f"Listening on 127.0.0.1:{port}. Turn on CC in Meet; the extension sends the captions.",
@@ -1525,6 +1652,7 @@ def _bot(state: CliState) -> Bot:
         live=live,
         approver=_approver(state),
         inbox=ApprovalInbox(paths.data_dir),
+        notices=NoticeStore(paths.data_dir).all,
     )
 
 

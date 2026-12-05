@@ -5,9 +5,11 @@ so one submitted after the last synchronization is not reminded. Messages are in
 are read by the owner, not by code.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
@@ -15,6 +17,9 @@ from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, plain
 from ponki_worker.errors import ConfigurationError
+
+if TYPE_CHECKING:
+    from ponki_worker.classes.notices import Notice
 
 WINDOWS = (("3 h", timedelta(hours=3)), ("24 h", timedelta(hours=24)))  # narrowest first
 SUMMARY_HOUR = 7
@@ -35,6 +40,7 @@ KINDS = {
     "choice": "consulta",
     "feedback": "encuesta",
     "h5pactivity": "H5P",
+    "class": "anunciado en clase",
 }
 
 
@@ -71,14 +77,20 @@ class Pending:
     course: str
     name: str
     when: datetime
+    timed: bool = True
 
     @property
     def label(self) -> str:
+        if self.kind == "class":
+            return "Anunciado en clase"
         return "Tarea" if self.kind == "assign" else f"Actividad ({kind_name(self.kind)})"
 
 
-def pending(snapshot: Snapshot, start: datetime, end: datetime) -> list[Pending]:
-    """Unsubmitted assignments and other dashboard activities due in (start, end]."""
+def pending(
+    snapshot: Snapshot, start: datetime, end: datetime, notices: Iterable["Notice"] = ()
+) -> list[Pending]:
+    """Unsubmitted assignments, other dashboard activities and dates announced in class
+    (ADR-0020), due in (start, end]."""
     found = [
         Pending("assign", a.id, c.name, a.name, a.due)
         for c in snapshot.courses
@@ -90,13 +102,20 @@ def pending(snapshot: Snapshot, start: datetime, end: datetime) -> list[Pending]
         for e in snapshot.events or []
         if e.module != "assign" and start < e.when <= end  # assignments come from above
     ]
+    found += [
+        Pending("class", n.number, n.course, n.what, n.when, n.timed)
+        for n in notices
+        if start < n.when <= end
+    ]
     return sorted(found, key=lambda p: p.when)
 
 
-def reminders(snapshot: Snapshot, state: AlertState, now: datetime) -> list[tuple[str, Pending]]:
+def reminders(
+    snapshot: Snapshot, state: AlertState, now: datetime, notices: Iterable["Notice"] = ()
+) -> list[tuple[str, Pending]]:
     """Each item once per window and due date; a changed date reminds again."""
     due = []
-    for item in pending(snapshot, now, now + WINDOWS[-1][1]):
+    for item in pending(snapshot, now, now + WINDOWS[-1][1], notices):
         window = next(name for name, size in WINDOWS if item.when - now <= size)
         key = f"{item.kind}:{item.id}:{int(item.when.timestamp())}:{window}"
         if key not in state.reminded:
@@ -116,9 +135,9 @@ async def still_pending(client: MoodleClient, assignment_id: int) -> bool | None
     return None if not state else state != "submitted"
 
 
-def _when(value: datetime) -> str:
+def _when(value: datetime, timed: bool = True) -> str:
     local = value.astimezone()
-    return f"{DAYS[local.weekday()]} {local:%d/%m %H:%M}"
+    return f"{DAYS[local.weekday()]} {local:%d/%m} " + (f"{local:%H:%M}" if timed else "sin hora")
 
 
 def _left(value: datetime, now: datetime) -> str:
@@ -137,7 +156,8 @@ def format_reminders(items: list[tuple[Pending, bool | None]], now: datetime) ->
     lines = ["⏰ Vence pronto"]
     for item, live in items:
         lines.append(f"• {item.label}: {item.name}")
-        lines.append(f"  {item.course} · {_when(item.when)} · faltan {_left(item.when, now)}")
+        left = f" · faltan {_left(item.when, now)}" if item.timed else ""
+        lines.append(f"  {item.course} · {_when(item.when, item.timed)}{left}")
         if item.kind == "assign" and live is None:
             lines.append("  (no pude confirmar en UEDi si ya la entregaste)")
     return "\n".join(lines)
@@ -157,11 +177,17 @@ def summary_due(state: AlertState, now: datetime) -> bool:
     return local.hour >= SUMMARY_HOUR and state.summary_day != local.date()
 
 
-def format_summary(snapshot: Snapshot, now: datetime, *, days: int = SUMMARY_DAYS) -> str:
-    items = pending(snapshot, now, now + timedelta(days=days))
+def format_summary(
+    snapshot: Snapshot,
+    now: datetime,
+    *,
+    days: int = SUMMARY_DAYS,
+    notices: Iterable["Notice"] = (),
+) -> str:
+    items = pending(snapshot, now, now + timedelta(days=days), notices)
     lines = [f"☀️ Próximos {days} días"]
     if not items:
-        lines.append("Nada pendiente en UEDi.")
+        lines.append("Nada pendiente en UEDi ni anunciado en clase.")
     day = None
     body = []
     for item in items:
@@ -170,7 +196,8 @@ def format_summary(snapshot: Snapshot, now: datetime, *, days: int = SUMMARY_DAY
             day = local.date()
             body.append(f"{DAYS[local.weekday()]} {local:%d/%m}")
         kind = "" if item.kind == "assign" else f" ({kind_name(item.kind)})"
-        body.append(f"  {local:%H:%M} {item.name}{kind} — {item.course}")
+        hour = f"{local:%H:%M}" if item.timed else "--:--"
+        body.append(f"  {hour} {item.name}{kind} — {item.course}")
     lines += _limit(body)
     age = now - snapshot.taken_at
     if age > STALE_AFTER:

@@ -142,7 +142,7 @@ describe("PonkiOS API client", () => {
 describe("PonkiOS Dashboard", () => {
   let jobs: JobView[];
   let workers: WorkerListResponse;
-  let fetchMock: ReturnType<typeof vi.fn>;
+  let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 
   beforeEach(() => {
     jobs = [WAITING_JOB, QUEUED_JOB];

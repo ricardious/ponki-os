@@ -1,8 +1,8 @@
 # PonkiOS — Development Roadmap
 
-- Versión: 0.6.0-dev
-- Fase activa: Fase 6 — Dashboard
-- Estado: Fases 1–5 implementadas (pendientes validaciones con uso real y OAuth propio de Drive); Fase 6 en curso. Detalle en [PROGRESS.md](PROGRESS.md).
+- Versión: 0.9.0-rc
+- Fase activa: Fase 7 — Production (v1.0.0)
+- Estado: Fases 1–6 implementadas (API en Vercel, Dashboard en Cloudflare Pages); Fase 7 implementada en herramientas y documentación, pendiente de validaciones reales y rotación S1/S3 del propietario antes de etiquetar `v1.0.0`. Detalle en [PROGRESS.md](PROGRESS.md).
 
 ## Fase 1 — Foundation (v0.1.0)
 
@@ -92,9 +92,9 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 - [ ] Conocimiento, actividad y ajustes.
 
 ## Fase 7 — Production (v1.0.0)
-- [ ] Validación integral, revisión de seguridad y cuotas.
-- [ ] Monitoreo, copias de seguridad y recuperación.
-- [ ] Despliegue autorizado, documentación y release estable.
+- [ ] Validación integral, revisión de seguridad y cuotas. (Auditoría completada y `npm audit` en 0 vulnerabilidades: [evidencia 0013](evidence/0013-security-and-readiness.md); pendientes medición semanal D4 y rotaciones S1/S3 del propietario.)
+- [x] Monitoreo, copias de seguridad y recuperación. (`ponki doctor`, `ponki backup create/verify/restore`, plantilla `ponki-dashboard-bridge.service` y runbook [OPERATIONS.md](OPERATIONS.md).)
+- [ ] Despliegue autorizado, documentación y release estable. (API en Vercel y Dashboard en Cloudflare Pages desplegados y verificados: [evidencia 0003](evidence/0003-vercel-validation.md), [evidencia 0012](evidence/0012-dashboard-deploy.md); falta cerrar checklist de `v1.0.0`.)
 
 ## Reglas
 

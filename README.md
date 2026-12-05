@@ -8,7 +8,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 
 ## Estado
 
-**En uso diario (Fases 1–4 implementadas, con validaciones reales pendientes; Fase 5 en curso).** API en Vercel con Neon; en la PC, worker, sincronización de UEDi, alertas y bot de Telegram, entregas confirmadas, notas de estudio para Obsidian y clases de Meet (grabadas y en vivo). Ver [PROGRESS](docs/PROGRESS.md) y [ROADMAP](docs/ROADMAP.md).
+**Fases 1–6 implementadas y desplegadas; Fase 7 (Production `v1.0.0`) en cierre.** API en Vercel (`https://ponki-api.vercel.app`) con Neon, dashboard web en Cloudflare Pages (`https://ponki-dashboard.pages.dev`) y en la PC: worker, sincronización de UEDi, alertas y bot de Telegram, plan de estudio semanal, entregas confirmadas, notas y base de conocimiento para Obsidian, clases de Meet (grabadas y en vivo), puente local del dashboard, `ponki doctor` y `ponki backup`. Ver [PROGRESS](docs/PROGRESS.md), [ROADMAP](docs/ROADMAP.md) y [OPERATIONS](docs/OPERATIONS.md).
 
 ## Funcionalidades planificadas
 
@@ -35,18 +35,20 @@ flowchart LR
 | Base de datos | PostgreSQL, Neon preferido |
 | Acceso | asyncpg |
 | Migraciones | Alembic |
-| Hosting API | Vercel Functions (en transición desde Cloudflare Workers, [ADR-0008](docs/decisions/0008-vercel-hosting-and-eco-polling.md)) |
+| Hosting API | Vercel Functions ([ADR-0008](docs/decisions/0008-vercel-hosting-and-eco-polling.md)) |
 | Worker | Python + HTTPX + asyncio |
 | CLI | Typer + Rich |
-| Frontend futuro | React + TypeScript + Vite + Tailwind |
-| Agentes futuros | Codex + OpenCode |
-| Desarrollo | uv, Ruff, Pytest, GitHub Actions |
+| Frontend | React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query en Cloudflare Pages ([ADR-0025](docs/decisions/0025-hybrid-dashboard.md)) |
+| Agentes | Codex + OpenCode aislados (`bwrap` + `pasta`, [ADR-0009](docs/decisions/0009-agent-isolation.md)) |
+| Desarrollo | uv, Ruff, Pytest, Vitest, GitHub Actions |
 
 Objetivo: alojamiento gratuito dentro de cuotas. El coste real depende de consumo, cuotas y modelos. Cuando la PC está apagada no se ejecutan trabajos locales; la nube conserva pendientes mientras esté disponible.
 
 ## Documentación
 
 - [Instalar en una PC](docs/SETUP.md)
+- [Operaciones, copias de seguridad y recuperación](docs/OPERATIONS.md)
+- [Política de seguridad](SECURITY.md)
 - [Especificación](docs/PROJECT_SPEC.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Base de datos](docs/DATABASE.md)

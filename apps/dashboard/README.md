@@ -19,14 +19,17 @@ Abre `http://127.0.0.1:5173`, deja `/api-proxy` como URL de la API e introduce t
 
 ## Hosting estático (Cloudflare Pages)
 
-1. Crea el proyecto en Cloudflare Pages apuntando a `apps/dashboard`:
-   - Comando de compilación: `npm run build`
-   - Directorio de salida: `dist`
-   - SPA fallback y cabeceras de seguridad ya incluidos en `public/_redirects` y `public/_headers`.
-2. En `apps/api` (Vercel), define `PONKI_CORS_ORIGINS=https://TU-PROYECTO.pages.dev` (lista exacta, nunca `*`).
+El dashboard está desplegado en `https://ponki-dashboard.pages.dev` (sin archivo `_redirects`, ya que Cloudflare Pages sirve `/index.html` automáticamente para rutas SPA; las cabeceras de seguridad viven en `public/_headers`).
+
+1. Compilar y desplegar desde `apps/dashboard`:
+   ```bash
+   npm run build
+   wrangler pages deploy dist --project-name ponki-dashboard --branch main
+   ```
+2. En `apps/api` (Vercel), `PONKI_CORS_ORIGINS=https://ponki-dashboard.pages.dev` (lista exacta, nunca `*`).
 3. En tu PC, inicia el puente permitiendo ese origen:
    ```bash
-   uv run ponki dashboard serve --origin https://TU-PROYECTO.pages.dev
+   uv run ponki dashboard serve --origin https://ponki-dashboard.pages.dev
    ```
 
 ## Verificación

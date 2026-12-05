@@ -161,6 +161,7 @@ from ponki_worker.settings import (
     ADMIN_TOKEN_ENV,
     ALLOW_INSECURE_HTTP_ENV,
     API_URL_ENV,
+    DEFAULT_API_URL,
     WorkerConfig,
     admin_token_from_env,
     parse_admin_token,
@@ -2212,9 +2213,16 @@ def doctor(
     """Check local security permissions (0600), API reachability, UEDi freshness and tools."""
     state = _state(ctx)
     paths = state.agent_paths()
+    target_url = state.api_url
+    if not os.environ.get(API_URL_ENV) and target_url == DEFAULT_API_URL:
+        with suppress(ConfigurationError):
+            if (creds := state.credential_store().load()) is not None:
+                target_url = creds.api_url
 
     async def check_api() -> bool:
-        async with state.client(None) as client:
+        if target_url is None:
+            raise ConfigurationError("API URL not configured")
+        async with PonkiClient(target_url, None, transport=state.transport) as client:
             health = await client.health()
         return health.status == "ok"
 

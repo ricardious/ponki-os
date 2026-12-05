@@ -1,8 +1,8 @@
 # PonkiOS — Development Roadmap
 
-- Versión: 0.5.0-dev
-- Fase activa: Fase 5 — Academic Intelligence
-- Estado: Fases 1–4 implementadas y en uso diario (pendientes validaciones reales de entrega y aprobación); Fase 5 en curso. Detalle en [PROGRESS.md](PROGRESS.md).
+- Versión: 0.6.0-dev
+- Fase activa: Fase 6 — Dashboard
+- Estado: Fases 1–5 implementadas (pendientes validaciones con uso real y OAuth propio de Drive); Fase 6 en curso. Detalle en [PROGRESS.md](PROGRESS.md).
 
 ## Fase 1 — Foundation (v0.1.0)
 

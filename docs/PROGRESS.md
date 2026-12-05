@@ -51,6 +51,7 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
   - deduplicación conservadora en lectura entre fechas anunciadas en clase (`notices.json`) y tareas/eventos de UEDi en recordatorios, resumen diario, bot, mapas y plan semanal (sin borrar avisos);
   - `ponki notes plan`, `/plan` en Telegram (sin IA) y envío automático dominical desde `ponki academic alerts` una vez por semana ISO.
   - **Pendiente de validar durante una semana real de clases.**
+- **Evaluación de `pgvector`** ([ADR-0024](decisions/0024-pgvector-not-now.md)): evaluado y descartado por ahora (aceptado por el propietario).
 - **Instalación en otra PC:** [SETUP.md](SETUP.md) y plantillas en `infrastructure/systemd/`, idénticas a las instaladas.
 
 ## Pendientes
@@ -68,9 +69,9 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
 
 ### Desarrollo (en orden sugerido)
 
-1. Evaluar si `pgvector` se justifica (o documentar por qué no es necesario aún en Fase 5).
-2. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
-3. Fases 6 (dashboard) y 7 (producción), según el roadmap.
+1. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
+2. Fase 6 (Dashboard: React, TypeScript, Vite, Tailwind y TanStack Query) — requiere autorización del propietario para abrir la siguiente fase del roadmap.
+3. Fase 7 (producción), según el roadmap.
 
 ### Del propietario (seguridad y operación)
 

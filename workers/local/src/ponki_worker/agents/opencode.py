@@ -36,6 +36,9 @@ class OpenCodeSettings(BaseModel):
 
     model: str = Field(pattern=r"^[\w.-]+/[\w./:@-]+$")
     allowed_hosts: frozenset[str] = Field(min_length=1, max_length=5)
+    # Provider-specific reasoning effort (opencode run --variant), e.g. "low": a model that
+    # thinks without limit can spend the whole output budget before answering.
+    variant: str | None = Field(default=None, pattern=r"^[a-z]{2,16}$")
 
 
 class OpenCodeAdapter:
@@ -108,7 +111,11 @@ class OpenCodeAdapter:
         }
         return SandboxSpec(
             # A fixed title avoids one extra model call per run.
-            argv=("/opt/opencode", "run", "--format", "json", "--pure", "--title", "ponki"),
+            argv=(
+                "/opt/opencode",
+                *("run", "--format", "json", "--pure", "--title", "ponki"),
+                *(("--variant", settings.variant) if settings.variant else ()),
+            ),
             workspace=workspace,
             timeout_seconds=payload.timeout_seconds,
             workspace_writable=writable,

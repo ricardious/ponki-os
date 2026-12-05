@@ -132,8 +132,10 @@ from ponki_worker.notes import (
     build_practice_prompt,
     build_prompt,
     known_concepts,
+    merge,
     parse_draft,
     read_pdf,
+    split,
     write_notes,
 )
 from ponki_worker.runtime import WorkerRuntime
@@ -730,13 +732,20 @@ def agent_configure_opencode(
     ctx: typer.Context,
     model: Annotated[str, typer.Option(help="provider/model, as in: opencode models")],
     host: Annotated[list[str], typer.Option(help="Provider API host allowed. Repeatable.")],
+    variant: Annotated[
+        str | None,
+        typer.Option(help="Reasoning effort, e.g. low (see: opencode models --verbose)."),
+    ] = None,
 ) -> None:
     """Choose OpenCode's model and the only hosts it may reach."""
     try:
-        settings = OpenCodeSettings(model=model, allowed_hosts=frozenset(host))
+        settings = OpenCodeSettings(model=model, allowed_hosts=frozenset(host), variant=variant)
         AllowlistProxy(settings.allowed_hosts)  # same validation as at run time
     except ValueError:
-        raise _abort("use provider/model and exact host names such as api.example.com") from None
+        raise _abort(
+            "use provider/model, exact host names such as api.example.com "
+            "and a lowercase variant such as low"
+        ) from None
     OpenCodeAdapter(_state(ctx).agent_paths()).save_settings(settings)
     console.print("[green]✓[/] OpenCode settings saved.")
 
@@ -1223,24 +1232,12 @@ def _build_notes(
             parts = ", ".join(document.where(n) for n in poor)
             console.print(f"! Parts with almost no text: {parts}", markup=False)
         console.print(f"Vault: {store.vault}", markup=False)
-        round_ = store.practice_rounds(document) + (not reuse) if practice else 0
-        if practice and store.answer(document) is None:
-            raise ConfigurationError("build the notes of this PDF first, without --practice")
-        answer = store.answer(document, round_) if round_ or not practice else None
-        if reuse and answer is None:
-            raise ConfigurationError("there is no saved answer for this PDF")
-        if not reuse:
-            if answer is not None:
-                console.print("! This PDF was already processed; --reuse avoids a new model call.")
-            known = known_concepts(store, course)
-            if practice:
-                done = _previous(store, document, round_)
-                prompt = build_practice_prompt(document, course.name, known, done)
-            else:
-                prompt = build_prompt(document, course.name, known)
-            answer = _ask_agent(state, agent, document, prompt)
-            store.save_answer(document, answer, round_)
-        draft = parse_draft(answer or "", practice=practice)
+        if practice:
+            round_ = store.practice_rounds(document) + (not reuse)
+            draft = _practice(state, store, course, document, agent, round_, reuse=reuse)
+        else:
+            round_ = 0
+            draft = _first_build(state, store, course, document, agent, reuse=reuse)
         report = write_notes(store, course, document, draft, map_name, round_)
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
@@ -1268,7 +1265,9 @@ def _build_notes(
 def notes_class(
     ctx: typer.Context,
     course_id: Annotated[int, typer.Argument(help="See: ponki academic courses")],
-    number: Annotated[int, typer.Argument(help="See: ponki classes list")],
+    ref: Annotated[
+        str, typer.Argument(help="Number from 'classes list' or a live-… id (classes live).")
+    ],
     agent: Annotated[AgentName, typer.Option(help="Who reads the class.")] = AgentName.OPENCODE,
     map_name: Annotated[str, typer.Option("--map", help="For example, an exam.")] = "Curso",
     reuse: Annotated[
@@ -1281,25 +1280,100 @@ def notes_class(
     """Turn one class's Meet transcript into linked draft notes. Sends it to the agent."""
     state = _state(ctx)
     try:
-        transcript = _fetch_class(state, number)
+        transcript = _saved_class(state, ref)
         document = to_document(transcript)
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
     _build_notes(state, course_id, document, agent, map_name, reuse=reuse, practice=practice)
 
 
-def _previous(store: NotesStore, document: Document, round_: int) -> list[Draft]:
-    found = []
-    for number in range(round_):
+def _base_parts(store: NotesStore, document: Document) -> list[tuple[int, Document]]:
+    """How the first build was made: whole (older builds, PDFs) or in parts."""
+    if store.answer(document) is not None:
+        return [(0, document)]
+    return split(document)
+
+
+def _base_draft(store: NotesStore, document: Document) -> Draft | None:
+    drafts = []
+    for offset, part in _base_parts(store, document):
+        if (answer := store.answer(part)) is None:
+            return None
         with suppress(ConfigurationError):  # an unusable answer produced no notes to repeat
-            answer = store.answer(document, number) or ""
-            found.append(parse_draft(answer, practice=number > 0))
-    return found
+            drafts.append(parse_draft(answer).shifted(offset))
+    return merge(drafts)
 
 
-def _ask_agent(state: CliState, name: AgentName, document: Document, prompt: str) -> str:
+def _first_build(
+    state: CliState,
+    store: NotesStore,
+    course: NoteCourse,
+    document: Document,
+    agent: AgentName,
+    *,
+    reuse: bool,
+) -> Draft:
+    parts = _base_parts(store, document) if reuse else split(document)
+    saved = [store.answer(part) for _, part in parts]
+    if reuse and None in saved:
+        raise ConfigurationError("there is no saved answer for this document")
+    if not reuse:
+        if any(a is not None for a in saved):
+            console.print("! This document was already processed; --reuse avoids a new model call.")
+        if len(parts) > 1:
+            console.print(
+                f"Long class: read in {len(parts)} parts, one model call each.", markup=False
+            )
+        _confirm_send(state, agent, document)
+    known = known_concepts(store, course)
+    drafts = []
+    for number, (offset, part) in enumerate(parts, 1):
+        answer = saved[number - 1]
+        if not reuse:
+            where = (number, len(parts)) if document.is_transcript else None
+            prompt = build_prompt(part, course.name, known, part=where)
+            answer = _call_agent(state, agent, prompt)
+            store.save_answer(part, answer)
+        draft = parse_draft(answer or "")
+        if len(parts) > 1:
+            draft.rejected = [f"part {number}: {r}" for r in draft.rejected]
+        known = [*known, *(c.name for c in draft.concepts if c.name not in known)]
+        drafts.append(draft.shifted(offset))
+    return merge(drafts)
+
+
+def _practice(
+    state: CliState,
+    store: NotesStore,
+    course: NoteCourse,
+    document: Document,
+    agent: AgentName,
+    round_: int,
+    *,
+    reuse: bool,
+) -> Draft:
+    base = _base_draft(store, document)
+    if base is None:
+        raise ConfigurationError("build the notes of this document first, without --practice")
+    answer = store.answer(document, round_) if round_ else None  # 0 is the first build
+    if reuse and answer is None:
+        raise ConfigurationError("there is no saved answer for this practice round")
+    if not reuse:
+        done = [base]
+        for number in range(1, round_):
+            with suppress(ConfigurationError):
+                done.append(parse_draft(store.answer(document, number) or "", practice=True))
+        prompt = build_practice_prompt(document, course.name, known_concepts(store, course), done)
+        _confirm_send(state, agent, document)
+        answer = _call_agent(state, agent, prompt)
+        store.save_answer(document, answer, round_)
+    draft = parse_draft(answer or "", practice=True)
+    draft.timeline = base.timeline  # the source note keeps its summary by minute
+    return draft
+
+
+def _confirm_send(state: CliState, name: AgentName, document: Document) -> None:
     paths = state.agent_paths()
-    adapter = next(a for a in adapters(paths) if a.name == name.value)
     if problem := _run(lambda: agent_problems(paths))[name.value]:
         raise ConfigurationError(f"{name.value}: {problem}")
     console.print(
@@ -1308,6 +1382,11 @@ def _ask_agent(state: CliState, name: AgentName, document: Document, prompt: str
         markup=False,
     )
     typer.confirm("Send it?", abort=True)
+
+
+def _call_agent(state: CliState, name: AgentName, prompt: str) -> str:
+    paths = state.agent_paths()
+    adapter = next(a for a in adapters(paths) if a.name == name.value)
     try:
         output = _run(lambda: AgentRunner(adapter, paths).run_local(prompt))
     except HandlerFailedError as exc:

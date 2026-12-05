@@ -140,6 +140,19 @@ def test_opencode_denies_everything_but_files(paths, tmp_path, monkeypatch, mode
     assert spec.allowed_hosts == {"api.example.com"}
 
 
+def test_opencode_reasoning_variant(paths, tmp_path, monkeypatch):
+    monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: tmp_path / "opencode"))
+    agent = OpenCodeAdapter(paths)
+    hosts = frozenset({"api.example.com"})
+    agent.save_settings(opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts))
+    assert "--variant" not in agent.spec(payload(), workspace=tmp_path, state=tmp_path).argv
+    agent.save_settings(opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts, variant="low"))
+    argv = agent.spec(payload(), workspace=tmp_path, state=tmp_path).argv
+    assert argv[-2:] == ("--variant", "low")
+    with pytest.raises(ValueError, match="variant"):
+        opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts, variant="low; rm")
+
+
 # ---------------------------------------------------------------- result text
 
 

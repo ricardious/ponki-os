@@ -48,6 +48,13 @@ class Exercise(_Item):
     concepts: list[str] = Field(default=[], max_length=6)
 
 
+class Moment(_Item):
+    """What one stretch of a class was about (transcripts only)."""
+
+    page: int = Field(ge=1)
+    text: str = Field(min_length=1, max_length=600)
+
+
 class Question(Claim):
     """``text`` is the answer."""
 
@@ -60,11 +67,66 @@ class Draft:
     concepts: list[Concept] = field(default_factory=list)
     exercises: list[Exercise] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
+    timeline: list[Moment] = field(default_factory=list)
     rejected: list[str] = field(default_factory=list)
+
+    def shifted(self, offset: int) -> "Draft":
+        """Page numbers of a part, moved to the whole document."""
+        if not offset:
+            return self
+
+        def move[T: BaseModel](item: T) -> T:
+            return item.model_copy(update={"page": item.page + offset})  # type: ignore[attr-defined]
+
+        return Draft(
+            concepts=[
+                c.model_copy(update={"claims": [move(x) for x in c.claims]}) for c in self.concepts
+            ],
+            exercises=list(self.exercises),
+            questions=[move(q) for q in self.questions],
+            timeline=[move(m) for m in self.timeline],
+            rejected=list(self.rejected),
+        )
+
+
+def _fold_name(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def merge(drafts: list[Draft]) -> Draft:
+    """One draft from the parts of a class; a concept seen twice keeps both sets of claims."""
+    out = Draft()
+    by_name: dict[str, int] = {}
+    for draft in drafts:
+        for concept in draft.concepts:
+            names = [_fold_name(n) for n in (concept.name, *concept.aliases)]
+            index = next((by_name[n] for n in names if n in by_name), None)
+            if index is None:
+                by_name.update(dict.fromkeys(names, len(out.concepts)))
+                out.concepts.append(concept)
+                continue
+            old = out.concepts[index]
+            aliases = [*old.aliases, *(a for a in concept.aliases if a not in old.aliases)]
+            relations = [*old.relations, *(r for r in concept.relations if r not in old.relations)]
+            out.concepts[index] = old.model_copy(
+                update={
+                    "aliases": aliases[:6],
+                    "claims": [*old.claims, *concept.claims][:10],
+                    "relations": relations[:10],
+                    "beyond": old.beyond or concept.beyond,
+                }
+            )
+            by_name.update(dict.fromkeys(names, index))
+        out.exercises += draft.exercises
+        out.questions += draft.questions
+        out.timeline += draft.timeline
+        out.rejected += draft.rejected
+    return out
 
 
 # Asking for less than is accepted leaves room for the model's reasoning.
 _ASKED = (8, 4, 10)
+_ASKED_PART = (6, 3, 7)  # one part of a long class: less, so the answer is not cut
 _SHAPE = """{
  "concepts": [{"name": "", "aliases": [""],
    "claims": [{"text": "", "page": 1, "quote": ""}],
@@ -95,18 +157,39 @@ examen. Ignora la logística (asistencia, audio, avisos) salvo fechas o reglas d
 """
 
 
-def build_prompt(document: Document, course: str, known: list[str]) -> str:
+_TIMELINE_SHAPE = """{
+ "timeline": [{"page": 1, "text": ""}],
+ "concepts": ["""
+
+_TIMELINE_RULE = """- "timeline": primero, una entrada por cada página de la clase, en orden: \
+de qué se habló en ese tramo, en 1 o 2 frases.
+"""
+
+
+def build_prompt(
+    document: Document, course: str, known: list[str], *, part: tuple[int, int] | None = None
+) -> str:
+    """``part``: (number, total) when a long class is read in parts."""
     pages = _pages(document)
     source = "la clase" if document.is_transcript else "los apuntes"
     extra = _TRANSCRIPT_RULES if document.is_transcript else ""
+    if part is not None:
+        extra += f"\nEsta es la parte {part[0]} de {part[1]} de la clase: cubre solo esta parte.\n"
+    asked = _ASKED_PART if part is not None and part[1] > 1 else _ASKED
+    shape = (
+        _SHAPE.replace('{\n "concepts": [', _TIMELINE_SHAPE, 1)
+        if document.is_transcript
+        else _SHAPE
+    )
+    timeline = _TIMELINE_RULE if document.is_transcript else ""
     return f"""Eres un tutor universitario. Prepara notas de estudio en español, para un examen, \
 a partir de {source} de «{course}» que están al final.
 {extra}
 Responde SOLO con un objeto JSON válido, sin texto antes ni después y sin bloque de código:
-{_SHAPE}
+{shape}
 
 Reglas:
-- Como máximo {_ASKED[0]} conceptos, {_ASKED[1]} ejercicios y {_ASKED[2]} preguntas. \
+{timeline}- Como máximo {asked[0]} conceptos, {asked[1]} ejercicios y {asked[2]} preguntas. \
 Prefiere pocos y buenos, con textos breves.
 - Un concepto es UNA idea. "claims": de 2 a 6 afirmaciones claras, con tus palabras.
 - "quote": copia literal y seguida de esa página, de 5 a 25 palabras, sin puntos suspensivos ni \
@@ -157,6 +240,8 @@ def parse_draft(answer: str, *, practice: bool = False) -> Draft:
         draft.rejected.append("the answer was cut or malformed: only complete items were kept")
     if not isinstance(data, dict):
         raise ConfigurationError("the agent did not answer with JSON")
+    if "timeline" in data:
+        draft.timeline = _items(data, "timeline", Moment, 60, draft.rejected)
     if not practice:
         draft.concepts = _items(data, "concepts", Concept, MAX_CONCEPTS, draft.rejected)
     draft.exercises = _items(data, "exercises", Exercise, MAX_EXERCISES, draft.rejected)
@@ -171,7 +256,7 @@ def _recover(answer: str) -> dict[str, Any]:
     decoder = json.JSONDecoder(strict=False)
     separators = re.compile(r"[\s,]*")
     found: dict[str, Any] = {}
-    for key in ("concepts", "exercises", "questions"):
+    for key in ("timeline", "concepts", "exercises", "questions"):
         # Lists of objects only: an exercise also has a "concepts" list, of strings.
         match = re.compile(rf'"{key}"\s*:\s*\[\s*(?=\{{)').search(answer)
         if match is None:

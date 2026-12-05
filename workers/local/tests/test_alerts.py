@@ -102,6 +102,7 @@ def run(services, tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "console", Console(width=200, color_system=None))
     monkeypatch.setattr(cli, "err_console", Console(width=200, color_system=None, stderr=True))
     monkeypatch.setattr(cli, "summary_due", lambda state, now: False)
+    monkeypatch.setattr(cli, "plan_due", lambda state, now: False)
     SessionStore(tmp_path / "config").save(
         AcademicSession(site=DEFAULT_SITE, user_id=7, token=MOODLE_TOKEN)
     )

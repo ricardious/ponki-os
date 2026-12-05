@@ -63,10 +63,13 @@ from ponki_worker.academic import (
 from ponki_worker.academic.alerts import (
     AlertStore,
     Pending,
+    covered_by_uedi,
     format_changes,
     format_reminders,
     format_summary,
     is_quiet,
+    iso_week,
+    plan_due,
     reminders,
     still_pending,
     summary_due,
@@ -135,6 +138,7 @@ from ponki_worker.notes import (
     UpcomingDate,
     build_practice_prompt,
     build_prompt,
+    format_weekly_plan,
     known_concepts,
     merge,
     parse_draft,
@@ -914,8 +918,11 @@ def academic_alerts(
         bool, typer.Option("--dry-run", help="Print the messages; send and record nothing.")
     ] = False,
     summary: Annotated[bool, typer.Option("--summary", help="Send the daily summary now.")] = False,
+    weekly_plan: Annotated[
+        bool, typer.Option("--plan", help="Send the weekly study plan now (ADR-0023).")
+    ] = False,
 ) -> None:
-    """Telegram reminders 24 h and 3 h before, and a morning summary. Run by a timer."""
+    """Telegram reminders 24 h and 3 h before, daily summary and Sunday study plan."""
     state = _state(ctx)
     sessions, _ = _academic_stores(state)
     store = AlertStore(state.agent_paths().data_dir)
@@ -945,6 +952,11 @@ def academic_alerts(
     send_summary = summary or summary_due(alert_state, now)
     if send_summary:
         messages.append(format_summary(snapshot, now, notices=notices))
+    send_plan = weekly_plan or plan_due(alert_state, now)
+    if send_plan:
+        messages.append(
+            format_weekly_plan(snapshot, now, notices=notices, store=_notes_store(state))
+        )
     if dry_run:
         for text in messages:
             console.print(text, markup=False, highlight=False)
@@ -961,8 +973,15 @@ def academic_alerts(
     alert_state.reminded |= dict.fromkeys(keys, now)  # submitted ones are settled too
     if send_summary:
         alert_state.summary_day = now.astimezone().date()
+    if send_plan:
+        alert_state.plan_week = iso_week(now)
     store.save(alert_state, now)
-    console.print(f"{len(items)} reminder(s){' and the summary' if send_summary else ''} sent.")
+    extras = [
+        *(("the summary",) if send_summary else ()),
+        *(("the weekly plan",) if send_plan else ()),
+    ]
+    tail = f" and {' and '.join(extras)}" if extras else ""
+    console.print(f"{len(items)} reminder(s){tail} sent.")
 
 
 @academic_app.command("courses")
@@ -1559,6 +1578,47 @@ def notes_status(
     console.print(table)
 
 
+@notes_app.command("plan")
+def notes_plan(
+    ctx: typer.Context,
+    days: Annotated[int, typer.Option(min=1, max=14, help="Days to schedule.")] = 7,
+    horizon: Annotated[
+        int, typer.Option(min=7, max=60, help="Lookahead days for exams and assignments.")
+    ] = 14,
+    send: Annotated[
+        bool, typer.Option("--send", help="Also send the weekly plan to Telegram.")
+    ] = False,
+) -> None:
+    """Weekly study plan from UEDi, class dates and your vault (ADR-0023). No model calls."""
+    state = _state(ctx)
+    store = _notes_store(state)
+    notices = _notices(state)
+    try:
+        snapshot = _academic_stores(state)[1].load()
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    if snapshot is None and not notices:
+        raise _abort("nothing synchronized yet; run: ponki academic sync")
+    try:
+        text = format_weekly_plan(
+            snapshot,
+            utcnow(),
+            notices=notices,
+            store=store,
+            days=days,
+            horizon_days=horizon,
+        )
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print(text, markup=False, highlight=False)
+    if send:
+        try:
+            _telegram(state).send_now(text)
+        except PonkiError as exc:
+            raise _abort(_describe(exc)) from None
+        console.print("Weekly study plan sent to Telegram.")
+
+
 def _base_parts(store: NotesStore, document: Document) -> list[tuple[int, Document]]:
     """How the first build was made: whole (older builds, PDFs) or in parts."""
     if store.answer(document) is not None:
@@ -1829,11 +1889,19 @@ def classes_dates(
 @classes_app.command("announced")
 def classes_announced(ctx: typer.Context) -> None:
     """Dates announced in class that are in your reminders."""
-    notices = _notices(_state(ctx))
+    state = _state(ctx)
+    notices = _notices(state)
     if not notices:
         console.print("None yet. Use: ponki classes dates N")
+        return
+    try:
+        snapshot = _academic_stores(state)[1].load()
+    except ConfigurationError:
+        snapshot = None
     for notice in notices:
-        console.print(describe_notice(notice), markup=False, highlight=False)
+        matched = covered_by_uedi(notice, snapshot)
+        suffix = f" (ya en UEDi: {matched})" if matched else ""
+        console.print(describe_notice(notice) + suffix, markup=False, highlight=False)
 
 
 @classes_app.command("forget")
@@ -2004,6 +2072,7 @@ def _bot(state: CliState) -> Bot:
         approver=_approver(state),
         inbox=ApprovalInbox(paths.data_dir),
         notices=NoticeStore(paths.data_dir).all,
+        notes=_notes_store(state),
     )
 
 

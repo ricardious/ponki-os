@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from ponki_worker.academic.alerts import kind_name
+from ponki_worker.academic.alerts import kind_name, unmatched_notices
 from ponki_worker.academic.sync import Snapshot
 from ponki_worker.notes.vault import (
     ROOT,
@@ -338,7 +338,7 @@ def course_upcoming(
                     is_exam=exam,
                 )
             )
-    for notice in notices:
+    for notice in unmatched_notices(snapshot, notices):
         if not (now <= notice.when <= horizon):
             continue
         if not matches_course(notice.course, course):

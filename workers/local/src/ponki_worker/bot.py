@@ -18,7 +18,12 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from ponki_contracts.jobs import JobStatus
-from ponki_worker.academic.alerts import format_summary, kind_name, utcnow
+from ponki_worker.academic.alerts import (
+    format_summary,
+    kind_name,
+    unmatched_notices,
+    utcnow,
+)
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput
@@ -27,6 +32,7 @@ from ponki_worker.classes.notices import Notice
 from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
+from ponki_worker.notes import NotesStore, format_weekly_plan
 from ponki_worker.telegram import TelegramError, TelegramSender
 
 logger = logging.getLogger("ponki_worker.bot")
@@ -49,6 +55,7 @@ HELP = """Soy PonkiOS. Escríbeme lo que quieras saber de tus cursos o pídeme a
 Comandos rápidos (sin IA):
 /tareas — lo pendiente de los próximos 14 días
 /resumen — los próximos 7 días
+/plan — plan de estudio de los próximos 7 días
 /olvidar — borra la conversación reciente
 /pendientes — resultados de agentes por aprobar
 /aprobar CÓDIGO, /rechazar CÓDIGO — decidir sobre uno de ellos
@@ -183,7 +190,7 @@ def academic_context(
                     + (f" de {g.maximum:g}" if g.maximum is not None else "")
                     for g in values
                 ]
-    lines += _announced(notices, now)
+    lines += _announced(unmatched_notices(snapshot, notices), now)
     return "\n".join(lines)
 
 
@@ -251,10 +258,11 @@ class Bot:
         approver: Approver | None = None,
         inbox: ApprovalInbox | None = None,
         notices: Callable[[], list[Notice]] = list,
+        notes: NotesStore | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self.sender, self.store, self.snapshots = sender, store, snapshots
-        self.notices = notices
+        self.notices, self.notes = notices, notes
         self.ask, self.live, self.now = ask, live, now
         self.approver, self.inbox = approver, inbox
         self.state = store.load()
@@ -297,6 +305,11 @@ class Bot:
                 return "Aún no hay datos de UEDi en la PC."
             days = 14 if command == "/tareas" else 7
             return format_summary(snapshot, now, days=days, notices=self._notices())
+        if command == "/plan":
+            notices = self._notices()
+            if snapshot is None and not notices:
+                return "Aún no hay datos de UEDi ni fechas de clase en la PC."
+            return format_weekly_plan(snapshot, now, notices=notices, store=self.notes)
         if command == "/olvidar":
             self.state.history = []
             self.store.save(self.state)

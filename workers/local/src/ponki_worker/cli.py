@@ -123,6 +123,13 @@ from ponki_worker.classes.transcript import (
 )
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
+from ponki_worker.dashboard import (
+    DEFAULT_BRIDGE_PORT,
+    DashboardBridgeServer,
+    LocalAcademicData,
+    load_bridge_token,
+    resolve_origins,
+)
 from ponki_worker.errors import ApiError, ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.isolation import AllowlistProxy
@@ -185,6 +192,11 @@ classes_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(classes_app, name="classes")
+dashboard_app = typer.Typer(
+    help="Read-only local bridge on 127.0.0.1 for the web dashboard (ADR-0025).",
+    no_args_is_help=True,
+)
+app.add_typer(dashboard_app, name="dashboard")
 
 
 @dataclass
@@ -2113,6 +2125,72 @@ def bot_ask(ctx: typer.Context, question: str) -> None:
     """Answer one question here, as the bot would. Uses your OpenCode subscription."""
     bot = _bot(_state(ctx))
     console.print(_run(lambda: bot.answer(question)), markup=False, highlight=False)
+
+
+# ---------------------------------------------------------------- ponki dashboard ...
+
+
+@dashboard_app.command("token")
+def dashboard_token(ctx: typer.Context) -> None:
+    """Show the private local bridge token to paste in the dashboard (made on first use)."""
+    try:
+        token = load_bridge_token(_state(ctx).agent_paths().config_dir, create=True)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print(token, markup=False, highlight=False)
+
+
+@dashboard_app.command("serve")
+def dashboard_serve(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = DEFAULT_BRIDGE_PORT,
+    origin: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--origin",
+            help="Allowed dashboard origin (repeatable), e.g. https://ponki-dashboard.vercel.app.",
+        ),
+    ] = None,
+) -> None:
+    """Serve local academic data read-only on 127.0.0.1 for the dashboard (ADR-0025)."""
+    state = _state(ctx)
+    paths = state.agent_paths()
+    try:
+        token = load_bridge_token(paths.config_dir, create=True)
+        origins = resolve_origins(origin or ())
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+
+    data = LocalAcademicData(paths.config_dir, paths.data_dir)
+    server = DashboardBridgeServer(data=data, token=token, port=port, allowed_origins=origins)
+
+    async def main() -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        bound = await server.start()
+        console.print(
+            f"Local dashboard bridge listening on http://127.0.0.1:{bound} (read-only).",
+            markup=False,
+            highlight=False,
+        )
+        console.print(
+            "Allowed origins: " + ", ".join(origins),
+            markup=False,
+            highlight=False,
+        )
+        console.print(
+            "Token: run 'ponki dashboard token' and paste it in Dashboard -> Ajustes.",
+            markup=False,
+        )
+        console.print("Ctrl+C stops the bridge.", markup=False)
+        try:
+            await stop.wait()
+        finally:
+            await server.close()
+
+    _run(main)
 
 
 if __name__ == "__main__":  # pragma: no cover

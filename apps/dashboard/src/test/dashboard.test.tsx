@@ -293,4 +293,202 @@ describe("PonkiOS Dashboard", () => {
     });
     expect(window.sessionStorage.getItem("ponki.dashboard.session.v1")).toBeNull();
   });
+
+  it("connects the local loopback bridge and renders live academic and knowledge views", async () => {
+    const user = userEvent.setup();
+    const baseFetch = fetchMock;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("http://127.0.0.1:8766/local/")) {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          if (headers.Authorization !== "Bearer local_secret_token") {
+            return jsonResponse({ error: "unauthorized" }, 401);
+          }
+          if (url.endsWith("/local/health")) {
+            return jsonResponse({
+              status: "ok",
+              version: "0.6.0",
+              server_time: NOW,
+              snapshot_taken_at: NOW,
+            });
+          }
+          if (url.endsWith("/local/courses")) {
+            return jsonResponse({
+              snapshot_taken_at: NOW,
+              courses: [
+                {
+                  id: 1,
+                  name: "SISTEMAS OPERATIVOS 2 Sección A",
+                  folder: "SISTEMAS OPERATIVOS 2",
+                  prefix: "SO2",
+                  assignments_total: 2,
+                  assignments_pending: 1,
+                  materials_count: 5,
+                  grades: [{ id: 1, name: "Parcial 1", grade: "88.00", maximum: 100, feedback: "" }],
+                  knowledge: {
+                    concepts_total: 2,
+                    concepts_reviewed: 1,
+                    concepts_unverified: 1,
+                    concepts_unpracticed: 1,
+                    proposals: 0,
+                    sources: 1,
+                  },
+                  next_exam: {
+                    title: "Segundo parcial",
+                    when: "2026-12-12T14:00:00Z",
+                    source: "Clase",
+                    timed: true,
+                  },
+                },
+              ],
+            });
+          }
+          if (url.endsWith("/local/tasks")) {
+            return jsonResponse({
+              snapshot_taken_at: NOW,
+              tasks: [
+                {
+                  id: "assign:10",
+                  assignment_id: 10,
+                  course_id: 1,
+                  course: "SISTEMAS OPERATIVOS 2 Sección A",
+                  title: "Hoja de trabajo 3",
+                  kind: "Tarea",
+                  source: "UEDi",
+                  status: "new",
+                  due: "2026-12-08T05:59:00Z",
+                  timed: true,
+                  overdue: false,
+                  quote: null,
+                },
+              ],
+              deduplicated_notices: [
+                { number: 1, course: "SO2", what: "Hoja 3", matched_uedi: "Hoja de trabajo 3" },
+              ],
+            });
+          }
+          if (url.endsWith("/local/calendar")) {
+            return jsonResponse({
+              snapshot_taken_at: NOW,
+              events: [
+                {
+                  id: "class:2",
+                  when: "2026-12-12T14:00:00Z",
+                  timed: true,
+                  course: "SO2",
+                  title: "Segundo parcial",
+                  kind: "Examen",
+                  source: "Clase",
+                  is_exam: true,
+                },
+              ],
+              weekly_plan: {
+                start: "2026-12-06",
+                end: "2026-12-12",
+                is_empty: false,
+                text: "📅 Plan de estudio",
+                schedule: [{ day: "2026-12-10", items: ["Repasar SO2: TLB"] }],
+                courses: [],
+              },
+            });
+          }
+          if (url.endsWith("/local/knowledge")) {
+            return jsonResponse({
+              vault: "/home/user/ponki-vault",
+              courses: [
+                {
+                  course_id: 1,
+                  course_name: "SISTEMAS OPERATIVOS 2 Sección A",
+                  prefix: "SO2",
+                  map_name: "Curso",
+                  available_maps: ["Curso"],
+                  concepts: [
+                    {
+                      title: "SO2 - Paginación",
+                      name: "Paginación",
+                      estado: "revisada",
+                      verificacion: "citas-encontradas",
+                      requires: [],
+                      part_of: [],
+                      sources: ["SO2 - Fuente - M-1"],
+                      owner_note: false,
+                    },
+                    {
+                      title: "SO2 - TLB",
+                      name: "TLB",
+                      estado: "borrador",
+                      verificacion: "sin-verificar",
+                      requires: ["SO2 - Paginación"],
+                      part_of: [],
+                      sources: ["SO2 - Fuente - M-1"],
+                      owner_note: false,
+                    },
+                  ],
+                  sources: [
+                    {
+                      title: "SO2 - Fuente - M-1",
+                      archivo: "M-1.pdf",
+                      kind: "pdf",
+                      detail: "5 p.",
+                      estado: "borrador",
+                    },
+                  ],
+                  gaps: {
+                    needs_attention: true,
+                    unverified_concepts: ["SO2 - TLB"],
+                    draft_concepts: ["SO2 - TLB"],
+                    reviewed_concepts: ["SO2 - Paginación"],
+                    unpracticed_concepts: ["SO2 - TLB"],
+                    missing_prerequisites: [],
+                    proposals: [],
+                    exercises_count: 1,
+                    questions_count: 5,
+                  },
+                },
+              ],
+            });
+          }
+          if (url.endsWith("/local/integrations")) {
+            return jsonResponse({
+              uedi: { configured: true, snapshot_taken_at: NOW, courses_count: 1, warnings_count: 0 },
+              telegram: { configured: true, error: null },
+              drive_classes: { rclone_configured: true, saved_transcripts: 2, announced_dates: 1 },
+              obsidian: { vault_path: "/home/user/ponki-vault", vault_exists: true },
+              agents: { opencode: { ready: true, problem: null } },
+            });
+          }
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    renderApp();
+    await login(user);
+
+    // Connect inline from Cursos
+    await user.click(screen.getByRole("button", { name: /Cursos/ }));
+    await user.type(screen.getByLabelText(/Token local/), "local_secret_token");
+    await user.click(screen.getByRole("button", { name: "Conectar puente local" }));
+
+    expect(await screen.findByText("SISTEMAS OPERATIVOS 2 Sección A")).toBeInTheDocument();
+    expect(screen.getByText("88.00")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Tareas/ }));
+    expect(await screen.findByText("Hoja de trabajo 3")).toBeInTheDocument();
+    expect(screen.getByText(/unidos con UEDi/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Calendario/ }));
+    expect(await screen.findByText("Repasar SO2: TLB")).toBeInTheDocument();
+    expect(screen.getByText("Segundo parcial")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Conocimiento/ }));
+    expect(await screen.findByText("Conceptos en orden de estudio (2)")).toBeInTheDocument();
+    expect(screen.getByText("Paginación")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Integraciones/ }));
+    expect(await screen.findByText("Sesión local activa")).toBeInTheDocument();
+    expect(screen.getByText("opencode")).toBeInTheDocument();
+  });
 });

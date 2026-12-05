@@ -15,7 +15,11 @@ from ponki_api.errors import install_error_handlers
 from ponki_api.middleware import middleware_stack
 from ponki_api.repositories.interfaces import RepositoryFactory
 from ponki_api.routes import ROUTERS
-from ponki_api.settings import Settings, docs_enabled_from_os
+from ponki_api.settings import (
+    Settings,
+    cors_origins_from_os,
+    docs_enabled_from_os,
+)
 from ponki_contracts import CONTRACTS_VERSION
 
 DESCRIPTION = """
@@ -58,8 +62,9 @@ def create_app(
     app.state.settings = settings
     app.state.repository_factory = repository_factory
     app.state.request_repository_factory = request_repository_factory
+    cors_origins = settings.cors_origins if settings is not None else cors_origins_from_os()
     install_error_handlers(app)
-    for middleware, options in middleware_stack():
+    for middleware, options in middleware_stack(cors_origins=cors_origins):
         app.add_middleware(middleware, **options)
     for router in ROUTERS:
         app.include_router(router)

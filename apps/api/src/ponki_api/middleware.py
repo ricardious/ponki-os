@@ -99,6 +99,61 @@ class BodySizeLimitMiddleware:
         await response(scope, receive, send)
 
 
-def middleware_stack() -> list[tuple[type[Any], dict[str, Any]]]:
+class AllowlistCorsMiddleware:
+    """Explicit-origin CORS for browser dashboards (ADR-0025). Emits nothing when empty."""
+
+    def __init__(self, app: ASGIApp, allowed_origins: tuple[str, ...] = ()) -> None:
+        self.app = app
+        self.allowed_origins = frozenset(allowed_origins)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.allowed_origins:
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        origin = headers.get("origin", "").strip()
+        if origin not in self.allowed_origins:
+            await self.app(scope, receive, send)
+            return
+
+        if scope["method"] == "OPTIONS" and headers.get("access-control-request-method"):
+            response_headers = [
+                (b"access-control-allow-origin", origin.encode("ascii")),
+                (b"access-control-allow-methods", b"GET, POST, OPTIONS"),
+                (
+                    b"access-control-allow-headers",
+                    b"Authorization, Content-Type, X-Request-ID",
+                ),
+                (b"access-control-max-age", b"600"),
+                (b"vary", b"Origin"),
+            ]
+            await send({"type": "http.response.start", "status": 204, "headers": response_headers})
+            await send({"type": "http.response.body", "body": b""})
+            return
+
+        async def send_with_cors(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                mutable = MutableHeaders(scope=message)
+                mutable["Access-Control-Allow-Origin"] = origin
+                mutable["Access-Control-Expose-Headers"] = REQUEST_ID_HEADER
+                existing_vary = mutable.get("Vary")
+                if not existing_vary:
+                    mutable["Vary"] = "Origin"
+                elif "origin" not in existing_vary.lower():
+                    mutable["Vary"] = f"{existing_vary}, Origin"
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)
+
+
+def middleware_stack(
+    *, cors_origins: tuple[str, ...] = ()
+) -> list[tuple[type[Any], dict[str, Any]]]:
     """Innermost first, as passed to ``app.add_middleware`` in order."""
-    return [(BodySizeLimitMiddleware, {}), (RequestIdMiddleware, {})]
+    stack: list[tuple[type[Any], dict[str, Any]]] = [
+        (BodySizeLimitMiddleware, {}),
+        (RequestIdMiddleware, {}),
+    ]
+    if cors_origins:
+        stack.append((AllowlistCorsMiddleware, {"allowed_origins": cors_origins}))
+    return stack

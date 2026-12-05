@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiClientError, createApiClient } from "./api/client";
+import { createLocalBridgeClient } from "./api/local";
 import {
   type AdminSession,
   clearSession,
@@ -13,9 +14,14 @@ import { type NavSection, Shell } from "./components/Shell";
 import { ActivityView } from "./views/ActivityView";
 import { AgentsView } from "./views/AgentsView";
 import { ApprovalsView } from "./views/ApprovalsView";
+import { CalendarView } from "./views/CalendarView";
+import { CoursesView } from "./views/CoursesView";
+import { IntegrationsView } from "./views/IntegrationsView";
+import { KnowledgeView } from "./views/KnowledgeView";
 import { LocalBridgeView } from "./views/LocalBridgeView";
 import { OverviewView } from "./views/OverviewView";
 import { SettingsView } from "./views/SettingsView";
+import { TasksView } from "./views/TasksView";
 import { WorkersView } from "./views/WorkersView";
 
 export function App() {
@@ -42,8 +48,8 @@ export function App() {
       session={session}
       section={section}
       onSelect={setSection}
-      onUpdateBridgeUrl={(url) => {
-        const updated = { ...session, localBridgeUrl: url };
+      onUpdateBridge={(url, token) => {
+        const updated = { ...session, localBridgeUrl: url, localBridgeToken: token };
         saveSession(updated);
         setSession(updated);
       }}
@@ -56,7 +62,7 @@ interface AuthenticatedProps {
   session: AdminSession;
   section: NavSection;
   onSelect: (section: NavSection) => void;
-  onUpdateBridgeUrl: (url: string) => void;
+  onUpdateBridge: (url: string, token: string) => void;
   onSignOut: () => void;
 }
 
@@ -64,13 +70,22 @@ function AuthenticatedDashboard({
   session,
   section,
   onSelect,
-  onUpdateBridgeUrl,
+  onUpdateBridge,
   onSignOut,
 }: AuthenticatedProps) {
   const queryClient = useQueryClient();
   const client = useMemo(
     () => createApiClient(session.apiUrl, session.token),
     [session.apiUrl, session.token],
+  );
+
+  const bridgeEnabled = Boolean(session.localBridgeUrl && session.localBridgeToken);
+  const bridge = useMemo(
+    () =>
+      bridgeEnabled
+        ? createLocalBridgeClient(session.localBridgeUrl, session.localBridgeToken)
+        : null,
+    [bridgeEnabled, session.localBridgeUrl, session.localBridgeToken],
   );
 
   const statusQuery = useQuery({
@@ -91,6 +106,46 @@ function AuthenticatedDashboard({
     refetchInterval: 15_000,
   });
 
+  const bridgeHealth = useQuery({
+    queryKey: ["local", "health", session.localBridgeUrl, session.localBridgeToken],
+    queryFn: () => bridge!.health(),
+    enabled: bridgeEnabled,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+
+  const bridgeOnline = bridgeEnabled && Boolean(bridgeHealth.data) && !bridgeHealth.isError;
+
+  const coursesQuery = useQuery({
+    queryKey: ["local", "courses", session.localBridgeUrl],
+    queryFn: () => bridge!.courses(),
+    enabled: bridgeOnline && section === "courses",
+  });
+
+  const tasksQuery = useQuery({
+    queryKey: ["local", "tasks", session.localBridgeUrl],
+    queryFn: () => bridge!.tasks(),
+    enabled: bridgeOnline && section === "tasks",
+  });
+
+  const calendarQuery = useQuery({
+    queryKey: ["local", "calendar", session.localBridgeUrl],
+    queryFn: () => bridge!.calendar(),
+    enabled: bridgeOnline && section === "calendar",
+  });
+
+  const knowledgeQuery = useQuery({
+    queryKey: ["local", "knowledge", session.localBridgeUrl],
+    queryFn: () => bridge!.knowledge(),
+    enabled: bridgeOnline && section === "knowledge",
+  });
+
+  const integrationsQuery = useQuery({
+    queryKey: ["local", "integrations", session.localBridgeUrl],
+    queryFn: () => bridge!.integrations(),
+    enabled: bridgeOnline && section === "integrations",
+  });
+
   const workers = workersQuery.data?.items ?? [];
   const jobs = jobsQuery.data?.items ?? [];
   const pendingApprovals =
@@ -104,20 +159,79 @@ function AuthenticatedDashboard({
       : "Error consultando la API de PonkiOS."
     : null;
 
+  const bridgeError =
+    bridgeHealth.error instanceof ApiClientError
+      ? bridgeHealth.error.message
+      : bridgeHealth.error
+        ? "Error conectando con el puente local."
+        : null;
+
   const refreshing =
-    statusQuery.isFetching || workersQuery.isFetching || jobsQuery.isFetching;
+    statusQuery.isFetching ||
+    workersQuery.isFetching ||
+    jobsQuery.isFetching ||
+    bridgeHealth.isFetching;
 
   function handleRefresh() {
     void queryClient.invalidateQueries();
   }
 
-  const localSections: NavSection[] = [
-    "courses",
-    "tasks",
-    "calendar",
-    "knowledge",
-    "integrations",
-  ];
+  function renderLocalSection() {
+    if (!bridgeOnline) {
+      return (
+        <LocalBridgeView
+          section={section}
+          bridgeUrl={session.localBridgeUrl}
+          bridgeToken={session.localBridgeToken}
+          bridgeError={bridgeEnabled ? bridgeError : null}
+          onConnectBridge={onUpdateBridge}
+        />
+      );
+    }
+    if (section === "courses") {
+      return coursesQuery.data ? (
+        <CoursesView data={coursesQuery.data} />
+      ) : (
+        <p className="text-sm text-slate-400">Cargando cursos locales...</p>
+      );
+    }
+    if (section === "tasks") {
+      return tasksQuery.data ? (
+        <TasksView data={tasksQuery.data} />
+      ) : (
+        <p className="text-sm text-slate-400">Cargando tareas locales...</p>
+      );
+    }
+    if (section === "calendar") {
+      return calendarQuery.data ? (
+        <CalendarView data={calendarQuery.data} />
+      ) : (
+        <p className="text-sm text-slate-400">Cargando calendario y plan semanal...</p>
+      );
+    }
+    if (section === "knowledge") {
+      return knowledgeQuery.data ? (
+        <KnowledgeView data={knowledgeQuery.data} />
+      ) : (
+        <p className="text-sm text-slate-400">Cargando base de conocimiento...</p>
+      );
+    }
+    if (section === "integrations") {
+      return integrationsQuery.data ? (
+        <IntegrationsView data={integrationsQuery.data} />
+      ) : (
+        <p className="text-sm text-slate-400">Cargando estado de integraciones...</p>
+      );
+    }
+    return null;
+  }
+
+  const isLocalSection =
+    section === "courses" ||
+    section === "tasks" ||
+    section === "calendar" ||
+    section === "knowledge" ||
+    section === "integrations";
 
   return (
     <Shell
@@ -125,6 +239,7 @@ function AuthenticatedDashboard({
       onSelect={onSelect}
       apiOnline={!statusQuery.isError && Boolean(statusQuery.data)}
       dbOk={statusQuery.data?.database === "ok"}
+      bridgeOnline={bridgeOnline}
       pendingApprovals={pendingApprovals}
       onRefresh={handleRefresh}
       refreshing={refreshing}
@@ -144,14 +259,13 @@ function AuthenticatedDashboard({
       {section === "agents" && <AgentsView client={client} jobs={jobs} />}
       {section === "workers" && <WorkersView client={client} workers={workers} />}
       {section === "activity" && <ActivityView jobs={jobs} />}
-      {localSections.includes(section) && (
-        <LocalBridgeView section={section} bridgeUrl={session.localBridgeUrl} />
-      )}
+      {isLocalSection && renderLocalSection()}
       {section === "settings" && (
         <SettingsView
           session={session}
           status={statusQuery.data}
-          onUpdateBridgeUrl={onUpdateBridgeUrl}
+          bridgeOnline={bridgeOnline}
+          onUpdateBridge={onUpdateBridge}
           onSignOut={onSignOut}
         />
       )}

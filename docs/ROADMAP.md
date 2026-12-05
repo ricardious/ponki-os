@@ -1,8 +1,8 @@
 # PonkiOS — Development Roadmap
 
-- Versión: 0.0.0
-- Fase activa: Foundation
-- Estado: en integración — módulos 01–04 revisados e integrados en `ricardious/feat/integration`; pendientes CI en GitHub, merge a `main` y validación cloud
+- Versión: 0.5.0-dev
+- Fase activa: Fase 5 — Academic Intelligence
+- Estado: Fases 1–4 implementadas y en uso diario (pendientes validaciones reales de entrega y aprobación); Fase 5 en curso. Detalle en [PROGRESS.md](PROGRESS.md).
 
 ## Fase 1 — Foundation (v0.1.0)
 

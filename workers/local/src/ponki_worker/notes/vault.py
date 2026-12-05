@@ -156,10 +156,68 @@ def key(text: str) -> str:
 # ---------------------------------------------------------------- rendering
 
 
-def _note(properties: dict[str, object], title: str, body: list[str]) -> str:
+def render_note(properties: dict[str, object], title: str, body: list[str]) -> str:
     # JSON scalars and lists are valid YAML, so nothing can break out of the properties.
     head = [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in properties.items()]
     return "\n".join(["---", *head, "---", "", f"# {line(title)}", "", *body]).rstrip() + "\n"
+
+
+def _inside(vault: Path, relative: Path) -> Path:
+    target = vault / relative
+    if not target.resolve().is_relative_to(vault.resolve()):
+        raise ConfigurationError(f"{relative.parent} leads outside the vault")
+    return target
+
+
+def write_managed_note(
+    vault: Path,
+    ledger: Ledger,
+    course: NoteCourse,
+    folder: str,
+    title: str,
+    kind: str,
+    content: str,
+    report: BuildReport,
+    *,
+    source: str,
+    map_name: str,
+    names: list[str] | None = None,
+) -> None:
+    """Create, update or propose one note without ever overwriting owner edits."""
+    base = Path(ROOT) / course.folder
+    relative = base / folder / f"{title}.md"
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    entry = ledger.notes.get(relative.as_posix())
+    target = _inside(vault, relative)
+    current = _digest(target)
+    # A concept enriched by another PDF would lose its first source if replaced.
+    same_source = entry is not None and (entry.source == source or kind == "mapa")
+    if current is None and entry is not None:
+        report.skipped.append(f"{title}: you moved or deleted it")
+        return
+    if current is None:
+        _create(target, content)
+        report.created.append(title)
+    elif current == digest:
+        return
+    elif entry is not None and same_source and current == entry.content:
+        _replace(target, content)
+        report.updated.append(title)
+    else:
+        name = f"{title} (propuesta {digest[:8]}).md"
+        proposal = _inside(vault, base / "Propuestas" / name)
+        if _digest(proposal) is None:
+            _create(proposal, content)
+            report.proposed.append(title)
+        return
+    ledger.notes[relative.as_posix()] = Entry(
+        content=digest,
+        source=source,
+        kind=kind,
+        title=title,
+        names=names or [],
+        map=map_name,
+    )
 
 
 class _Writer:
@@ -199,7 +257,7 @@ class _Writer:
                 found |= {key(n): entry.title for n in entry.names if key(n) not in found}
         return found
 
-    def run(self) -> BuildReport:
+    def run(self, *, include_map: bool = True) -> BuildReport:
         planned = []
         for concept in self.draft.concepts:
             names = [concept.name, *concept.aliases]
@@ -220,7 +278,8 @@ class _Writer:
             self._exercise(exercise)
         self._questions()
         self._source()
-        self._map()
+        if include_map:
+            self._map()
         return self.report
 
     def _link(self, name: str) -> str:
@@ -275,7 +334,9 @@ class _Writer:
             verificacion="citas-encontradas" if all(checks) else "sin-verificar",
         )
         names = [concept.name, *concept.aliases]
-        self._write("Conceptos", title, "concepto", _note(properties, concept.name, body), names)
+        self._write(
+            "Conceptos", title, "concepto", render_note(properties, concept.name, body), names
+        )
 
     def _exercise(self, exercise: Exercise) -> None:
         body = [line(exercise.statement), "", "> [!tip]- Solución (generada por IA, sin comprobar)"]
@@ -287,7 +348,7 @@ class _Writer:
             body += ["", "Conceptos: " + ", ".join(map(self._link, exercise.concepts))]
         body += ["", f"Basado en [[{self.source_title}]]"]
         title = self._title("Ejercicio", exercise.title, *self.round)
-        content = _note(self._properties("ejercicio"), exercise.title, body)
+        content = render_note(self._properties("ejercicio"), exercise.title, body)
         self._write("Ejercicios", title, "ejercicio", content)
 
     def _questions(self) -> None:
@@ -301,7 +362,7 @@ class _Writer:
                 body += [">", f"> Concepto: {self._link(q.concept)}"]
             body.append("")
         stem = Path(self.document.name).stem
-        content = _note(self._properties("preguntas"), f"Preguntas: {stem}", body)
+        content = render_note(self._properties("preguntas"), f"Preguntas: {stem}", body)
         self._write("Preguntas", self._title("Preguntas", stem, *self.round), "preguntas", content)
 
     def _titles_of(self, kind: str, **match: str) -> list[str]:
@@ -351,7 +412,7 @@ class _Writer:
                 else {"paginas": len(self.document.pages)}
             ),
         )
-        content = _note(properties, self.document.name, body)
+        content = render_note(properties, self.document.name, body)
         self._write("Fuentes", self.source_title, "fuente", content)
 
     def _map(self) -> None:
@@ -364,7 +425,7 @@ class _Writer:
         ):
             body += [f"## {heading}", "", *self._titles_of(kind, map=self.map_name), ""]
         title = self._title("Mapa", self.map_name)
-        content = _note(self._properties("mapa"), f"Mapa: {self.map_name}", body)
+        content = render_note(self._properties("mapa"), f"Mapa: {self.map_name}", body)
         self._write("", title, "mapa", content)
 
     # ------------------------------------------------------------ writing
@@ -372,45 +433,19 @@ class _Writer:
     def _write(
         self, folder: str, title: str, kind: str, content: str, names: list[str] | None = None
     ) -> None:
-        relative = self.base / folder / f"{title}.md"
-        digest = hashlib.sha256(content.encode()).hexdigest()
-        entry = self.ledger.notes.get(relative.as_posix())
-        target = self._inside(relative)
-        current = _digest(target)
-        # A concept enriched by another PDF would lose its first source if replaced.
-        same_source = entry is not None and (entry.source == self.document.sha256 or kind == "mapa")
-        if current is None and entry is not None:
-            self.report.skipped.append(f"{title}: you moved or deleted it")
-            return
-        if current is None:
-            _create(target, content)
-            self.report.created.append(title)
-        elif current == digest:
-            return
-        elif entry is not None and same_source and current == entry.content:
-            _replace(target, content)
-            self.report.updated.append(title)
-        else:
-            name = f"{title} (propuesta {digest[:8]}).md"
-            proposal = self._inside(self.base / "Propuestas" / name)
-            if _digest(proposal) is None:
-                _create(proposal, content)
-                self.report.proposed.append(title)
-            return
-        self.ledger.notes[relative.as_posix()] = Entry(
-            content=digest,
+        write_managed_note(
+            self.vault,
+            self.ledger,
+            self.course,
+            folder,
+            title,
+            kind,
+            content,
+            self.report,
             source=self.document.sha256,
-            kind=kind,
-            title=title,
-            names=names or [],
-            map=self.map_name,
+            map_name=self.map_name,
+            names=names,
         )
-
-    def _inside(self, relative: Path) -> Path:
-        target = self.vault / relative
-        if not target.resolve().is_relative_to(self.vault.resolve()):
-            raise ConfigurationError(f"{relative.parent} leads outside the vault")
-        return target
 
 
 def _digest(path: Path) -> str | None:
@@ -441,10 +476,12 @@ def write_notes(
     draft: Draft,
     map_name: str,
     practice: int = 0,
+    *,
+    include_map: bool = True,
 ) -> BuildReport:
     writer = _Writer(store, course, document, draft, map_name, practice)
     try:
-        return writer.run()
+        return writer.run(include_map=include_map)
     finally:
         store.save_ledger(writer.ledger)  # also after a partial failure
 

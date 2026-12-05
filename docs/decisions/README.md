@@ -27,6 +27,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0019](0019-live-class-captions.md) | Clase en vivo con los subtítulos de Meet | Propuesta |
 | [0020](0020-class-announced-dates.md) | Fechas anunciadas en clase en los recordatorios | Propuesta |
 | [0021](0021-long-classes-and-reasoning-effort.md) | Clases largas por partes y esfuerzo de razonamiento | Propuesta |
+| [0022](0022-course-knowledge-base.md) | Base de conocimiento por curso y mapas de estudio | Propuesta |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

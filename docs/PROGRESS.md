@@ -42,6 +42,11 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
   - `ponki classes live` envía alertas, resúmenes y un cierre por Telegram.
   - La ubicación de los subtítulos en la página se comprobó en una reunión de prueba. La prueba de extremo a extremo fue local.
   - **Sin clase real todavía.**
+- **Base de conocimiento por curso** ([ADR-0022](decisions/0022-course-knowledge-base.md)):
+  - `ponki notes map` y `ponki notes status` leen la bóveda en local (sin llamadas a modelos);
+  - ordenan los conceptos por prerrequisitos (`Requiere` y `Es parte de`), listan fuentes, fechas próximas y huecos de repaso antes de cada parcial;
+  - respetan ediciones manuales (van a `Propuestas/`) e incluyen notas propias del propietario.
+  - **Pendiente de validar con la bóveda definitiva.**
 - **Instalación en otra PC:** [SETUP.md](SETUP.md) y plantillas en `infrastructure/systemd/`, idénticas a las instaladas.
 
 ## Pendientes
@@ -52,16 +57,16 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
 - Fase 4: primera aprobación real por Telegram (ADR-0016).
 - Fase 5:
   - primera clase real con la extensión y `ponki classes live` (ADR-0019);
-  - después, aceptar o ajustar ADR-0019, ADR-0020 y ADR-0021, que siguen como «Propuesta».
+  - validar `ponki notes map` y `ponki notes status` con la bóveda definitiva (ADR-0022);
+  - después, aceptar o ajustar ADR-0019, ADR-0020, ADR-0021 y ADR-0022, que siguen como «Propuesta».
 - El propietario valora las notas de estudio y las pasa a su bóveda de Obsidian.
 
 ### Desarrollo (en orden sugerido)
 
-1. Fase 5 — base de conocimiento por curso: un mapa por curso con los temas en orden, sus fuentes y lo que falta repasar antes de cada parcial.
-2. Fase 5 — plan de estudio semanal por Telegram, a partir de las fechas de UEDi y de las clases.
-3. Unir una fecha anunciada en clase con la tarea de UEDi equivalente, para que no aparezca dos veces (ADR-0020).
-4. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
-5. Fases 6 (dashboard) y 7 (producción), según el roadmap.
+1. Fase 5 — plan de estudio semanal por Telegram, a partir de las fechas de UEDi, de las clases y de la base de conocimiento.
+2. Unir una fecha anunciada en clase con la tarea de UEDi equivalente, para que no aparezca dos veces (ADR-0020).
+3. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
+4. Fases 6 (dashboard) y 7 (producción), según el roadmap.
 
 ### Del propietario (seguridad y operación)
 

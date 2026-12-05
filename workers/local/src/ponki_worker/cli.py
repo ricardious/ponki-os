@@ -125,17 +125,23 @@ from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.isolation import AllowlistProxy
 from ponki_worker.logs import LogFormat, configure_logging
 from ponki_worker.notes import (
+    COURSE_MAP,
+    BuildReport,
+    CourseKnowledge,
     Document,
     Draft,
     NoteCourse,
     NotesStore,
+    UpcomingDate,
     build_practice_prompt,
     build_prompt,
     known_concepts,
     merge,
     parse_draft,
     read_pdf,
+    scan_course,
     split,
+    write_course_map,
     write_notes,
 )
 from ponki_worker.runtime import WorkerRuntime
@@ -1223,7 +1229,8 @@ def _build_notes(
     practice: bool,
 ) -> None:
     store = _notes_store(state)
-    found = _course(_snapshot(state), course_id)
+    snapshot = _snapshot(state)
+    found = _course(snapshot, course_id)
     course = NoteCourse(found.id, found.name)
     unit = "parts" if document.is_transcript else "pages"
     try:
@@ -1238,7 +1245,10 @@ def _build_notes(
         else:
             round_ = 0
             draft = _first_build(state, store, course, document, agent, reuse=reuse)
-        report = write_notes(store, course, document, draft, map_name, round_)
+        report = write_notes(store, course, document, draft, map_name, round_, include_map=False)
+        write_course_map(
+            store, course, map_name, snapshot=snapshot, notices=_notices(state), report=report
+        )
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
     except OSError as exc:
@@ -1285,6 +1295,268 @@ def notes_class(
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
     _build_notes(state, course_id, document, agent, map_name, reuse=reuse, practice=practice)
+
+
+def _countdown(when: datetime, now: datetime) -> str:
+    hours = max(0, int((when - now).total_seconds() // 3600))
+    if hours < 24:
+        return f"en {hours} h"
+    days, rem = divmod(hours, 24)
+    return f"en {days} d" if rem < 12 else f"en {days} d {rem} h"
+
+
+def _upcoming_line(item: UpcomingDate, now: datetime) -> str:
+    when = (
+        _local(item.when) if item.timed else item.when.astimezone().strftime("%Y-%m-%d (sin hora)")
+    )
+    return f"{when} ({_countdown(item.when, now)}) — {item.kind}: {item.title} ({item.source})"
+
+
+def _print_knowledge(knowledge: CourseKnowledge, now: datetime) -> None:
+    gaps = knowledge.gaps
+    console.print(
+        f"{knowledge.course.name} · Mapa: {knowledge.map_name}",
+        markup=False,
+        highlight=False,
+    )
+    console.print(
+        f"Revisados: {len(gaps.reviewed_concepts)}/{len(knowledge.concepts)} conceptos · "
+        f"sin verificar: {len(gaps.unverified_concepts)} · "
+        f"ejercicios: {len(knowledge.exercises)} · "
+        f"preguntas: {gaps.total_questions} · "
+        f"fuentes: {len(knowledge.sources)}",
+        markup=False,
+        highlight=False,
+    )
+    if knowledge.upcoming:
+        console.print("Próximas fechas:", markup=False)
+        for item in knowledge.upcoming[:8]:
+            console.print(f"  • {_upcoming_line(item, now)}", markup=False, highlight=False)
+    if knowledge.concepts:
+        scoped = {c.title for c in knowledge.concepts}
+        table = Table(title="Orden de estudio")
+        for col in ("#", "Concepto", "Estado", "Prerrequisitos", "Fuentes"):
+            table.add_column(col)
+        for number, concept in enumerate(knowledge.concepts, 1):
+            status = concept.estado
+            if concept.verificacion == "sin-verificar":
+                status += " (sin verificar)"
+            reqs = [
+                r.removeprefix(f"{knowledge.course.prefix} - ")
+                for r in concept.requires
+                if r in scoped
+            ]
+            parts = [
+                p.removeprefix(f"{knowledge.course.prefix} - ")
+                for p in concept.part_of
+                if p in scoped
+            ]
+            deps = ", ".join([*reqs, *(f"parte de {p}" for p in parts)]) or "—"
+            srcs = (
+                ", ".join(
+                    s.removeprefix(f"{knowledge.course.prefix} - Fuente - ")
+                    for s in concept.sources
+                )
+                or "—"
+            )
+            table.add_row(str(number), Text(concept.name), Text(status), Text(deps), Text(srcs))
+        console.print(table)
+    if gaps.needs_attention:
+        console.print("Qué falta repasar:", markup=False)
+        if gaps.unverified_concepts:
+            console.print(
+                f"  • Citas sin verificar ({len(gaps.unverified_concepts)}): "
+                + ", ".join(gaps.unverified_concepts),
+                markup=False,
+                highlight=False,
+            )
+        if gaps.draft_concepts:
+            console.print(
+                f"  • Borradores sin revisar ({len(gaps.draft_concepts)}): "
+                + ", ".join(gaps.draft_concepts),
+                markup=False,
+                highlight=False,
+            )
+        if gaps.unpracticed_concepts:
+            console.print(
+                f"  • Sin ejercicios ni preguntas ({len(gaps.unpracticed_concepts)}): "
+                + ", ".join(gaps.unpracticed_concepts),
+                markup=False,
+                highlight=False,
+            )
+        if gaps.missing_prerequisites:
+            missing = "; ".join(
+                f"{name} (en {', '.join(deps)})" for name, deps in gaps.missing_prerequisites
+            )
+            console.print(
+                f"  • Prerrequisitos sin nota ({len(gaps.missing_prerequisites)}): {missing}",
+                markup=False,
+                highlight=False,
+            )
+        if gaps.proposals:
+            console.print(
+                f"  • Propuestas pendientes ({len(gaps.proposals)}): "
+                + ", ".join(p.title for p in gaps.proposals),
+                markup=False,
+                highlight=False,
+            )
+        if gaps.draft_exercises:
+            console.print(
+                f"  • Ejercicios en borrador: {len(gaps.draft_exercises)}",
+                markup=False,
+                highlight=False,
+            )
+        if gaps.draft_questions:
+            console.print(
+                f"  • Hojas de preguntas en borrador: {len(gaps.draft_questions)}",
+                markup=False,
+                highlight=False,
+            )
+    else:
+        console.print("Todo revisado y cubierto por ahora.", markup=False)
+
+
+@notes_app.command("map")
+def notes_map(
+    ctx: typer.Context,
+    course_id: Annotated[int, typer.Argument(help="See: ponki academic courses")],
+    map_name: Annotated[
+        str, typer.Option("--map", help="Course-wide ('Curso') or one exam, e.g. 'Primer parcial'.")
+    ] = COURSE_MAP,
+    check: Annotated[
+        bool, typer.Option("--check", help="Show the study map and gaps; write nothing.")
+    ] = False,
+) -> None:
+    """Build or refresh a course's study map: order, sources and review gaps. No model calls."""
+    state = _state(ctx)
+    store = _notes_store(state)
+    snapshot = _snapshot(state)
+    found = _course(snapshot, course_id)
+    course = NoteCourse(found.id, found.name)
+    notices = _notices(state)
+    now = utcnow()
+    try:
+        preview = scan_course(store, course, map_name, snapshot=snapshot, notices=notices, now=now)
+        if preview.is_empty:
+            console.print(
+                f"No notes found for {course.name} (map: {preview.map_name}).",
+                markup=False,
+                highlight=False,
+            )
+            if preview.available_maps:
+                console.print(
+                    "Available maps: " + ", ".join(preview.available_maps),
+                    markup=False,
+                    highlight=False,
+                )
+            return
+        if check:
+            knowledge, report = preview, BuildReport()
+        else:
+            knowledge, report = write_course_map(
+                store, course, map_name, snapshot=snapshot, notices=notices, now=now
+            )
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    except OSError as exc:
+        raise _abort(f"could not write the map: {type(exc).__name__}") from None
+    _print_knowledge(knowledge, now)
+    if check:
+        console.print("Check only: nothing was written.")
+        return
+    for label, items in (
+        ("created", report.created),
+        ("updated", report.updated),
+        ("proposed (you changed the original)", report.proposed),
+        ("skipped", report.skipped),
+    ):
+        for item in items:
+            console.print(f"{label}: {clean_text(item)}", markup=False, highlight=False)
+    if not (report.created or report.updated or report.proposed or report.skipped):
+        console.print("Map is already up to date.")
+
+
+@notes_app.command("status")
+def notes_status(
+    ctx: typer.Context,
+    course_id: Annotated[
+        int | None, typer.Argument(help="One course ID, or omit for all courses.")
+    ] = None,
+    map_name: Annotated[
+        str, typer.Option("--map", help="Course-wide ('Curso') or one exam.")
+    ] = COURSE_MAP,
+) -> None:
+    """Read-only overview of study progress and what needs review. No model calls."""
+    state = _state(ctx)
+    store = _notes_store(state)
+    snapshot = _snapshot(state)
+    notices = _notices(state)
+    now = utcnow()
+    try:
+        if course_id is not None:
+            found = _course(snapshot, course_id)
+            course = NoteCourse(found.id, found.name)
+            knowledge = scan_course(
+                store, course, map_name, snapshot=snapshot, notices=notices, now=now
+            )
+            if knowledge.is_empty:
+                console.print(
+                    f"No notes found for {course.name} (map: {knowledge.map_name}).",
+                    markup=False,
+                    highlight=False,
+                )
+                if knowledge.available_maps:
+                    console.print(
+                        "Available maps: " + ", ".join(knowledge.available_maps),
+                        markup=False,
+                        highlight=False,
+                    )
+                return
+            _print_knowledge(knowledge, now)
+            return
+        rows = [
+            scan_course(
+                store,
+                NoteCourse(c.id, c.name),
+                map_name,
+                snapshot=snapshot,
+                notices=notices,
+                now=now,
+            )
+            for c in snapshot.courses
+        ]
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    with_notes = [item for item in rows if not item.is_empty]
+    if not with_notes:
+        console.print(f"No study notes in {store.vault} yet.", markup=False)
+        return
+    table = Table(title=f"Study progress ({map_name})")
+    for col in (
+        "ID",
+        "Course",
+        "Reviewed",
+        "Unverified",
+        "No practice",
+        "Proposals",
+        "Sources",
+        "Next",
+    ):
+        table.add_column(col)
+    for item in with_notes:
+        gaps = item.gaps
+        next_date = _upcoming_line(item.upcoming[0], now) if item.upcoming else "—"
+        table.add_row(
+            str(item.course.id),
+            Text(item.course.name),
+            f"{len(gaps.reviewed_concepts)}/{len(item.concepts)}",
+            str(len(gaps.unverified_concepts)),
+            str(len(gaps.unpracticed_concepts)),
+            str(len(gaps.proposals)),
+            str(len(item.sources)),
+            Text(next_date),
+        )
+    console.print(table)
 
 
 def _base_parts(store: NotesStore, document: Document) -> list[tuple[int, Document]]:

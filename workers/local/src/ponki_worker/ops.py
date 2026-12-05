@@ -43,7 +43,7 @@ _OPTIONAL_BINARIES = (
     ("bwrap", "agent sandbox isolation (ADR-0009)"),
     ("pasta", "agent network allowlist proxy (ADR-0009)"),
 )
-_EXCLUDED_TOP_DIRS = frozenset({"logs", "runs"})
+_EXCLUDED_TOP_DIRS = frozenset({"logs", "runs", "models"})
 
 
 @dataclass(frozen=True, slots=True)

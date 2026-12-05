@@ -37,11 +37,13 @@ def _seed_local(tmp_path):
     )
     NotesStore(config_dir, data_dir).configure(vault)
 
-    # Irreplaceable data files + transient log that backup must exclude.
+    # Irreplaceable data files + transient/downloadable dirs that backup must exclude.
     (data_dir / "classes").mkdir(parents=True)
     (data_dir / "classes" / "notices.json").write_text('{"next":1,"notices":[]}\n')
     (data_dir / "agents" / "logs").mkdir(parents=True)
     (data_dir / "agents" / "logs" / "transient.log").write_text("skip me")
+    (data_dir / "models").mkdir(parents=True)
+    (data_dir / "models" / "weights.bin").write_bytes(b"0" * 1024)
     return config_dir, data_dir, vault
 
 
@@ -101,11 +103,12 @@ def test_backup_create_verify_restore_and_reject_tampering(tmp_path):
     assert verified.file_count == 2
     assert verified.problems == ()
 
-    # Confirm no secret from config_dir and no transient agent logs entered the archive.
+    # Confirm no secret from config_dir and no transient/model files entered the archive.
     with tarfile.open(archive, "r:gz") as tar:
         names = tar.getnames()
     assert all("telegram.token" not in name for name in names)
     assert all("transient.log" not in name for name in names)
+    assert all("weights.bin" not in name for name in names)
 
     # Restore into empty directory succeeds with 0600 permissions.
     restored = tmp_path / "restored-data"

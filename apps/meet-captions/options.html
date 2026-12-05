@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>PonkiOS Meet captions</title>
+  <style>
+    body { font: 15px system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 1rem; }
+    input { width: 100%; padding: .4rem; font: inherit; box-sizing: border-box; }
+    button { margin-top: 1rem; padding: .4rem 1rem; font: inherit; }
+  </style>
+</head>
+<body>
+  <h1>PonkiOS: subtítulos de Meet</h1>
+  <p>Pega el token que muestra <code>ponki classes live</code> la primera vez. Los subtítulos
+     solo se envían a PonkiOS en esta PC (127.0.0.1).</p>
+  <label>Token <input id="token" type="password" autocomplete="off"></label>
+  <label>Puerto <input id="port" type="number" min="1024" max="65535" value="8765"></label>
+  <button id="save">Guardar</button> <span id="status"></span>
+  <script src="options.js"></script>
+</body>
+</html>

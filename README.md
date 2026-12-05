@@ -8,7 +8,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 
 ## Estado
 
-**0.0.0 — Foundation integrada en `main`.** API FastAPI, persistencia PostgreSQL, worker local con CLI implementados y verificados en local, y CI definido (incluido el runtime de Cloudflare en workerd). Validado en Cloudflare y Neon reales; API desplegada y validada también en Vercel. Sin integraciones académicas todavía.
+**En uso diario (Fases 1–4 implementadas, con validaciones reales pendientes; Fase 5 en curso).** API en Vercel con Neon; en la PC, worker, sincronización de UEDi, alertas y bot de Telegram, entregas confirmadas, notas de estudio para Obsidian y clases de Meet (grabadas y en vivo). Ver [PROGRESS](docs/PROGRESS.md) y [ROADMAP](docs/ROADMAP.md).
 
 ## Funcionalidades planificadas
 
@@ -46,6 +46,7 @@ Objetivo: alojamiento gratuito dentro de cuotas. El coste real depende de consum
 
 ## Documentación
 
+- [Instalar en una PC](docs/SETUP.md)
 - [Especificación](docs/PROJECT_SPEC.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Base de datos](docs/DATABASE.md)

@@ -7,6 +7,24 @@ from ponki_worker.notes.draft import (
     merge,
     parse_draft,
 )
+from ponki_worker.notes.knowledge import (
+    COURSE_MAP,
+    ConceptInfo,
+    CourseKnowledge,
+    ExerciseInfo,
+    ProposalInfo,
+    QuestionSheetInfo,
+    ReviewGaps,
+    SourceInfo,
+    UpcomingDate,
+    course_upcoming,
+    matches_course,
+    order_concepts,
+    parse_frontmatter,
+    render_course_map,
+    scan_course,
+    write_course_map,
+)
 from ponki_worker.notes.pdf import Document, read_pdf, split
 from ponki_worker.notes.vault import (
     BuildReport,
@@ -17,17 +35,33 @@ from ponki_worker.notes.vault import (
 )
 
 __all__ = [
+    "COURSE_MAP",
     "BuildReport",
+    "ConceptInfo",
+    "CourseKnowledge",
     "Document",
     "Draft",
+    "ExerciseInfo",
     "NoteCourse",
     "NotesStore",
+    "ProposalInfo",
+    "QuestionSheetInfo",
+    "ReviewGaps",
+    "SourceInfo",
+    "UpcomingDate",
     "build_practice_prompt",
     "build_prompt",
+    "course_upcoming",
     "known_concepts",
+    "matches_course",
     "merge",
+    "order_concepts",
     "parse_draft",
+    "parse_frontmatter",
     "read_pdf",
+    "render_course_map",
+    "scan_course",
     "split",
+    "write_course_map",
     "write_notes",
 ]

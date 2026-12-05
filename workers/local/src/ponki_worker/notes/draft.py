@@ -75,11 +75,33 @@ _SHAPE = """{
 }"""
 
 
-def build_prompt(document: Document, course: str, known: list[str]) -> str:
-    pages = "\n".join(f"=== PAGE {n} ===\n{text}" for n, text in enumerate(document.pages, 1))
-    return f"""Eres un tutor universitario. Prepara notas de estudio en español, para un examen, \
-a partir de los apuntes de «{course}» que están al final.
+def _pages(document: Document) -> str:
+    if document.is_transcript:
+        return "\n".join(
+            f"=== PAGE {n} (minutos {label}) ===\n{text}"
+            for n, (text, label) in enumerate(zip(document.pages, document.labels, strict=True), 1)
+        )
+    return "\n".join(f"=== PAGE {n} ===\n{text}" for n, text in enumerate(document.pages, 1))
 
+
+_TRANSCRIPT_RULES = """
+Es la transcripción automática de una clase grabada, en tramos de minutos (cada tramo es una \
+"página"). Habla sobre todo el catedrático; los estudiantes aparecen como "Estudiante N".
+- Tiene errores de reconocimiento y muletillas: entiende lo que se quiso decir y redáctalo bien \
+en "text", pero "quote" debe copiar la transcripción tal cual, aunque tenga errores.
+- Prioriza lo que el catedrático explica, define, resuelve en la pizarra o dice que entra en el \
+examen. Ignora la logística (asistencia, audio, avisos) salvo fechas o reglas de evaluación.
+- Lo que se ve en la pantalla o la pizarra no está en el texto: no lo inventes.
+"""
+
+
+def build_prompt(document: Document, course: str, known: list[str]) -> str:
+    pages = _pages(document)
+    source = "la clase" if document.is_transcript else "los apuntes"
+    extra = _TRANSCRIPT_RULES if document.is_transcript else ""
+    return f"""Eres un tutor universitario. Prepara notas de estudio en español, para un examen, \
+a partir de {source} de «{course}» que están al final.
+{extra}
 Responde SOLO con un objeto JSON válido, sin texto antes ni después y sin bloque de código:
 {_SHAPE}
 
@@ -102,7 +124,7 @@ símbolos Unicode, sin LaTeX ni barras invertidas.
 
 Conceptos existentes: {json.dumps(known, ensure_ascii=False)}
 
-APUNTES ({document.name}):
+{"CLASE" if document.is_transcript else "APUNTES"} ({document.name}):
 {pages}
 """
 

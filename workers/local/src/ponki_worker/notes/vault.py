@@ -233,8 +233,9 @@ class _Writer:
             self.report.verified += 1
         else:
             self.report.unverified += 1
-        mark = "" if found else " ⚠️ **cita no encontrada en esa página**"
-        return f"«{line(claim.quote)}» ([[{self.source_title}]], p. {claim.page}){mark}", found
+        where = self.document.where(claim.page)
+        mark = "" if found else f" ⚠️ **cita no encontrada en {where}**"
+        return f"«{line(claim.quote)}» ([[{self.source_title}]], {where}){mark}", found
 
     def _properties(self, kind: str, **extra: object) -> dict[str, object]:
         return {
@@ -315,16 +316,29 @@ class _Writer:
 
     def _source(self) -> None:
         body = []
+        transcript = self.document.is_transcript
         if poor := self.document.poor_pages:
-            body += [f"Páginas casi sin texto, no incluidas: {', '.join(map(str, poor))}.", ""]
-        body += ["Las figuras no se han leído.", ""]
+            parts = ", ".join(self.document.where(n) for n in poor)
+            body += [f"Partes casi sin texto: {parts}.", ""]
+        if transcript:
+            body += [
+                "Transcripción automática de Google Meet: puede tener errores.",
+                "Lo que se mostró en pantalla no está incluido.",
+                "",
+            ]
+        else:
+            body += ["Las figuras no se han leído.", ""]
         for kind, heading in (("concepto", "Conceptos"), ("ejercicio", "Ejercicios")):
             body += [f"## {heading}", "", *self._titles_of(kind, source=self.document.sha256), ""]
         properties = self._properties(
             "fuente",
             archivo=self.document.name,
             sha256=self.document.sha256,
-            paginas=len(self.document.pages),
+            **(
+                {"tramos": list(self.document.labels)}
+                if transcript
+                else {"paginas": len(self.document.pages)}
+            ),
         )
         content = _note(properties, self.document.name, body)
         self._write("Fuentes", self.source_title, "fuente", content)

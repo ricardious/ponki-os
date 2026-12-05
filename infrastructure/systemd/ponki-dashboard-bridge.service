@@ -1,0 +1,16 @@
+[Unit]
+Description=PonkiOS local read-only dashboard bridge (127.0.0.1)
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+Environment=PONKI_API_URL=@API_URL@
+ExecStart=@REPO@/.venv/bin/ponki dashboard serve --origin https://ponki-dashboard.pages.dev
+Restart=always
+RestartSec=15s
+UMask=0077
+
+[Install]
+WantedBy=default.target

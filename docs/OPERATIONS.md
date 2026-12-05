@@ -1,0 +1,94 @@
+# PonkiOS — Operaciones, copias de seguridad y recuperación
+
+Guía operativa para mantener PonkiOS en producción (Vercel + Neon + Cloudflare Pages + PC Linux).
+
+## 1. Monitoreo y diagnóstico diario
+
+Ejecuta en tu PC:
+
+```bash
+uv run ponki doctor                  # permisos 0600, /health de la API, frescura UEDi, agentes y binarios
+uv run ponki status                  # estado de la API y base de datos
+systemctl --user status ponki-worker ponki-telegram-bot ponki-academic-sync.timer ponki-academic-alerts.timer
+```
+
+`ponki doctor` devuelve código de salida `1` si detecta un fallo crítico (por ejemplo, un archivo de credenciales con permisos abiertos o la API caída). No realiza llamadas a modelos de IA.
+
+### Revisión de cuotas (planes gratuitos)
+
+| Servicio | Qué revisar mensualmente | Señal de alerta |
+|---|---|---|
+| **Vercel (Hobby)** | Invocaciones de función y CPU activa de `ponki-api` | Aumento brusco si el worker sale de modo eco (ADR-0008) |
+| **Neon (Free)** | Horas de cómputo (CU-hours) y almacenamiento | Neon no suspende entre sondeos si el intervalo de polling baja de 30 min |
+| **Cloudflare Pages** | Despliegues y solicitudes estáticas de `ponki-dashboard` | Sin costo por ancho de banda estático; revisar cabeceras de seguridad |
+| **OpenCode / Codex** | Uso de tu suscripción de modelos | Las llamadas a modelos siempre requieren confirmación o consulta explícita en Telegram |
+
+## 2. Copias de seguridad y recuperación
+
+Lo único irremplazable vive en `~/.local/share/ponki/` (transcripciones anonimizadas, fechas anunciadas `notices.json`, registro `ledger` de notas, estado de alertas y conversación del bot) y en tu bóveda de Obsidian. Los secretos de `~/.config/ponki/` **nunca** se incluyen en el respaldo: en una PC nueva se regeneran según [SETUP.md](SETUP.md).
+
+### Crear y verificar un respaldo
+
+```bash
+uv run ponki backup create -o ~/ponki-data-$(date +%Y%m%d).tar.gz
+uv run ponki backup verify ~/ponki-data-$(date +%Y%m%d).tar.gz
+```
+
+El archivo se crea con permisos `0600` e incluye `manifest.json` con el SHA-256 de cada archivo. **Cífralo antes de copiarlo fuera de la PC:**
+
+```bash
+age -p -o ~/ponki-data-$(date +%Y%m%d).tar.gz.age ~/ponki-data-$(date +%Y%m%d).tar.gz
+# o con GPG:
+gpg --symmetric --cipher-algo AES256 ~/ponki-data-$(date +%Y%m%d).tar.gz
+```
+
+Guarda también una copia cifrada fuera de la PC de `~/.config/ponki-cloud/cloud.env` y de tu bóveda de Obsidian.
+
+### Restaurar un respaldo
+
+```bash
+# 1. Detener servicios locales
+systemctl --user stop ponki-telegram-bot ponki-worker ponki-dashboard-bridge 2>/dev/null || true
+
+# 2. Descifrar y verificar integridad antes de tocar los datos
+age -d -o ponki-data.tar.gz ponki-data.tar.gz.age
+uv run ponki backup verify ponki-data.tar.gz
+
+# 3. Restaurar (pide confirmación; --overwrite solo si el directorio ya tiene archivos)
+uv run ponki backup restore ponki-data.tar.gz --overwrite
+
+# 4. Reiniciar servicios y comprobar
+systemctl --user start ponki-worker ponki-telegram-bot
+uv run ponki doctor
+```
+
+## 3. Recuperación ante fallos
+
+- **PC apagada o reiniciada:** los trabajos encolados permanecen `QUEUED` en Neon; reservas expiradas se recuperan automáticamente. Al encender, `loginctl enable-linger` reinicia `ponki-worker` y `ponki-telegram-bot`.
+- **Token de UEDi caducado:** `ponki academic sync` avisa; vuelve a ejecutar `uv run ponki academic login`.
+- **Dashboard sin datos académicos:** comprueba que el puente local esté corriendo (`uv run ponki dashboard serve --origin https://ponki-dashboard.pages.dev`) y que el token coincida con `uv run ponki dashboard token`.
+- **Despliegue limpio de la API (Vercel):** desde una copia limpia (`git archive origin/main`), nunca desde un directorio con secretos locales. Ver [evidencia 0003](evidence/0003-vercel-validation.md) y [evidencia 0012](evidence/0012-dashboard-deploy.md).
+- **Despliegue limpio del Dashboard (Cloudflare Pages):**
+  ```bash
+  cd apps/dashboard && npm ci && npm run build
+  wrangler pages deploy dist --project-name ponki-dashboard --branch main
+  ```
+
+## 4. Rotación de credenciales y respuesta a incidentes
+
+- **Contraseña de `neondb_owner` (S1):** rotar en la consola de Neon y actualizar `PONKI_MIGRATIONS_DATABASE_URL` únicamente en tu copia local segura (nunca en Vercel ni Git).
+- **Token del bot de Telegram (S3):** revocar en `@BotFather` (`/revoke`), sustituir `~/.config/ponki/telegram.token` (`chmod 600`) y reiniciar `ponki-telegram-bot.service`.
+- **Token de worker comprometido:** revocar en `worker_tokens` (`revoked_at = now()`) y volver a registrar con `ponki worker register`.
+- **Token del puente local o Meet captions:** borrar `~/.config/ponki/dashboard.token` o `live.token`, generar uno nuevo con `ponki dashboard token` / `ponki classes token` y reiniciar el servicio.
+- **Token admin comprometido:** generar un nuevo `pka_…`, recalcular su hash HMAC con `PONKI_TOKEN_PEPPER`, actualizar `PONKI_ADMIN_TOKEN_HASH` en Vercel y redesplegar.
+
+## 5. Checklist de cierre para release estable (`v1.0.0`)
+
+- [x] CI verde en todos los módulos (`Lint/boundaries`, `Tests PostgreSQL 18`, `Cloudflare Worker bundle`, `Dashboard`).
+- [x] Auditoría de seguridad y 0 vulnerabilidades en `npm audit` ([evidencia 0013](evidence/0013-security-and-readiness.md)).
+- [x] Herramientas locales de diagnóstico y respaldo verificado (`ponki doctor`, `ponki backup`).
+- [x] Dashboard desplegado en Cloudflare Pages con CORS estricto en Vercel ([evidencia 0012](evidence/0012-dashboard-deploy.md)).
+- [ ] Propietario: rotar token de Telegram (**S3**) y contraseña de `neondb_owner` (**S1**).
+- [ ] Propietario: respaldar `~/.config/ponki-cloud/cloud.env` fuera de la PC y hacer el primer `ponki backup create` cifrado.
+- [ ] Propietario: medir 1 semana de consumo de Vercel y Neon (**D4**) y completar las validaciones reales pendientes en [PROGRESS.md](PROGRESS.md).
+- [ ] Etiquetar `v1.0.0` con autorización explícita del propietario.

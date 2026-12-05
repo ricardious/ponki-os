@@ -83,6 +83,7 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión a
 | `ponki-academic-sync.timer` | Sincroniza UEDi cada 6 h y avisa cambios |
 | `ponki-academic-alerts.timer` | Recordatorios y resumen diario, cada 30 min |
 | `ponki-telegram-bot` | Responde tus mensajes de Telegram |
+| `ponki-dashboard-bridge` *(opcional)* | Puente local de solo lectura en `127.0.0.1:8766` para `https://ponki-dashboard.pages.dev` |
 
 > **Solo una PC** debe tener activos el bot y los timers de alertas y sincronización. Telegram no permite dos lectores del mismo bot a la vez, y las alertas llegarían dobles. En una segunda PC activa solo `ponki-worker`.
 
@@ -102,6 +103,14 @@ systemctl --user start ponki-worker ponki-telegram-bot
 
 Antes de actualizar, comprueba que no haya una sincronización en curso: `systemctl --user is-active ponki-academic-sync.service` tiene que decir `inactive`.
 
-## Copia de seguridad
+## Copia de seguridad y diagnóstico
 
 Lo único que no se puede volver a crear es lo que está en `~/.local/share/ponki/`: transcripciones, notas, fechas anunciadas y el estado de alertas. Guárdalo cifrado; contiene material académico privado. `~/.config/ponki/` contiene secretos: no lo subas a ningún sitio. Es mejor volver a crear los accesos que copiarlos.
+
+```bash
+uv run ponki doctor                                   # comprueba permisos 0600, API, UEDi y herramientas
+uv run ponki backup create -o ponki-data.tar.gz       # empaqueta ~/.local/share/ponki con SHA-256 (0600)
+uv run ponki backup verify ponki-data.tar.gz          # verifica integridad antes de cifrar
+```
+
+Runbook completo de monitoreo, cifrado, restauración y rotación de credenciales: [OPERATIONS.md](OPERATIONS.md).

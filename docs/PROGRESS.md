@@ -63,6 +63,12 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
   - **puente local de solo lectura** (`ponki dashboard serve` y `ponki dashboard token` en `127.0.0.1:8766`, stdlib `asyncio` sin dependencias nuevas, validación de `Host`, `Origin` y token `0600`) conectando en vivo Cursos, Tareas deduplicadas, Calendario + Plan semanal, Conocimiento en Obsidian e Integraciones locales.
   - **Desplegado en producción** el 2026-12-05 con autorización en `https://ponki-dashboard.pages.dev` (Cloudflare Pages) y `PONKI_CORS_ORIGINS` activo en `https://ponki-api.vercel.app` ([evidencia 0012](evidence/0012-dashboard-deploy.md)). Pendiente de prueba interactiva del propietario con `ponki dashboard serve`.
 
+## Fase 7 — Production (`v1.0.0`)
+
+- **Revisión de seguridad y dependencias** ([evidencia 0013](evidence/0013-security-and-readiness.md)): `vitest` actualizado a `5.1.2` (`npm audit`: 0 vulnerabilidades), `SECURITY.md` creado y fronteras de confianza verificadas.
+- **Monitoreo, copias de seguridad y recuperación:** `ponki doctor` (permisos `0600`, salud de API, frescura UEDi, bóveda, agentes y binarios), `ponki backup create/verify/restore` (manifiesto SHA-256, modo `0600`, sin secretos y protección contra tar-slip), plantilla `ponki-dashboard-bridge.service` y runbook [OPERATIONS.md](OPERATIONS.md).
+- **Pendiente para etiquetar `v1.0.0`:** tareas del propietario (S1, S3, D4, primer respaldo cifrado) y validaciones con uso real.
+
 ## Pendientes
 
 ### Validaciones con uso real (para cerrar fases)

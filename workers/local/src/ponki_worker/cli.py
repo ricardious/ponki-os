@@ -155,6 +155,7 @@ from ponki_worker.notes import (
     write_course_map,
     write_notes,
 )
+from ponki_worker.ops import create_backup, restore_backup, run_doctor, verify_backup
 from ponki_worker.runtime import WorkerRuntime
 from ponki_worker.settings import (
     ADMIN_TOKEN_ENV,
@@ -197,6 +198,11 @@ dashboard_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(dashboard_app, name="dashboard")
+backup_app = typer.Typer(
+    help="Verified backups of local data (~/.local/share/ponki). Never copies secrets.",
+    no_args_is_help=True,
+)
+app.add_typer(backup_app, name="backup")
 
 
 @dataclass
@@ -2191,6 +2197,120 @@ def dashboard_serve(
             await server.close()
 
     _run(main)
+
+
+# ---------------------------------------------------------------- ponki doctor & backup ...
+
+
+@app.command("doctor")
+def doctor(
+    ctx: typer.Context,
+    offline: Annotated[
+        bool, typer.Option("--offline", help="Skip checking the Cloud API /health endpoint.")
+    ] = False,
+) -> None:
+    """Check local security permissions (0600), API reachability, UEDi freshness and tools."""
+    state = _state(ctx)
+    paths = state.agent_paths()
+
+    async def check_api() -> bool:
+        async with state.client(None) as client:
+            health = await client.health()
+        return health.status == "ok"
+
+    results = _run(
+        lambda: run_doctor(
+            paths.config_dir,
+            paths.data_dir,
+            check_api=None if offline else check_api,
+        )
+    )
+    table = Table(title="PonkiOS Doctor")
+    for col in ("Check", "Status", "Detail"):
+        table.add_column(col)
+    styles = {"ok": "green", "warn": "yellow", "fail": "red"}
+    for item in results:
+        table.add_row(
+            Text(item.name),
+            Text(item.status.upper(), style=styles[item.status]),
+            Text(item.detail),
+        )
+    console.print(table)
+    if any(item.status == "fail" for item in results):
+        raise typer.Exit(1)
+
+
+@backup_app.command("create")
+def backup_create(
+    ctx: typer.Context,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Destination .tar.gz path (default in current dir)."),
+    ] = None,
+) -> None:
+    """Archive ~/.local/share/ponki with a SHA-256 manifest (0600). Secrets are never included."""
+    paths = _state(ctx).agent_paths()
+    now = utcnow()
+    dest = output or Path(f"ponki-data-{now:%Y%m%d-%H%M%S}.tar.gz")
+    try:
+        summary = create_backup(paths.data_dir, dest, now=now)
+    except OSError as exc:
+        raise _abort(f"could not create backup: {type(exc).__name__}") from None
+    console.print(
+        f"[green]✓[/] Backup created: {summary.archive} "
+        f"({summary.file_count} files, {summary.total_bytes} bytes, mode 0600).",
+        highlight=False,
+    )
+    console.print(
+        "Encrypt it before copying off this PC (e.g. `age -p` or `gpg -c`). "
+        "Secrets in ~/.config/ponki/ were intentionally excluded."
+    )
+
+
+@backup_app.command("verify")
+def backup_verify(
+    archive: Annotated[Path, typer.Argument(help="Backup .tar.gz file to verify.")],
+) -> None:
+    """Verify every file's path safety and SHA-256 against the embedded manifest."""
+    check = verify_backup(archive)
+    if not check.ok:
+        for problem in check.problems:
+            console.print(f"✗ {problem}", markup=False, highlight=False)
+        raise _abort("backup verification failed")
+    console.print(
+        f"[green]✓[/] Verified {check.file_count} file(s) ({check.total_bytes} bytes, "
+        f"created {check.created_at}).",
+        highlight=False,
+    )
+
+
+@backup_app.command("restore")
+def backup_restore(
+    ctx: typer.Context,
+    archive: Annotated[Path, typer.Argument(help="Verified backup .tar.gz file.")],
+    overwrite: Annotated[
+        bool, typer.Option("--overwrite", help="Allow restoring into a non-empty data directory.")
+    ] = False,
+) -> None:
+    """Verify and restore ~/.local/share/ponki from a backup. Stop PonkiOS services first."""
+    paths = _state(ctx).agent_paths()
+    check = verify_backup(archive)
+    if not check.ok:
+        for problem in check.problems:
+            console.print(f"✗ {problem}", markup=False, highlight=False)
+        raise _abort("backup verification failed; nothing was changed")
+    console.print(
+        f"Restore {check.file_count} file(s) ({check.total_bytes} bytes) into {paths.data_dir}",
+        markup=False,
+    )
+    typer.confirm("Continue?", abort=True)
+    try:
+        restore_backup(archive, paths.data_dir, overwrite=overwrite)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    except OSError as exc:
+        raise _abort(f"restore failed: {type(exc).__name__}") from None
+    console.print("[green]✓[/] Backup restored (mode 0600).")
 
 
 if __name__ == "__main__":  # pragma: no cover

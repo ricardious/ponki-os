@@ -2,7 +2,7 @@
 
 Mantenido por el coordinador. Solo recoge hechos verificados por el coordinador; `ROADMAP.md` refleja únicamente lo integrado en `main`.
 
-**Última revisión:** 2026-12-03 · `main` = `a399f55` (PR #1–#10).
+**Última revisión:** 2026-12-05 · `main` = `92993c7` (PR #1–#24). Lo que falta está en [Pendientes](#pendientes).
 
 ## Fase 2 — Agent Engine
 
@@ -21,7 +21,56 @@ Investigación con fuentes públicas hecha el 2026-12-02 ([evidencia 0007](evide
 
 ## Fase 4 — Communications
 
-Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-alerts.md), aceptado con detalle): cambios tras cada sincronización, recordatorios 24 h y 3 h antes del cierre y resumen diario de 7 días, enviados desde la PC a un único chat. Primer envío real correcto el 2026-12-03 (un recordatorio y el resumen). Bot con IA ([ADR-0015](decisions/0015-telegram-bot-with-ai.md)): solo atiende el chat privado del propietario; comandos rápidos y preguntas respondidas por OpenCode en local, sin capacidad de actuar. `ponki bot ask` respondió una pregunta real en 18 s. Aprobaciones por Telegram ([ADR-0016](decisions/0016-telegram-approvals.md)): solo resultados de agentes en `WAITING_APPROVAL`, con código ligado a `result_sha256`; nunca entregas. Probadas con API simulada; sin aprobación real todavía.
+Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-alerts.md), aceptado con detalle): cambios tras cada sincronización, recordatorios 24 h y 3 h antes del cierre y resumen diario de 7 días, enviados desde la PC a un único chat. Primer envío real correcto el 2026-12-03 (un recordatorio y el resumen). Bot con IA ([ADR-0015](decisions/0015-telegram-bot-with-ai.md)): solo atiende el chat privado del propietario; comandos rápidos y preguntas respondidas por OpenCode en local, sin capacidad de actuar. `ponki bot ask` respondió una pregunta real en 18 s. Aprobaciones por Telegram ([ADR-0016](decisions/0016-telegram-approvals.md)): solo resultados de agentes en `WAITING_APPROVAL`, con código ligado a `result_sha256`; nunca entregas. Probadas con API simulada; sin aprobación real todavía. WhatsApp evaluado y descartado por ahora ([ADR-0017](decisions/0017-whatsapp-not-now.md)).
+
+## Fase 5 — Academic Intelligence
+
+- **Transcripciones de Drive** ([ADR-0018](decisions/0018-class-transcripts-from-drive.md)):
+  - acceso con rclone de solo lectura;
+  - la transcripción de Meet se extrae del MP4 y el video se borra;
+  - los hablantes se anonimizan.
+  - Verificado con una clase real de 111 min ([evidencia 0011](evidence/0011-class-transcripts.md)).
+- **Notas de clase** (`ponki notes class`):
+  - las clases de más de 60 min se procesan por partes;
+  - cada clase tiene un resumen por minuto;
+  - aceptan también clases en vivo.
+  - OpenCode usa `--variant low`, porque el modelo agotaba la salida razonando ([ADR-0021](decisions/0021-long-classes-and-reasoning-effort.md)).
+  - Verificado: 68 citas encontradas y 2 no, 14 preguntas y 12 tramos resumidos.
+- **Fechas anunciadas en clase** ([ADR-0020](decisions/0020-class-announced-dates.md)): se extraen con una cita literal comprobada y se suman a los recordatorios, al resumen diario y al bot. Verificado con una clase real.
+- **Clase en vivo** ([ADR-0019](decisions/0019-live-class-captions.md)):
+  - la extensión `apps/meet-captions` lee los subtítulos de Meet;
+  - `ponki classes live` envía alertas, resúmenes y un cierre por Telegram.
+  - La ubicación de los subtítulos en la página se comprobó en una reunión de prueba. La prueba de extremo a extremo fue local.
+  - **Sin clase real todavía.**
+- **Instalación en otra PC:** [SETUP.md](SETUP.md) y plantillas en `infrastructure/systemd/`, idénticas a las instaladas.
+
+## Pendientes
+
+### Validaciones con uso real (para cerrar fases)
+
+- Fase 3: primera entrega real con `ponki academic submit` (ADR-0012).
+- Fase 4: primera aprobación real por Telegram (ADR-0016).
+- Fase 5:
+  - primera clase real con la extensión y `ponki classes live` (ADR-0019);
+  - después, aceptar o ajustar ADR-0019, ADR-0020 y ADR-0021, que siguen como «Propuesta».
+- El propietario valora las notas de estudio y las pasa a su bóveda de Obsidian.
+
+### Desarrollo (en orden sugerido)
+
+1. Fase 5 — base de conocimiento por curso: un mapa por curso con los temas en orden, sus fuentes y lo que falta repasar antes de cada parcial.
+2. Fase 5 — plan de estudio semanal por Telegram, a partir de las fechas de UEDi y de las clases.
+3. Unir una fecha anunciada en clase con la tarea de UEDi equivalente, para que no aparezca dos veces (ADR-0020).
+4. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
+5. Fases 6 (dashboard) y 7 (producción), según el roadmap.
+
+### Del propietario (seguridad y operación)
+
+- Revocar y reemplazar el token del bot de Telegram (S3: se compartió en una conversación).
+- Rotar la contraseña de `neondb_owner` (S1).
+- Respaldar `~/.config/ponki-cloud/cloud.env` fuera de la PC.
+- Medir una semana de consumo de Vercel y Neon (D4).
+- Cargar la extensión `apps/meet-captions` en el navegador (SETUP.md §7).
+- Revisar las notas que quedaron en `Propuestas/` de la bóveda.
 
 ## Estado por módulo (Fase 1)
 

@@ -266,3 +266,12 @@ async def test_live_check_failure_keeps_the_snapshot(make_bot, telegram, agent):
 
 def test_context_without_data():
     assert "No hay datos" in academic_context(None, NOW, grades=True)
+
+
+async def test_class_dates_in_quick_summaries(make_bot, agent):
+    from workers.local.tests.test_notices import notice
+
+    bot = make_bot(notices=lambda: [notice(NOW + timedelta(days=2))])
+    assert "Primer parcial (anunciado en clase)" in await bot.answer("/tareas")
+    await bot.answer("¿qué viene esta semana?")
+    assert "Fechas anunciadas en clase" in agent.prompts[-1]

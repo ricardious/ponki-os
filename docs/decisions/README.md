@@ -25,6 +25,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0017](0017-whatsapp-not-now.md) | WhatsApp no se integra por ahora | Aceptada |
 | [0018](0018-class-transcripts-from-drive.md) | Transcripciones de clases desde Drive | Aceptada |
 | [0019](0019-live-class-captions.md) | Clase en vivo con los subtítulos de Meet | Propuesta |
+| [0020](0020-class-announced-dates.md) | Fechas anunciadas en clase en los recordatorios | Propuesta |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

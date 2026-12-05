@@ -8,7 +8,7 @@ message can at most produce a wrong answer, never an action.
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -23,6 +23,8 @@ from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput
 from ponki_worker.approvals import ApprovalInbox, Approver, code, describe
+from ponki_worker.classes.notices import Notice
+from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.telegram import TelegramError, TelegramSender
@@ -121,9 +123,27 @@ def _line(text: str, limit: int) -> str:
     return flat if len(flat) <= limit else flat[:limit] + "…"
 
 
-def academic_context(snapshot: Snapshot | None, now: datetime, *, grades: bool) -> str:
+def _announced(notices: Sequence[Notice], now: datetime) -> list[str]:
+    soon = [n for n in notices if now - PAST <= n.when <= now + AHEAD]
+    if not soon:
+        return []
+    return [
+        "\n## Fechas anunciadas en clase (de la transcripción; pueden no estar en UEDi)",
+        *(f"- {_line(describe_notice(n), 300)}" for n in soon),
+    ]
+
+
+def academic_context(
+    snapshot: Snapshot | None,
+    now: datetime,
+    *,
+    grades: bool,
+    notices: Sequence[Notice] = (),
+) -> str:
     if snapshot is None:
-        return "No hay datos de UEDi sincronizados en la PC."
+        return "\n".join(
+            ["No hay datos de UEDi sincronizados en la PC.", *_announced(notices, now)]
+        )
     lines = [f"Sincronizado: {_local(snapshot.taken_at)}"]
     for course in snapshot.courses:
         tasks = [
@@ -163,14 +183,20 @@ def academic_context(snapshot: Snapshot | None, now: datetime, *, grades: bool) 
                     + (f" de {g.maximum:g}" if g.maximum is not None else "")
                     for g in values
                 ]
+    lines += _announced(notices, now)
     return "\n".join(lines)
 
 
 def build_prompt(
-    question: str, snapshot: Snapshot | None, history: list[Turn], now: datetime
+    question: str,
+    snapshot: Snapshot | None,
+    history: list[Turn],
+    now: datetime,
+    notices: Sequence[Notice] = (),
 ) -> str:
     recent = " ".join([question, *(t.text for t in history if t.role == "owner")])
-    data = academic_context(snapshot, now, grades=bool(GRADE_WORDS.search(recent)))
+    grades = bool(GRADE_WORDS.search(recent))
+    data = academic_context(snapshot, now, grades=grades, notices=notices)
     talk = "\n".join(
         f"{'Estudiante' if t.role == 'owner' else 'PonkiOS'}: {_line(t.text, 1000)}"
         for t in history
@@ -224,9 +250,11 @@ class Bot:
         live: Live | None = None,
         approver: Approver | None = None,
         inbox: ApprovalInbox | None = None,
+        notices: Callable[[], list[Notice]] = list,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self.sender, self.store, self.snapshots = sender, store, snapshots
+        self.notices = notices
         self.ask, self.live, self.now = ask, live, now
         self.approver, self.inbox = approver, inbox
         self.state = store.load()
@@ -267,7 +295,8 @@ class Bot:
         if command in ("/tareas", "/resumen"):
             if snapshot is None:
                 return "Aún no hay datos de UEDi en la PC."
-            return format_summary(snapshot, now, days=14 if command == "/tareas" else 7)
+            days = 14 if command == "/tareas" else 7
+            return format_summary(snapshot, now, days=days, notices=self._notices())
         if command == "/olvidar":
             self.state.history = []
             self.store.save(self.state)
@@ -352,6 +381,12 @@ class Bot:
         self.store.save(self.state)
         return result
 
+    def _notices(self) -> list[Notice]:
+        try:
+            return self.notices()
+        except PonkiError:
+            return []
+
     def _snapshot(self) -> Snapshot | None:
         try:
             return self.snapshots.load()
@@ -371,7 +406,7 @@ class Bot:
         with suppress(TelegramError):
             await self.sender.typing()
         snapshot = await self._refresh(snapshot, now)
-        prompt = build_prompt(question, snapshot, self.state.history, now)
+        prompt = build_prompt(question, snapshot, self.state.history, now, self._notices())
         typing = asyncio.create_task(self._typing())
         try:
             reply = clean_answer(await self.ask(prompt))

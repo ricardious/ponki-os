@@ -377,13 +377,13 @@ def summary_due(state: AlertState, now: datetime) -> bool:
 
 
 def iso_week(now: datetime) -> str:
-    iso = now.astimezone().date().isocalendar()
+    iso = now.astimezone(LOCAL).date().isocalendar()
     return f"{iso.year}-W{iso.week:02d}"
 
 
 def plan_due(state: AlertState, now: datetime) -> bool:
-    """Once per ISO week, on Sunday from PLAN_HOUR onwards (local time)."""
-    local = now.astimezone()
+    """Once per ISO week, on Sunday from PLAN_HOUR onwards (Guatemala time)."""
+    local = now.astimezone(LOCAL)
     return (
         local.weekday() == PLAN_WEEKDAY
         and local.hour >= PLAN_HOUR

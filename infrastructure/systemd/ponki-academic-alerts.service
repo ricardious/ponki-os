@@ -1,0 +1,9 @@
+[Unit]
+Description=PonkiOS academic reminders and daily summary on Telegram
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/ponki academic alerts
+TimeoutStartSec=5min
+UMask=0077

@@ -1,0 +1,16 @@
+[Unit]
+Description=PonkiOS Telegram bot (owner's private chat only)
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+Environment=PONKI_API_URL=@API_URL@
+ExecStart=@REPO@/.venv/bin/ponki bot serve
+Restart=always
+RestartSec=30s
+UMask=0077
+
+[Install]
+WantedBy=default.target

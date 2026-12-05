@@ -1,0 +1,13 @@
+[Unit]
+Description=PonkiOS academic sync (read-only)
+StartLimitIntervalSec=2h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/ponki academic sync --notify
+TimeoutStartSec=30min
+UMask=0077
+Restart=on-failure
+RestartSec=10min

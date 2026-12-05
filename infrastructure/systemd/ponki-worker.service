@@ -1,0 +1,13 @@
+[Unit]
+Description=PonkiOS local worker
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=@REPO@
+Environment=PONKI_API_URL=@API_URL@
+ExecStart=@REPO@/.venv/bin/ponki worker start --log-format json
+Restart=on-failure
+RestartSec=120
+
+[Install]
+WantedBy=default.target

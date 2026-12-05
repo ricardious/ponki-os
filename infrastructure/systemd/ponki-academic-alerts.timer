@@ -1,0 +1,9 @@
+[Unit]
+Description=PonkiOS academic alerts every 30 minutes
+
+[Timer]
+OnCalendar=*:00/30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

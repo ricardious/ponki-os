@@ -1,4 +1,7 @@
-"""Page-by-page text of one PDF, extracted locally with poppler."""
+"""Page-by-page text of one PDF, extracted locally with poppler.
+
+A class transcript is also a Document: each "page" is a stretch of minutes (``labels``).
+"""
 
 import hashlib
 import re
@@ -20,6 +23,17 @@ class Document:
     name: str
     sha256: str
     pages: tuple[str, ...]
+    labels: tuple[str, ...] = ()  # set for transcripts: one time span per page
+
+    @property
+    def is_transcript(self) -> bool:
+        return bool(self.labels)
+
+    def where(self, page: int) -> str:
+        """How a citation points into the source."""
+        if self.labels and 1 <= page <= len(self.labels):
+            return f"min {self.labels[page - 1]}"
+        return f"p. {page}"
 
     @property
     def poor_pages(self) -> list[int]:

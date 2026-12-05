@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
@@ -89,6 +90,16 @@ from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
 from ponki_worker.bot import Bot, BotStore
+from ponki_worker.classes.drive import Rclone
+from ponki_worker.classes.transcript import (
+    ClassStore,
+    Transcript,
+    fetch,
+    is_recording,
+    recorded_at,
+    title_of,
+    to_document,
+)
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
 from ponki_worker.errors import ApiError, ConfigurationError, PonkiError
@@ -139,6 +150,11 @@ academic_app = typer.Typer(
 app.add_typer(academic_app, name="academic")
 notes_app = typer.Typer(help="Linked study notes for Obsidian.", no_args_is_help=True)
 app.add_typer(notes_app, name="notes")
+classes_app = typer.Typer(
+    help="Class recordings shared on Drive: their Meet transcripts (ADR-0018).",
+    no_args_is_help=True,
+)
+app.add_typer(classes_app, name="classes")
 
 
 @dataclass
@@ -1161,14 +1177,32 @@ def notes_build(
 ) -> None:
     """Turn one PDF into linked draft notes. Sends its text to the agent's provider."""
     state = _state(ctx)
+    try:
+        document = read_pdf(pdf)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    _build_notes(state, course_id, document, agent, map_name, reuse=reuse, practice=practice)
+
+
+def _build_notes(
+    state: CliState,
+    course_id: int,
+    document: Document,
+    agent: AgentName,
+    map_name: str,
+    *,
+    reuse: bool,
+    practice: bool,
+) -> None:
     store = _notes_store(state)
     found = _course(_snapshot(state), course_id)
     course = NoteCourse(found.id, found.name)
+    unit = "parts" if document.is_transcript else "pages"
     try:
-        document = read_pdf(pdf)
-        console.print(f"{document.name}: {len(document.pages)} pages", markup=False)
+        console.print(f"{document.name}: {len(document.pages)} {unit}", markup=False)
         if poor := document.poor_pages:
-            console.print(f"! Pages with almost no text: {', '.join(map(str, poor))}")
+            parts = ", ".join(document.where(n) for n in poor)
+            console.print(f"! Parts with almost no text: {parts}", markup=False)
         console.print(f"Vault: {store.vault}", markup=False)
         round_ = store.practice_rounds(document) + (not reuse) if practice else 0
         if practice and store.answer(document) is None:
@@ -1204,8 +1238,35 @@ def notes_build(
             console.print(f"{label}: {len(items)}", markup=False)
             for item in items:
                 console.print(f"  {clean_text(item)}", markup=False, highlight=False)
-    console.print(f"Quotes found in the PDF: {report.verified}; not found: {report.unverified}.")
+    source = "class" if document.is_transcript else "PDF"
+    console.print(
+        f"Quotes found in the {source}: {report.verified}; not found: {report.unverified}."
+    )
     console.print("Found quotes do not prove the explanations: review every draft.")
+
+
+@notes_app.command("class")
+def notes_class(
+    ctx: typer.Context,
+    course_id: Annotated[int, typer.Argument(help="See: ponki academic courses")],
+    number: Annotated[int, typer.Argument(help="See: ponki classes list")],
+    agent: Annotated[AgentName, typer.Option(help="Who reads the class.")] = AgentName.OPENCODE,
+    map_name: Annotated[str, typer.Option("--map", help="For example, an exam.")] = "Curso",
+    reuse: Annotated[
+        bool, typer.Option("--reuse", help="Use the saved answer for this class: no model call.")
+    ] = False,
+    practice: Annotated[
+        bool, typer.Option("--practice", help="Only new questions and exercises.")
+    ] = False,
+) -> None:
+    """Turn one class's Meet transcript into linked draft notes. Sends it to the agent."""
+    state = _state(ctx)
+    try:
+        transcript = _fetch_class(state, number)
+        document = to_document(transcript)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    _build_notes(state, course_id, document, agent, map_name, reuse=reuse, practice=practice)
 
 
 def _previous(store: NotesStore, document: Document, round_: int) -> list[Draft]:
@@ -1240,6 +1301,84 @@ def _ask_agent(state: CliState, name: AgentName, document: Document, prompt: str
             highlight=False,
         )
     return output.summary
+
+
+# ---------------------------------------------------------------- ponki classes ...
+
+
+def _class_tools(state: CliState) -> tuple[Rclone, ClassStore]:
+    paths = state.agent_paths()
+    return Rclone.for_config_dir(paths.config_dir), ClassStore(paths.data_dir)
+
+
+def _fetch_class(state: CliState, number: int) -> Transcript:
+    rclone, store = _class_tools(state)
+    listing = store.listing()
+    if not 1 <= number <= len(listing):
+        raise ConfigurationError("unknown class number; see: ponki classes list")
+    item = listing[number - 1]
+    if (saved := store.load(item.id)) is not None:
+        return saved
+    console.print(f"Downloading {title_of(item.name)} ({item.size >> 20} MiB)…", markup=False)
+    console.print("Only the transcript is kept; the video is deleted.", markup=False)
+    return fetch(rclone, store, item)
+
+
+@classes_app.command("list")
+def classes_list(
+    ctx: typer.Context,
+    course: Annotated[
+        str | None, typer.Option(help="Part of the course name, e.g. 'sistemas operativos'.")
+    ] = None,
+    days: Annotated[int, typer.Option(help="Only classes from the last N days.")] = 60,
+) -> None:
+    """Recordings shared with you on Drive, newest first. Numbers are used by fetch."""
+    state = _state(ctx)
+    rclone, store = _class_tools(state)
+    try:
+        items = rclone.shared()
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    since = datetime.now(UTC) - timedelta(days=days)
+    wanted = _fold_text(course) if course else None
+    found = sorted(
+        (
+            i
+            for i in items
+            if is_recording(i)
+            and recorded_at(i) >= since
+            and (wanted is None or wanted in _fold_text(i.name))
+        ),
+        key=recorded_at,
+        reverse=True,
+    )
+    store.save_listing(found)
+    table = Table(title=f"Class recordings ({len(found)})")
+    for col in ("#", "Date", "Class", "Transcript"):
+        table.add_column(col)
+    for n, item in enumerate(found, 1):
+        saved = "saved" if store.load(item.id) else ""
+        table.add_row(str(n), _local(recorded_at(item)), Text(title_of(item.name)), saved)
+    console.print(table)
+
+
+def _fold_text(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().casefold()
+
+
+@classes_app.command("fetch")
+def classes_fetch(
+    ctx: typer.Context, number: Annotated[int, typer.Argument(help="See: ponki classes list")]
+) -> None:
+    """Keep one class's transcript on this PC (speakers anonymized). Nothing goes to an AI."""
+    state = _state(ctx)
+    try:
+        transcript = _fetch_class(state, number)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    words = sum(len(c.text.split()) for c in transcript.cues)
+    minutes = max(c.end for c in transcript.cues) // 60
+    console.print(f"{transcript.title}: {minutes} min, {words} words.", markup=False)
 
 
 # ---------------------------------------------------------------- ponki bot ...

@@ -23,6 +23,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0015](0015-telegram-bot-with-ai.md) | Bot de Telegram con respuestas de IA | Aceptada |
 | [0016](0016-telegram-approvals.md) | Aprobaciones desde Telegram | Aceptada |
 | [0017](0017-whatsapp-not-now.md) | WhatsApp no se integra por ahora | Aceptada |
+| [0018](0018-class-transcripts-from-drive.md) | Transcripciones de clases desde Drive | Aceptada |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

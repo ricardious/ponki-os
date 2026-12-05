@@ -83,7 +83,7 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 - [x] Generar resúmenes y extraer tareas y fechas. (Resumen por minuto en las notas de clase, [ADR-0021](decisions/0021-long-classes-and-reasoning-effort.md); fechas anunciadas en clase en los recordatorios, [ADR-0020](decisions/0020-class-announced-dates.md); ambos verificados con una clase real. El resumen en vivo de [ADR-0019](decisions/0019-live-class-captions.md) aún no se probó en una clase real.)
 - [ ] Sistema de notas de estudio enlazadas en Obsidian (no simples resúmenes). (Implementado y probado con PDFs y clases reales, [ADR-0013](decisions/0013-study-notes.md); falta que el propietario lo valore y lo pase a su bóveda.)
 - [ ] Base de conocimiento y planificación por curso.
-- [ ] Evaluar pgvector si la búsqueda semántica lo justifica.
+- [x] Evaluar pgvector si la búsqueda semántica lo justifica. (Evaluado y descartado por ahora: [ADR-0024](decisions/0024-pgvector-not-now.md).)
 
 ## Fase 6 — Dashboard (v0.6.0)
 - [ ] Inicializar React, Vite, TypeScript y Tailwind.

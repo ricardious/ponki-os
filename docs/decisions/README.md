@@ -29,6 +29,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0021](0021-long-classes-and-reasoning-effort.md) | Clases largas por partes y esfuerzo de razonamiento | Propuesta |
 | [0022](0022-course-knowledge-base.md) | Base de conocimiento por curso y mapas de estudio | Propuesta |
 | [0023](0023-weekly-study-plan-and-dedupe.md) | Plan de estudio semanal por Telegram y deduplicación de fechas | Propuesta |
+| [0024](0024-pgvector-not-now.md) | `pgvector` no se integra por ahora | Aceptada |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

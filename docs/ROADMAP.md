@@ -78,10 +78,10 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 - [x] Evaluar e integrar WhatsApp autorizado. (Evaluado; no procede por ahora: [evidencia 0010](evidence/0010-whatsapp-evaluation.md), [ADR-0017](decisions/0017-whatsapp-not-now.md).)
 
 ## Fase 5 — Academic Intelligence (v0.5.0)
-- [ ] Integrar Google Calendar, Meet y Drive.
+- [ ] Integrar Google Calendar, Meet y Drive. (Meet y Drive hechos con rclone de solo lectura, ADR-0018, y subtítulos en vivo, ADR-0019. Calendar no lo necesita el propietario por ahora. Pendiente: cliente OAuth propio para Drive.)
 - [x] Recuperar transcripciones autorizadas. ([ADR-0018](decisions/0018-class-transcripts-from-drive.md): transcripción de Meet incluida en las grabaciones compartidas.)
-- [ ] Generar resúmenes y extraer tareas y fechas.
-- [ ] Sistema de notas de estudio enlazadas en Obsidian (no simples resúmenes).
+- [x] Generar resúmenes y extraer tareas y fechas. (Resumen por minuto en las notas de clase, [ADR-0021](decisions/0021-long-classes-and-reasoning-effort.md); fechas anunciadas en clase en los recordatorios, [ADR-0020](decisions/0020-class-announced-dates.md); ambos verificados con una clase real. El resumen en vivo de [ADR-0019](decisions/0019-live-class-captions.md) aún no se probó en una clase real.)
+- [ ] Sistema de notas de estudio enlazadas en Obsidian (no simples resúmenes). (Implementado y probado con PDFs y clases reales, [ADR-0013](decisions/0013-study-notes.md); falta que el propietario lo valore y lo pase a su bóveda.)
 - [ ] Base de conocimiento y planificación por curso.
 - [ ] Evaluar pgvector si la búsqueda semántica lo justifica.
 

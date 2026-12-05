@@ -45,6 +45,31 @@ Nunca registres ni subas secretos, tokens, cadenas de conexión, sesiones de nav
 
 Código, variables, archivos y commits en inglés. Documentación y comunicación con el propietario en español, salvo convenciones existentes. Usa tests de PostgreSQL aislados, no datos de producción. Al cerrar, informa resumen, archivos, decisiones, comandos, resultados reales de pruebas, limitaciones, dependencias y próximos pasos.
 
-## Objetivo inicial
+## Estado actual y por dónde empezar
 
-Implementar únicamente la Fase 1 de `docs/ROADMAP.md`, comenzando con la prueba de viabilidad y los contratos compartidos. La demostración inicial es un trabajo `echo` desde FastAPI hasta el worker local y de vuelta, persistido en PostgreSQL.
+Las Fases 1 a 4 están implementadas y en uso diario. La Fase 5 está en curso. Para retomar el trabajo sin contexto previo, lee en este orden:
+
+1. `docs/PROGRESS.md`: lo verificado y la sección **Pendientes** (validaciones, siguiente desarrollo y tareas del propietario).
+2. `docs/ROADMAP.md`: fases y casillas verificadas.
+3. `docs/decisions/README.md`: índice de ADRs. Antes de tocar un módulo, lee el ADR correspondiente. Los que están en «Propuesta» esperan validación real.
+4. `docs/SETUP.md`: cómo está instalada la PC (servicios systemd de usuario, accesos, actualización).
+
+Mapa del código:
+
+- `apps/api`: API FastAPI (Vercel + Neon).
+- `packages/contracts`: contratos compartidos.
+- `workers/local`: worker y CLI `ponki`:
+  - `academic/`: UEDi, alertas y entregas;
+  - `agents/`: Codex y OpenCode aislados;
+  - `notes/`: notas para Obsidian;
+  - `classes/`: Drive, transcripciones, clase en vivo y fechas;
+  - `bot.py`, `telegram.py` y `approvals.py`.
+- `apps/meet-captions`: extensión del navegador.
+
+Preferencias del propietario que siguen vigentes:
+
+- Pide confirmación antes de cada fusión a `main` y antes de desplegar.
+- No revoques tokens; eso lo hace el propietario.
+- El repositorio es público: ni datos académicos personales, ni nombres, ni notas, ni totales en documentos, commits o PRs.
+- Las llamadas a modelos usan la suscripción del propietario: avisa antes de hacerlas.
+- Para actualizar la PC, detén `ponki-worker` y `ponki-telegram-bot` y comprueba que no haya una sincronización en curso (SETUP.md, «Actualizar»).

@@ -79,7 +79,7 @@ Un administrador autenticado crea un trabajo echo, PostgreSQL lo conserva, un wo
 
 ## Fase 5 — Academic Intelligence (v0.5.0)
 - [ ] Integrar Google Calendar, Meet y Drive.
-- [ ] Recuperar transcripciones autorizadas.
+- [x] Recuperar transcripciones autorizadas. ([ADR-0018](decisions/0018-class-transcripts-from-drive.md): transcripción de Meet incluida en las grabaciones compartidas.)
 - [ ] Generar resúmenes y extraer tareas y fechas.
 - [ ] Sistema de notas de estudio enlazadas en Obsidian (no simples resúmenes).
 - [ ] Base de conocimiento y planificación por curso.

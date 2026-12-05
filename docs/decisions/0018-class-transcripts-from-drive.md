@@ -63,7 +63,7 @@ Si una grabación no tiene transcripción, el comando lo indica. La transcripci�
    - MP4 real con y sin subtítulos (si hay ffmpeg);
    - el video se borra.
 2. Real: `classes list` y `classes fetch` con una clase de SO2. 111 min y 9667 palabras guardadas, video borrado, sin nombres.
-3. Primeras notas reales de una clase: pendiente.
+3. Primeras notas reales de una clase: 41 citas encontradas y 0 no encontradas (evidencia 0011).
 
 ## Referencias
 

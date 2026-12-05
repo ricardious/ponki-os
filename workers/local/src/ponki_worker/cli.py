@@ -91,6 +91,15 @@ from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.classes.drive import Rclone
+from ponki_worker.classes.live import (
+    DEFAULT_PORT,
+    LiveClass,
+    LiveReporter,
+    Receiver,
+    follow,
+    load_token,
+)
+from ponki_worker.classes.live import save as save_live
 from ponki_worker.classes.transcript import (
     ClassStore,
     Transcript,
@@ -1379,6 +1388,110 @@ def classes_fetch(
     words = sum(len(c.text.split()) for c in transcript.cues)
     minutes = max(c.end for c in transcript.cues) // 60
     console.print(f"{transcript.title}: {minutes} min, {words} words.", markup=False)
+
+
+@classes_app.command("token")
+def classes_token(ctx: typer.Context) -> None:
+    """Show the token to paste in the extension's options (made on first use)."""
+    try:
+        token = load_token(_state(ctx).agent_paths().config_dir, create=True)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print(token, markup=False, highlight=False)
+
+
+@classes_app.command("live")
+def classes_live(
+    ctx: typer.Context,
+    title: Annotated[str, typer.Option(help="Course name for the messages, e.g. 'SO2'.")],
+    every: Annotated[int, typer.Option(min=3, max=60, help="Minutes between summaries.")] = 10,
+    idle: Annotated[
+        int, typer.Option(min=2, max=120, help="Stop after N minutes without captions.")
+    ] = 15,
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = DEFAULT_PORT,
+    no_ai: Annotated[
+        bool, typer.Option("--no-ai", help="Only keyword alerts; nothing goes to a model.")
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the messages instead of Telegram.")
+    ] = False,
+) -> None:
+    """Follow a Meet class through its captions: alerts and summaries on Telegram (ADR-0019).
+
+    Needs the apps/meet-captions extension in your browser and CC turned on in Meet.
+    Stop with Ctrl+C: a final summary is sent and the anonymized transcript is kept.
+    """
+    state = _state(ctx)
+    paths = state.agent_paths()
+    try:
+        token = load_token(paths.config_dir, create=True)
+        sender = None if dry_run else _telegram(state).sender
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    adapter = next(a for a in adapters(paths) if a.name == AgentName.OPENCODE.value)
+
+    async def ask(prompt: str) -> AgentOutput:
+        if problem := (await agent_problems(paths))[adapter.name]:
+            raise ConfigurationError(f"{adapter.name}: {problem}")
+        return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=300)
+
+    async def send(text: str) -> None:
+        if sender is None:
+            console.print(Text(text), "")
+        else:
+            await sender.send(text, silent=is_quiet(utcnow()))
+
+    live = LiveClass()
+    reporter = LiveReporter(live, title, send, None if no_ai else ask, every_seconds=every * 60)
+    receiver = Receiver(live, token, port)
+    started = datetime.now().astimezone()
+
+    async def main() -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+        seen = [0]
+
+        def tick() -> None:
+            if receiver.received and not seen[0]:
+                console.print("Captions are arriving.", markup=False)
+            seen[0] = receiver.received
+
+        def error(message: str) -> None:
+            err_console.print(f"! {message}", markup=False, highlight=False)
+
+        await follow(
+            reporter,
+            receiver,
+            idle_seconds=idle * 60,
+            stop=stop,
+            on_tick=tick,
+            on_error=error,
+        )
+        console.print("Class over: writing the final summary…", markup=False)
+        try:
+            await reporter.final()
+        except (PonkiError, HandlerFailedError) as exc:
+            error(f"final summary failed: {exc}")
+
+    console.print(
+        f"Listening on 127.0.0.1:{port}. Turn on CC in Meet; the extension sends the captions.",
+        markup=False,
+    )
+    if not no_ai:
+        console.print(
+            f"Every {every} min the new text (anonymized) goes to {adapter.name}, "
+            "using your subscription.",
+            markup=False,
+        )
+    console.print("Ctrl+C ends the class.", markup=False)
+    _run(main)
+    transcript = save_live(ClassStore(paths.data_dir), live, title, started)
+    if transcript:
+        console.print(f"Kept {live.words} words, anonymized: {transcript.drive_id}.", markup=False)
+    else:
+        console.print("No captions arrived: is the extension set up and CC on?", markup=False)
 
 
 # ---------------------------------------------------------------- ponki bot ...

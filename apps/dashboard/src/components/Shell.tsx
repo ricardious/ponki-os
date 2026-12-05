@@ -44,6 +44,7 @@ interface ShellProps {
   onSelect: (section: NavSection) => void;
   apiOnline: boolean;
   dbOk: boolean;
+  bridgeOnline: boolean;
   pendingApprovals: number;
   onRefresh: () => void;
   refreshing: boolean;
@@ -70,6 +71,7 @@ export function Shell({
   onSelect,
   apiOnline,
   dbOk,
+  bridgeOnline,
   pendingApprovals,
   onRefresh,
   refreshing,
@@ -221,6 +223,17 @@ export function Shell({
             </div>
 
             <div className="flex items-center gap-3">
+              <div className="hidden items-center gap-2 rounded-md border border-[#232744] bg-[#0F1121] px-2.5 py-1 text-xs md:flex">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    bridgeOnline ? "bg-[#38BDF8]" : "bg-slate-600"
+                  }`}
+                />
+                <span className="text-slate-300">
+                  {bridgeOnline ? "Puente PC activo" : "Solo plano cloud"}
+                </span>
+              </div>
+
               <div className="hidden items-center gap-2 rounded-md border border-[#232744] bg-[#0F1121] px-2.5 py-1 text-xs sm:flex">
                 <span
                   className={`h-2 w-2 rounded-full ${

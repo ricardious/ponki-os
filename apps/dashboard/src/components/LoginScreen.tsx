@@ -40,6 +40,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
         apiUrl: cleanedUrl,
         token: cleanedToken,
         localBridgeUrl: DEFAULT_BRIDGE_URL,
+        localBridgeToken: "",
       });
     } catch (err) {
       if (err instanceof ApiClientError) {

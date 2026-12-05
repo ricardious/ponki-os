@@ -19,9 +19,36 @@ ENV_TOKEN_PEPPER = "PONKI_TOKEN_PEPPER"  # noqa: S105 - variable name, not a sec
 ENV_ADMIN_TOKEN_HASH = "PONKI_ADMIN_TOKEN_HASH"  # noqa: S105 - variable name, not a secret
 ENV_ADMIN_USER_ID = "PONKI_ADMIN_USER_ID"
 ENV_ENABLE_DOCS = "PONKI_ENABLE_DOCS"
+ENV_CORS_ORIGINS = "PONKI_CORS_ORIGINS"
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _TRUE = {"1", "true", "yes", "on"}
+_ORIGIN_RE = re.compile(
+    r"^(?:https://[A-Za-z0-9.-]+(?::\d{1,5})?|http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?)$"
+)
+
+
+def parse_cors_origins(value: object) -> tuple[str, ...]:
+    """Parse comma-separated exact CORS origins (never '*'). Invalid items fail closed."""
+    if not isinstance(value, str) or not value.strip():
+        return ()
+    origins: list[str] = []
+    for raw in value.split(","):
+        origin = raw.strip().rstrip("/")
+        if not origin:
+            continue
+        if not _ORIGIN_RE.fullmatch(origin):
+            raise ValueError(f"invalid CORS origin: {origin!r}")
+        if origin not in origins:
+            origins.append(origin)
+    return tuple(origins)
+
+
+def cors_origins_from_os() -> tuple[str, ...]:
+    try:
+        return parse_cors_origins(os.environ.get(ENV_CORS_ORIGINS))
+    except ValueError:
+        return ()
 
 
 class Settings(BaseModel):
@@ -32,6 +59,14 @@ class Settings(BaseModel):
     admin_user_id: UUID
     # Swagger/OpenAPI only for local development (ADR-0005). Never enable in Cloudflare.
     enable_docs: bool = False
+    cors_origins: tuple[str, ...] = ()
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors(cls, value: object) -> tuple[str, ...]:
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return parse_cors_origins(",".join(str(item) for item in value))
+        return parse_cors_origins(value)
 
     @field_validator("token_pepper")
     @classmethod
@@ -59,6 +94,7 @@ class Settings(BaseModel):
             admin_token_hash=get(ENV_ADMIN_TOKEN_HASH),
             admin_user_id=get(ENV_ADMIN_USER_ID),
             enable_docs=env_flag(get(ENV_ENABLE_DOCS)),
+            cors_origins=parse_cors_origins(get(ENV_CORS_ORIGINS)),
         )
 
     @classmethod

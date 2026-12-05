@@ -7,6 +7,7 @@ export interface AdminSession {
   apiUrl: string;
   token: string;
   localBridgeUrl: string;
+  localBridgeToken: string;
 }
 
 const STORAGE_KEY = "ponki.dashboard.session.v1";
@@ -29,6 +30,8 @@ export function loadSession(): AdminSession | null {
         typeof parsed.localBridgeUrl === "string" && parsed.localBridgeUrl
           ? parsed.localBridgeUrl
           : DEFAULT_BRIDGE_URL,
+      localBridgeToken:
+        typeof parsed.localBridgeToken === "string" ? parsed.localBridgeToken : "",
     };
   } catch {
     return null;

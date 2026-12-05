@@ -58,9 +58,10 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
 
 - **Inicialización y plano de control web** (`apps/dashboard`, [ADR-0025](decisions/0025-hybrid-dashboard.md)):
   - React 19, TypeScript estricto, Vite, Tailwind CSS v4 (dark mode violeta/azul eléctrico responsive) y TanStack Query v5;
-  - autenticación con token admin en `sessionStorage`, cliente HTTP tipado contra `packages/contracts`;
-  - vistas en vivo: Overview, Aprobaciones (con artefactos y `result_sha256`), Agentes/Trabajos (crear, inspeccionar, cancelar), Workers (estado y registro), Actividad y Ajustes;
-  - secciones académicas (Cursos, Tareas, Calendario, Conocimiento, Integraciones) muestran estado honesto sin datos simulados, a la espera del puente local `ponki dashboard` (Entrega 2).
+  - autenticación con token admin en `sessionStorage`, cliente HTTP tipado contra `packages/contracts`, CORS explícito por lista permitida en `apps/api` (`PONKI_CORS_ORIGINS`);
+  - vistas en vivo del plano cloud: Overview, Aprobaciones (con artefactos y `result_sha256`), Agentes/Trabajos (crear, inspeccionar, cancelar), Workers (estado y registro), Actividad y Ajustes;
+  - **puente local de solo lectura** (`ponki dashboard serve` y `ponki dashboard token` en `127.0.0.1:8766`, stdlib `asyncio` sin dependencias nuevas, validación de `Host`, `Origin` y token `0600`) conectando en vivo Cursos, Tareas deduplicadas, Calendario + Plan semanal, Conocimiento en Obsidian e Integraciones locales.
+  - **Pendiente de validar en real con tu PC y desplegar `apps/dashboard` en Cloudflare Pages (configurado en `public/_redirects` y `public/_headers`).**
 
 ## Pendientes
 
@@ -77,9 +78,9 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
 
 ### Desarrollo (en orden sugerido)
 
-1. Fase 6 (Entrega 2) — puente local de solo lectura (`ponki dashboard` en `127.0.0.1`) y conexión en vivo de Cursos, Tareas, Calendario, Conocimiento e Integraciones en `apps/dashboard` (ADR-0025).
+1. Validar `apps/dashboard` + `ponki dashboard serve` en tu PC, aceptar o ajustar ADR-0025 y desplegar el frontend estático en Cloudflare Pages (con `PONKI_CORS_ORIGINS` en `apps/api`).
 2. **Aplazado por el propietario:** cliente OAuth propio para Drive. rclone retira su `client_id` compartido durante 2026 (ADR-0018).
-3. Fase 7 (producción), según el roadmap.
+3. Fase 7 (producción: revisión de seguridad, cuotas, respaldos y release v1.0.0), con autorización del propietario.
 
 ### Del propietario (seguridad y operación)
 

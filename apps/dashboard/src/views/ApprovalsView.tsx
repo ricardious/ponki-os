@@ -6,16 +6,18 @@ import { ApiClientError, type PonkiApiClient } from "../api/client";
 import type { JobView } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
 import { JOB_TYPE_LABEL, formatBytes, formatDateTime, jobPreview } from "../lib/format";
+import { Pane } from "../components/Pane";
 
 interface ApprovalsViewProps {
   client: PonkiApiClient;
   jobs: JobView[];
+  initialSelectedId?: string | null;
 }
 
-export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
+export function ApprovalsView({ client, jobs, initialSelectedId = null }: ApprovalsViewProps) {
   const queryClient = useQueryClient();
   const waiting = jobs.filter((job) => job.status === "WAITING_APPROVAL");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [note, setNote] = useState("");
   const [feedback, setFeedback] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
@@ -77,8 +79,8 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
             {feedback.text}
           </div>
         )}
-        <div className="rounded-xl border border-[#232744] bg-[#0F1121] p-8">
-          <h2 className="text-base font-semibold text-white">Sin aprobaciones pendientes</h2>
+        <div className="border border-line-strong/70 p-8">
+          <h2 className="text-base font-semibold text-fg">Sin aprobaciones pendientes</h2>
           <p className="mt-2 max-w-xl text-sm text-slate-400">
             Cuando un agente termine un trabajo con revisión requerida, aparecerá aquí con su
             resumen, sus artefactos y el hash SHA-256 exacto antes de aceptar o rechazar.
@@ -110,14 +112,9 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[0.85fr_1.35fr]">
-        <section className="rounded-xl border border-[#232744] bg-[#0F1121]">
-          <div className="border-b border-[#232744] px-4 py-3">
-            <h2 className="text-sm font-semibold text-white">
-              Pendientes ({waiting.length})
-            </h2>
-          </div>
-          <ul className="divide-y divide-[#232744]">
+      <div className="grid gap-6 lg:grid-cols-[0.85fr_1.35fr] lg:items-start [&>*]:min-w-0">
+        <Pane title="pendientes" meta={`[${waiting.length}]`} tone="accent" bodyClassName="pb-2">
+          <ul>
             {waiting.map((job) => {
               const isSelected = selected?.id === job.id;
               return (
@@ -129,11 +126,11 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
                       setFeedback(null);
                     }}
                     className={`w-full px-4 py-3.5 text-left transition-colors ${
-                      isSelected ? "bg-[#8B5CF6]/15" : "hover:bg-[#171A30]"
+                      isSelected ? "bg-accent/[0.09]" : "hover:bg-raised"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#C4B5FD]">
+                      <span className="text-xs font-medium text-accent-soft">
                         {JOB_TYPE_LABEL[job.type]}
                       </span>
                       <span className="font-mono text-xs text-slate-500">
@@ -149,14 +146,14 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
               );
             })}
           </ul>
-        </section>
+        </Pane>
 
         {selected && (
-          <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-6 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#232744] pb-4">
+          <Pane title="revisión" bodyClassName="space-y-5 px-6 pb-6">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h2 className="text-lg font-semibold text-white">
+                  <h2 className="text-lg font-semibold text-fg">
                     {JOB_TYPE_LABEL[selected.type]}
                   </h2>
                   <StatusBadge status={selected.status} />
@@ -164,9 +161,9 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
                 <p className="mt-1 font-mono text-xs text-slate-400">ID: {selected.id}</p>
               </div>
               {selected.result_sha256 && (
-                <div className="rounded-md border border-[#232744] bg-[#070812] px-2.5 py-1.5 text-right">
+                <div className="rounded-md border border-line bg-sunken px-2.5 py-1.5 text-right">
                   <p className="text-[11px] text-slate-400">SHA-256 del resultado</p>
-                  <p className="font-mono text-xs text-[#38BDF8]">
+                  <p className="font-mono text-xs text-live">
                     {selected.result_sha256.slice(0, 16)}
                   </p>
                 </div>
@@ -175,7 +172,7 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
 
             <div>
               <h3 className="text-xs font-medium text-slate-400">Prompt enviado</h3>
-              <p className="mt-1.5 whitespace-pre-wrap rounded-lg border border-[#232744] bg-[#070812] p-3.5 text-sm text-slate-200">
+              <p className="mt-1.5 whitespace-pre-wrap border border-line bg-sunken/70 p-3.5 text-sm text-slate-200">
                 {jobPreview(selected)}
               </p>
             </div>
@@ -184,20 +181,20 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
               <h3 className="text-xs font-medium text-slate-400">
                 Resultado del agente (dato no confiable)
               </h3>
-              <pre className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-[#232744] bg-[#070812] p-3.5 font-sans text-sm leading-relaxed text-slate-100">
+              <pre className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap border border-line bg-sunken/70 p-3.5 font-sans text-sm leading-relaxed text-slate-100">
                 {summary}
               </pre>
             </div>
 
             <div>
               <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
-                <FileCode2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <FileCode2 className="h-3.5 w-3.5 text-live" />
                 Artefactos locales (archivos permanecen en tu PC)
               </div>
               {artifactsQuery.isLoading ? (
                 <p className="mt-2 text-xs text-slate-400">Cargando artefactos...</p>
               ) : artifactsQuery.data && artifactsQuery.data.items.length > 0 ? (
-                <ul className="mt-2 divide-y divide-[#232744] rounded-lg border border-[#232744] bg-[#070812] text-xs">
+                <ul className="mt-2 divide-y divide-line/80 border border-line bg-sunken/70 text-xs">
                   {artifactsQuery.data.items.map((art) => (
                     <li
                       key={art.id}
@@ -215,9 +212,9 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
               )}
             </div>
 
-            <div className="border-t border-[#232744] pt-4 space-y-4">
-              <div className="flex items-start gap-2 rounded-lg border border-[#8B5CF6]/25 bg-[#8B5CF6]/8 px-3 py-2 text-xs text-slate-300">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#C4B5FD]" />
+            <div className="border-t border-line pt-4 space-y-4">
+              <div className="flex items-start gap-2 rounded-lg border border-accent/25 bg-accent/8 px-3 py-2 text-xs text-slate-300">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-accent-soft" />
                 <span>
                   Aprobar acepta esta versión exacta ligada al hash SHA-256; nunca ejecuta entregas
                   en UEDi ni acciones externas.
@@ -235,7 +232,7 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Motivo o comentario breve"
-                  className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-[#38BDF8] focus:outline-none"
+                  className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 text-sm text-fg placeholder:text-slate-500 focus:border-live focus:outline-none"
                 />
               </div>
 
@@ -246,7 +243,7 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
                   onClick={() =>
                     decideMutation.mutate({ job: selected, approve: true, noteText: note })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-500 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-fg transition-colors hover:bg-emerald-500 disabled:opacity-60"
                 >
                   <Check className="h-4 w-4" />
                   Aprobar resultado
@@ -264,7 +261,7 @@ export function ApprovalsView({ client, jobs }: ApprovalsViewProps) {
                 </button>
               </div>
             </div>
-          </section>
+          </Pane>
         )}
       </div>
     </div>

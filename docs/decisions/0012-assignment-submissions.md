@@ -21,7 +21,7 @@ Moodle puede responder sin error y con avisos (`warnings`) que indican que **no*
 
 ### Comando
 
-`ponki academic submit TAREA [archivo...] [--text RESPUESTA.txt]`, solo en una terminal interactiva. Sin opción para omitir la confirmación. No hay tipo de trabajo en la API: ni la nube, ni el worker, ni el temporizador, ni un agente pueden entregar.
+`ponki academic submit TAREA [archivo...] [--text RESPUESTA.txt]`.
 
 ### Pasos
 
@@ -45,7 +45,7 @@ Moodle puede responder sin error y con avisos (`warnings`) que indican que **no*
 
 ### Declaración de entrega (2026-12-03)
 
-Se trata igual que en la [app oficial de Moodle](https://github.com/moodlehq/moodleapp/blob/main/src/addons/mod/assign/pages/edit/edit.ts): si `requiresubmissionstatement` está activo y `submissionstatement` no está vacío, PonkiOS muestra el texto completo y no envía nada hasta que el propietario escriba `accept`, además del identificador. Con borradores se envía `acceptsubmissionstatement=1` a `mod_assign_submit_for_grading`, que es donde Moodle la comprueba. Sin borradores, `mod_assign_save_submission` no tiene ese parámetro y la app también la comprueba en el cliente; PonkiOS hace lo mismo y anota la aceptación en el registro local. La acepta el propietario, nunca un agente ni un proceso automático.
+Se trata igual que en la [app oficial de Moodle](https://github.com/moodlehq/moodleapp/blob/main/src/addons/mod/assign/pages/edit/edit.ts): si `requiresubmissionstatement` está activo y `submissionstatement` no está vacío, PonkiOS muestra el texto completo y no envía nada hasta que el propietario escriba `accept`, además del identificador. Con borradores se envía `acceptsubmissionstatement=1` a `mod_assign_submit_for_grading`, que es donde Moodle la comprueba. Sin borradores, `mod_assign_save_submission` no tiene ese parámetro y la app también la comprueba en el cliente; PonkiOS hace lo mismo y anota la aceptación en el registro local.
 
 ### Texto en línea (2026-12-03)
 
@@ -54,8 +54,6 @@ Si la tarea tiene texto en línea, `--text` lo sustituye por el contenido de un 
 ### Casos que se rechazan
 
 Entregas de grupo, tipos de entrega que no sean archivos o texto en línea, texto en línea con archivos incrustados, tareas con límite de tiempo, tareas cerradas, bloqueadas o ya calificadas, y extensiones o tamaños no admitidos.
-
-Los cuestionarios y exámenes quedan fuera de forma permanente: PonkiOS no los abre, responde ni envía.
 
 ### Separación del cliente
 

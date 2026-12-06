@@ -1117,7 +1117,7 @@ def academic_submit(
         typer.Option("--text", help="UTF-8 file for the online text (replaces the current one)."),
     ] = None,
 ) -> None:
-    """Submit files to an assignment, once, after you confirm. Quizzes are never touched."""
+    """Submit files to an assignment, once you confirm."""
     state = _state(ctx)
     sessions = _academic_stores(state)[0]
     journal = Journal(state.agent_paths().data_dir)

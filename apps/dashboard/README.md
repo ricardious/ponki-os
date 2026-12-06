@@ -21,7 +21,13 @@ Abre `http://127.0.0.1:5173`, deja `/api-proxy` como URL de la API e introduce t
 
 El dashboard está desplegado en `https://ponki-dashboard.pages.dev` (sin archivo `_redirects`, ya que Cloudflare Pages sirve `/index.html` automáticamente para rutas SPA; las cabeceras de seguridad viven en `public/_headers`).
 
-1. Compilar y desplegar desde `apps/dashboard`:
+1. **Despliegue automático:** cada push a `main` que modifique `apps/dashboard/` (o el propio workflow) ejecuta [`.github/workflows/dashboard-deploy.yml`](../../.github/workflows/dashboard-deploy.yml): `npm ci`, typecheck, pruebas, build y `wrangler pages deploy dist --branch main`. También se puede lanzar a mano desde *Actions → Dashboard deploy → Run workflow*. Los cambios fuera de esa carpeta no despliegan.
+
+   Requiere dos secretos del repositorio (los configura el propietario):
+   - `CLOUDFLARE_API_TOKEN`: token de API de Cloudflare con un único permiso, **Account → Cloudflare Pages → Edit**, limitado a esta cuenta.
+   - `CLOUDFLARE_ACCOUNT_ID`: ID de la cuenta (`wrangler whoami`).
+
+   Despliegue manual de respaldo, desde `apps/dashboard`:
    ```bash
    npm run build
    wrangler pages deploy dist --project-name ponki-dashboard --branch main

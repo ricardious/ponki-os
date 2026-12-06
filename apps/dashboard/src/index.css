@@ -1,22 +1,107 @@
 @import "tailwindcss";
 
+/*
+ * PonkiOS "phosphor terminal" identity (red).
+ * Warm graphite surfaces, red phosphor as the brand/attention colour,
+ * CRT green reserved for things that are live right now.
+ */
 @theme {
-  --color-canvas: #070812;
-  --color-surface: #0f1121;
-  --color-elevated: #171a30;
-  --color-hairline: #232744;
-  --color-violet-accent: #8b5cf6;
-  --color-electric: #38bdf8;
-  --color-electric-deep: #2563eb;
-  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  /* Surfaces: warm graphite, lifted in small steps. */
+  --color-ink: #15120e;
+  --color-sunken: #100d0a;
+  --color-panel: #1c1813;
+  --color-raised: #26211a;
+  --color-line: #322b21;
+  --color-line-strong: #4a3f30;
+
+  /* Text: bone white and aged-paper greys. */
+  --color-fg: #f2e6d0;
+  --color-muted: #b0a189;
+  --color-faint: #7a6e5d;
+
+  /* Red phosphor: brand, primary actions, "your turn". */
+  --color-accent: #ff3b3b;
+  --color-accent-strong: #ff5c5c;
+  --color-accent-soft: #ff8a80;
+
+  /* CRT green: live signals only (online, running). */
+  --color-live: #7cff9b;
+  --color-live-soft: #b0ffc2;
+
+  /* Remap Tailwind neutrals and state colours into the same warm family. */
+  --color-slate-100: #f2e6d0;
+  --color-slate-200: #e0d3bb;
+  --color-slate-300: #c9baa0;
+  --color-slate-400: #b0a189;
+  --color-slate-500: #7a6e5d;
+  --color-slate-600: #51483b;
+  --color-emerald-200: #d3f0c4;
+  --color-emerald-300: #b4e3a0;
+  --color-emerald-400: #94d67c;
+  --color-emerald-500: #74c25b;
+  --color-emerald-600: #4f9a3c;
+  /* Warnings share the red brand family; errors move to magenta. */
+  --color-amber-200: #ffc2bd;
+  --color-amber-300: #ff8a80;
+  --color-amber-400: #ff3b3b;
+  --color-rose-200: #ffc0e0;
+  --color-rose-300: #ff8cc6;
+  --color-rose-400: #ff65b3;
+  --color-rose-500: #ff4fa3;
+
+  --font-display: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Terminal-tight corners. */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 5px;
+
+  --animate-pulse-live: pulse-live 2.4s ease-in-out infinite;
+  --animate-cursor: cursor-blink 1.1s steps(1, end) infinite;
+
+  @keyframes pulse-live {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 color-mix(in oklab, currentColor 55%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 6px 2px color-mix(in oklab, currentColor 0%, transparent);
+    }
+  }
+
+  @keyframes cursor-blink {
+    0%,
+    50% {
+      opacity: 1;
+    }
+    50.01%,
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
+@utility glow {
+  text-shadow: 0 0 14px color-mix(in oklab, currentColor 38%, transparent);
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-ink);
+    /* Faint scanlines: texture, not noise. */
+    background-image: repeating-linear-gradient(
+      to bottom,
+      rgb(255 110 100 / 0.02) 0 1px,
+      transparent 1px 3px
+    );
   }
 
   h1,
@@ -33,8 +118,18 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-electric);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+  }
+
+  input[type="checkbox"] {
+    accent-color: var(--color-accent);
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: var(--color-accent);
   }
 }
 

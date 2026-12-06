@@ -74,6 +74,7 @@ function AuthenticatedDashboard({
   onSignOut,
 }: AuthenticatedProps) {
   const queryClient = useQueryClient();
+  const [focusApprovalId, setFocusApprovalId] = useState<string | null>(null);
   const client = useMemo(
     () => createApiClient(session.apiUrl, session.token),
     [session.apiUrl, session.token],
@@ -131,7 +132,7 @@ function AuthenticatedDashboard({
   const calendarQuery = useQuery({
     queryKey: ["local", "calendar", session.localBridgeUrl],
     queryFn: () => bridge!.calendar(),
-    enabled: bridgeOnline && section === "calendar",
+    enabled: bridgeOnline && (section === "calendar" || section === "overview"),
   });
 
   const knowledgeQuery = useQuery({
@@ -192,35 +193,35 @@ function AuthenticatedDashboard({
       return coursesQuery.data ? (
         <CoursesView data={coursesQuery.data} />
       ) : (
-        <p className="text-sm text-slate-400">Cargando cursos locales...</p>
+        <p className="text-sm text-muted">Cargando cursos locales...</p>
       );
     }
     if (section === "tasks") {
       return tasksQuery.data ? (
         <TasksView data={tasksQuery.data} />
       ) : (
-        <p className="text-sm text-slate-400">Cargando tareas locales...</p>
+        <p className="text-sm text-muted">Cargando tareas locales...</p>
       );
     }
     if (section === "calendar") {
       return calendarQuery.data ? (
         <CalendarView data={calendarQuery.data} />
       ) : (
-        <p className="text-sm text-slate-400">Cargando calendario y plan semanal...</p>
+        <p className="text-sm text-muted">Cargando calendario y plan semanal...</p>
       );
     }
     if (section === "knowledge") {
       return knowledgeQuery.data ? (
         <KnowledgeView data={knowledgeQuery.data} />
       ) : (
-        <p className="text-sm text-slate-400">Cargando base de conocimiento...</p>
+        <p className="text-sm text-muted">Cargando base de conocimiento...</p>
       );
     }
     if (section === "integrations") {
       return integrationsQuery.data ? (
         <IntegrationsView data={integrationsQuery.data} />
       ) : (
-        <p className="text-sm text-slate-400">Cargando estado de integraciones...</p>
+        <p className="text-sm text-muted">Cargando estado de integraciones...</p>
       );
     }
     return null;
@@ -252,10 +253,23 @@ function AuthenticatedDashboard({
           jobs={jobs}
           loading={statusQuery.isLoading}
           error={errorMessage}
+          bridgeOnline={bridgeOnline}
+          upcoming={calendarQuery.data?.events ?? null}
           onNavigate={onSelect}
+          onOpenApproval={(jobId) => {
+            setFocusApprovalId(jobId);
+            onSelect("approvals");
+          }}
         />
       )}
-      {section === "approvals" && <ApprovalsView client={client} jobs={jobs} />}
+      {section === "approvals" && (
+        <ApprovalsView
+          key={focusApprovalId ?? "default"}
+          client={client}
+          jobs={jobs}
+          initialSelectedId={focusApprovalId}
+        />
+      )}
       {section === "agents" && <AgentsView client={client} jobs={jobs} />}
       {section === "workers" && <WorkersView client={client} workers={workers} />}
       {section === "activity" && <ActivityView jobs={jobs} />}

@@ -10,8 +10,8 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
 
   if (data.courses.length === 0) {
     return (
-      <div className="rounded-xl border border-[#232744] bg-[#0F1121] p-8 space-y-2">
-        <h2 className="text-base font-semibold text-white">Sin notas en la bóveda todavía</h2>
+      <div className="border border-line-strong/70 p-8 space-y-2">
+        <h2 className="text-base font-semibold text-fg">Sin notas en la bóveda todavía</h2>
         <p className="text-sm text-slate-400">
           Bóveda configurada: <code className="text-slate-200">{data.vault}</code>. Genera tus
           primeras notas con <code className="text-slate-200">uv run ponki notes build</code> o{" "}
@@ -39,8 +39,8 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
                 onClick={() => setSelectedCourseId(item.course_id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
-                    ? "bg-[#8B5CF6]/20 text-white ring-1 ring-inset ring-[#8B5CF6]/50"
-                    : "bg-[#0F1121] text-slate-400 hover:bg-[#171A30] hover:text-slate-200"
+                    ? "bg-accent/[0.09] text-fg ring-1 ring-inset ring-accent/50"
+                    : "bg-panel text-slate-400 hover:bg-raised hover:text-slate-200"
                 }`}
               >
                 {item.prefix}: {item.course_name}
@@ -51,12 +51,12 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
         <p className="font-mono text-xs text-slate-500">{data.vault}</p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.35fr_0.85fr]">
-        <section className="rounded-xl border border-[#232744] bg-[#0F1121]">
-          <div className="flex items-center justify-between border-b border-[#232744] px-5 py-3.5">
+      <div className="grid gap-6 lg:grid-cols-[1.35fr_0.85fr] lg:items-start [&>*]:min-w-0">
+        <section className="border border-line-strong/70">
+          <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
             <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-[#38BDF8]" />
-              <h2 className="text-base font-semibold text-white">
+              <BookOpen className="h-4 w-4 text-live" />
+              <h2 className="text-base font-semibold text-fg">
                 Conceptos en orden de estudio ({course.concepts.length})
               </h2>
             </div>
@@ -65,13 +65,13 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
             </span>
           </div>
 
-          <ol className="divide-y divide-[#232744]">
+          <ol className="divide-y divide-line/80">
             {course.concepts.map((concept, index) => (
               <li key={concept.title} className="px-5 py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <span className="font-mono text-xs text-slate-500">{index + 1}.</span>
-                    <span className="text-sm font-medium text-white">{concept.name}</span>
+                    <span className="text-sm font-medium text-fg">{concept.name}</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-xs">
                     {concept.verificacion === "sin-verificar" && (
@@ -83,7 +83,7 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
                       className={`rounded border px-1.5 py-0.5 ${
                         concept.estado === "revisada" || concept.estado === "propia"
                           ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
-                          : "border-[#232744] bg-[#070812] text-slate-400"
+                          : "border-line bg-sunken text-slate-400"
                       }`}
                     >
                       {concept.estado}
@@ -111,10 +111,10 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
         </section>
 
         <div className="space-y-6">
-          <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-5 space-y-3">
+          <section className="border border-line-strong/70 p-5 space-y-3">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-300" />
-              <h2 className="text-base font-semibold text-white">Qué falta repasar</h2>
+              <h2 className="text-base font-semibold text-fg">Qué falta repasar</h2>
             </div>
 
             {!course.gaps.needs_attention ? (
@@ -151,15 +151,15 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
               </ul>
             )}
 
-            <p className="border-t border-[#232744] pt-3 text-xs text-slate-500">
+            <p className="border-t border-line pt-3 text-xs text-slate-500">
               {course.gaps.exercises_count} ejercicios / {course.gaps.questions_count} preguntas
             </p>
           </section>
 
-          <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-5 space-y-3">
+          <section className="border border-line-strong/70 p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-[#8B5CF6]" />
-              <h2 className="text-base font-semibold text-white">
+              <FileText className="h-4 w-4 text-accent" />
+              <h2 className="text-base font-semibold text-fg">
                 Fuentes ({course.sources.length})
               </h2>
             </div>

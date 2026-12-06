@@ -163,7 +163,7 @@ Usar APIs oficiales y permisos mínimos. Recuperar grabaciones/transcripciones a
 
 ## 14. Dashboard (fase 6)
 
-React, TypeScript, Vite, Tailwind y TanStack Query. Dark mode, violeta y azul eléctrico, diseño responsive. Overview, cursos, tareas, calendario, agentes, workers, integraciones, conocimiento, aprobaciones, actividad y ajustes. No mostrar datos simulados como reales.
+React, TypeScript, Vite, Tailwind y TanStack Query. Dark mode con identidad «terminal fósforo» (grafito cálido, rojo y verde CRT), diseño responsive. Overview, cursos, tareas, calendario, agentes, workers, integraciones, conocimiento, aprobaciones, actividad y ajustes. No mostrar datos simulados como reales.
 
 ## 15. Seguridad y operaciones
 

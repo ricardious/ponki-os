@@ -33,8 +33,8 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
               onClick={() => setFilter(id)}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 filter === id
-                  ? "bg-[#8B5CF6]/20 text-white ring-1 ring-inset ring-[#8B5CF6]/50"
-                  : "bg-[#0F1121] text-slate-400 hover:bg-[#171A30] hover:text-slate-200"
+                  ? "bg-accent/[0.09] text-fg ring-1 ring-inset ring-accent/50"
+                  : "bg-panel text-slate-400 hover:bg-raised hover:text-slate-200"
               }`}
             >
               {label}
@@ -49,12 +49,12 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
         )}
       </div>
 
-      <section className="overflow-x-auto rounded-xl border border-[#232744] bg-[#0F1121]">
+      <section className="overflow-x-auto border border-line-strong/70">
         {visible.length === 0 ? (
           <p className="p-6 text-sm text-slate-400">No hay tareas en este filtro.</p>
         ) : (
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#232744] text-xs text-slate-400">
+            <thead className="border-b border-line text-xs text-slate-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Entrega</th>
                 <th className="px-4 py-3 font-medium">Curso</th>
@@ -63,9 +63,9 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
                 <th className="px-4 py-3 font-medium">Estado</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#232744]">
+            <tbody className="divide-y divide-line/80">
               {visible.map((task) => (
-                <tr key={task.id} className="hover:bg-[#171A30]/50">
+                <tr key={task.id} className="hover:bg-raised/50">
                   <td className="whitespace-nowrap px-4 py-3 text-xs">
                     <span className={task.overdue ? "font-medium text-rose-300" : "text-slate-200"}>
                       {formatDateTime(task.due)}
@@ -74,7 +74,7 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-300">{task.course}</td>
                   <td className="px-4 py-3">
-                    <p className="font-medium text-white">{task.title}</p>
+                    <p className="font-medium text-fg">{task.title}</p>
                     {task.quote && (
                       <p className="mt-0.5 text-xs text-slate-400">«{task.quote}»</p>
                     )}
@@ -83,8 +83,8 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
                     <span
                       className={`rounded-md border px-2 py-0.5 text-xs ${
                         task.source === "Clase"
-                          ? "border-[#8B5CF6]/40 bg-[#8B5CF6]/15 text-[#C4B5FD]"
-                          : "border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#7DD3FC]"
+                          ? "border-accent/40 bg-accent/[0.09] text-accent-soft"
+                          : "border-live/30 bg-live/10 text-live-soft"
                       }`}
                     >
                       {task.source}

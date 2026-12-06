@@ -53,8 +53,8 @@ export function SettingsView({
 
   return (
     <div className="max-w-2xl space-y-6">
-      <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-6 space-y-4">
-        <h2 className="text-base font-semibold text-white">Conexión al plano de control</h2>
+      <section className="border border-line-strong/70 p-6 space-y-4">
+        <h2 className="text-base font-semibold text-fg">Conexión al plano de control</h2>
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-xs text-slate-400">URL de la API</dt>
@@ -79,7 +79,7 @@ export function SettingsView({
             </dd>
           </div>
         </dl>
-        <div className="border-t border-[#232744] pt-4">
+        <div className="border-t border-line pt-4">
           <button
             type="button"
             onClick={onSignOut}
@@ -92,11 +92,11 @@ export function SettingsView({
 
       <form
         onSubmit={handleSave}
-        className="rounded-xl border border-[#232744] bg-[#0F1121] p-6 space-y-4"
+        className="border border-line-strong/70 p-6 space-y-4"
       >
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-white">
+            <h2 className="text-base font-semibold text-fg">
               Puente académico local (ADR-0025)
             </h2>
             <p className="mt-1 text-xs text-slate-400">
@@ -107,7 +107,7 @@ export function SettingsView({
             className={`rounded-md border px-2 py-0.5 text-xs ${
               bridgeOnline
                 ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
-                : "border-[#232744] bg-[#070812] text-slate-400"
+                : "border-line bg-sunken text-slate-400"
             }`}
           >
             {bridgeOnline ? "Conectado" : "Desconectado"}
@@ -124,7 +124,7 @@ export function SettingsView({
               type="text"
               value={bridgeUrl}
               onChange={(e) => setBridgeUrl(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 font-mono text-sm text-white focus:border-[#38BDF8] focus:outline-none"
+              className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 font-mono text-sm text-fg focus:border-live focus:outline-none"
             />
           </div>
           <div>
@@ -138,7 +138,7 @@ export function SettingsView({
               onChange={(e) => setBridgeToken(e.target.value)}
               autoComplete="off"
               placeholder="Déjalo vacío para desconectar"
-              className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 font-mono text-sm text-white focus:border-[#8B5CF6] focus:outline-none"
+              className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 font-mono text-sm text-fg focus:border-accent focus:outline-none"
             />
           </div>
         </div>
@@ -157,7 +157,7 @@ export function SettingsView({
         <button
           type="submit"
           disabled={testing}
-          className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-60"
+          className="rounded-lg bg-accent px-4 py-2 text-xs text-ink font-semibold hover:bg-accent-strong disabled:opacity-60"
         >
           {testing ? "Verificando..." : "Guardar y verificar puente"}
         </button>

@@ -1,21 +1,7 @@
-import { type ReactNode, useState } from "react";
-import {
-  Activity,
-  BookOpen,
-  Bot,
-  CalendarDays,
-  CheckCircle2,
-  Cpu,
-  GraduationCap,
-  LayoutDashboard,
-  ListTodo,
-  LogOut,
-  Menu,
-  Plug,
-  RefreshCw,
-  Settings,
-  X,
-} from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { LogOut, RefreshCw, Settings } from "lucide-react";
+
+import { CommandPalette, type PaletteCommand } from "./CommandPalette";
 
 export type NavSection =
   | "overview"
@@ -30,14 +16,33 @@ export type NavSection =
   | "integrations"
   | "settings";
 
-interface NavItem {
+interface WindowDef {
   id: NavSection;
+  /** Accessible, human name (also used by the command palette). */
   label: string;
-  icon: typeof LayoutDashboard;
-  group: "control" | "academic" | "system";
-  badge?: number;
+  /** Short tmux-style window name. */
+  short: string;
   localOnly?: boolean;
 }
+
+/** Windows 0-9 map to the number keys; settings lives on its own key. */
+export const WINDOWS: WindowDef[] = [
+  { id: "overview", label: "Resumen", short: "resumen" },
+  { id: "approvals", label: "Aprobaciones", short: "aprobar" },
+  { id: "agents", label: "Agentes y trabajos", short: "agentes" },
+  { id: "workers", label: "Workers", short: "workers" },
+  { id: "activity", label: "Actividad", short: "actividad" },
+  { id: "courses", label: "Cursos", short: "cursos", localOnly: true },
+  { id: "tasks", label: "Tareas", short: "tareas", localOnly: true },
+  { id: "calendar", label: "Calendario", short: "calendario", localOnly: true },
+  { id: "knowledge", label: "Conocimiento", short: "notas", localOnly: true },
+  { id: "integrations", label: "Integraciones", short: "integra", localOnly: true },
+];
+
+export const SECTION_LABEL: Record<NavSection, string> = {
+  ...(Object.fromEntries(WINDOWS.map((w) => [w.id, w.label])) as Record<NavSection, string>),
+  settings: "Ajustes",
+};
 
 interface ShellProps {
   active: NavSection;
@@ -52,19 +57,11 @@ interface ShellProps {
   children: ReactNode;
 }
 
-const SECTION_TITLES: Record<NavSection, string> = {
-  overview: "Overview",
-  approvals: "Aprobaciones",
-  agents: "Agentes y trabajos",
-  workers: "Workers",
-  activity: "Actividad",
-  courses: "Cursos",
-  tasks: "Tareas",
-  calendar: "Calendario",
-  knowledge: "Conocimiento",
-  integrations: "Integraciones",
-  settings: "Ajustes",
-};
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
 
 export function Shell({
   active,
@@ -78,188 +75,263 @@ export function Shell({
   onSignOut,
   children,
 }: ShellProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [clock, setClock] = useState(() => new Date());
 
-  const items: NavItem[] = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard, group: "control" },
-    {
-      id: "approvals",
-      label: "Aprobaciones",
-      icon: CheckCircle2,
-      group: "control",
-      badge: pendingApprovals > 0 ? pendingApprovals : undefined,
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(new Date()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleKey = useCallback(
+    (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if (paletteOpen || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTypingTarget(event.target)) return;
+      if (event.key === ":") {
+        event.preventDefault();
+        setPaletteOpen(true);
+        return;
+      }
+      if (/^[0-9]$/.test(event.key)) {
+        const target = WINDOWS[Number(event.key)];
+        if (target) onSelect(target.id);
+        return;
+      }
+      if (event.key === ",") onSelect("settings");
     },
-    { id: "agents", label: "Agentes y trabajos", icon: Bot, group: "control" },
-    { id: "workers", label: "Workers", icon: Cpu, group: "control" },
-    { id: "activity", label: "Actividad", icon: Activity, group: "control" },
-    { id: "courses", label: "Cursos", icon: GraduationCap, group: "academic", localOnly: true },
-    { id: "tasks", label: "Tareas", icon: ListTodo, group: "academic", localOnly: true },
-    { id: "calendar", label: "Calendario", icon: CalendarDays, group: "academic", localOnly: true },
-    { id: "knowledge", label: "Conocimiento", icon: BookOpen, group: "academic", localOnly: true },
+    [onSelect, paletteOpen],
+  );
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [handleKey]);
+
+  const commands: PaletteCommand[] = [
+    ...WINDOWS.map((w, index) => ({
+      id: `go-${w.id}`,
+      label: `Ir a ${w.label.toLowerCase()}`,
+      hint: String(index),
+      run: () => onSelect(w.id),
+    })),
+    { id: "go-settings", label: "Ir a ajustes", hint: ",", run: () => onSelect("settings") },
     {
-      id: "integrations",
-      label: "Integraciones",
-      icon: Plug,
-      group: "system",
-      localOnly: true,
+      id: "bridge",
+      label: bridgeOnline ? "Puente local: ver conexión" : "Conectar el puente local",
+      run: () => onSelect("settings"),
     },
-    { id: "settings", label: "Ajustes", icon: Settings, group: "system" },
+    { id: "refresh", label: "Actualizar datos", run: onRefresh },
+    { id: "signout", label: "Cerrar sesión", run: onSignOut },
   ];
 
-  function renderGroup(group: NavItem["group"], title: string) {
-    const groupItems = items.filter((item) => item.group === group);
-    return (
-      <div className="space-y-1">
-        <p className="px-3 pb-1 text-xs font-medium text-slate-500">{title}</p>
-        {groupItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = item.id === active;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onSelect(item.id);
-                setMenuOpen(false);
-              }}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                isActive
-                  ? "bg-[#8B5CF6]/18 text-white ring-1 ring-inset ring-[#8B5CF6]/45"
-                  : "text-slate-300 hover:bg-[#171A30] hover:text-white"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Icon
-                  className={`h-4 w-4 ${isActive ? "text-[#38BDF8]" : "text-slate-400"}`}
-                  aria-hidden="true"
-                />
-                <span>{item.label}</span>
-              </span>
-              {item.badge !== undefined ? (
-                <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-xs font-medium text-amber-300">
-                  {item.badge}
-                </span>
-              ) : item.localOnly ? (
-                <span className="text-[11px] text-slate-500">PC</span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
+  const cloudOk = apiOnline && dbOk;
+  const time = new Intl.DateTimeFormat("es-GT", { hour: "2-digit", minute: "2-digit", hour12: false }).format(
+    clock,
+  );
+  const date = new Intl.DateTimeFormat("es-GT", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).format(clock);
 
-  const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0B0D1A] px-3 py-5">
-      <div className="space-y-6">
-        <div className="flex items-center justify-between px-3">
-          <div>
-            <span className="font-display text-lg font-semibold text-white">PonkiOS</span>
-            <p className="text-xs text-slate-400">Control plane</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMenuOpen(false)}
-            className="rounded-md p-1 text-slate-400 hover:bg-[#171A30] hover:text-white lg:hidden"
-            aria-label="Cerrar menú"
-          >
-            <X className="h-5 w-5" />
-          </button>
+  return (
+    <div className="flex min-h-screen flex-col bg-ink font-mono text-fg">
+      {/* Window bar */}
+      <header className="sticky top-0 z-30 flex h-10 items-stretch border-b border-line bg-sunken text-[12.5px]">
+        <div className="flex shrink-0 items-center gap-2 border-r border-line bg-accent px-3 font-semibold text-ink">
+          <BrandMark tile={false} className="h-5 w-5" />
+          <span>PonkiOS</span>
         </div>
 
-        <nav aria-label="Navegación principal" className="space-y-5">
-          {renderGroup("control", "Plano de control")}
-          {renderGroup("academic", "Académico local")}
-          {renderGroup("system", "Sistema")}
+        <nav
+          aria-label="Ventanas"
+          className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]"
+        >
+          {WINDOWS.map((w, index) => {
+            const isActive = w.id === active;
+            const badge = w.id === "approvals" && pendingApprovals > 0 ? pendingApprovals : null;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => onSelect(w.id)}
+                aria-label={badge ? `${w.label} (${badge} pendientes)` : w.label}
+                aria-current={isActive ? "page" : undefined}
+                className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-2.5 transition-colors ${
+                  isActive
+                    ? "bg-raised text-accent"
+                    : "text-muted hover:bg-raised/60 hover:text-fg"
+                }`}
+              >
+                <span className={isActive ? "text-accent" : "text-faint"}>{index}:</span>
+                <span>{w.short}</span>
+                {isActive && <span className="text-accent">*</span>}
+                {badge !== null && (
+                  <span className="ml-1 bg-accent px-1 text-[11px] font-semibold leading-4 text-ink">
+                    {badge}
+                  </span>
+                )}
+                {w.localOnly && !bridgeOnline && (
+                  <span className="ml-0.5 text-faint" title="Requiere el puente local de tu PC">
+                    ·
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
-      </div>
 
-      <div className="border-t border-[#232744] pt-4">
+        <button
+          type="button"
+          onClick={() => onSelect("settings")}
+          aria-label="Ajustes"
+          aria-current={active === "settings" ? "page" : undefined}
+          className={`flex shrink-0 items-center gap-1.5 border-l border-line px-3 transition-colors ${
+            active === "settings" ? "bg-raised text-accent" : "text-muted hover:text-fg"
+          }`}
+        >
+          <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">ajustes</span>
+        </button>
+      </header>
+
+      {/* Active window */}
+      <main className="flex-1 px-3 pb-16 pt-6 sm:px-6">
+        <div className="mx-auto w-full max-w-7xl">
+          <div className="mb-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-[15px] font-semibold text-fg">
+              <span className="text-faint">~/</span>
+              {SECTION_LABEL[active].toLowerCase()}
+              <span
+                className="ml-1 inline-block h-[1.05em] w-[0.55em] translate-y-[0.15em] animate-cursor bg-accent"
+                aria-hidden="true"
+              />
+            </h1>
+            <p className="hidden text-[11px] text-faint sm:block">
+              teclas 0-9 cambian de ventana, <kbd className="text-muted">:</kbd> o{" "}
+              <kbd className="text-muted">Ctrl K</kbd> abre comandos
+            </p>
+          </div>
+          <div className="text-[13px]">{children}</div>
+        </div>
+      </main>
+
+      {/* Status line */}
+      <footer className="fixed inset-x-0 bottom-0 z-30 flex h-8 items-stretch border-t border-line bg-sunken text-[11.5px]">
+        <StatusSegment
+          label="nube"
+          state={cloudOk ? "ok" : apiOnline ? "warn" : "off"}
+          title={apiOnline ? (dbOk ? "API y Neon activos" : "Neon no responde") : "Sin conexión"}
+        />
+        <StatusSegment
+          label="pc"
+          state={bridgeOnline ? "ok" : "off"}
+          title={bridgeOnline ? "Puente local activo" : "Puente local apagado"}
+        />
+        {pendingApprovals > 0 && (
+          <button
+            type="button"
+            onClick={() => onSelect("approvals")}
+            aria-label={`${pendingApprovals} por aprobar`}
+            className="flex items-center whitespace-nowrap bg-accent px-3 font-semibold text-ink hover:bg-accent-strong"
+          >
+            {pendingApprovals}
+            <span className="hidden sm:inline">&nbsp;por aprobar</span>
+            <span className="sm:hidden">&nbsp;◆</span>
+          </button>
+        )}
+
+        <div className="flex-1" />
+
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="hidden items-center gap-1.5 px-3 text-muted hover:text-fg sm:flex"
+        >
+          <kbd className="border border-line-strong px-1 text-[10.5px] text-fg">Ctrl K</kbd>
+          comandos
+        </button>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing}
+          aria-label="Actualizar"
+          className="flex items-center border-l border-line px-3 text-muted hover:text-fg disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+        </button>
         <button
           type="button"
           onClick={onSignOut}
-          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-400 transition-colors hover:bg-rose-500/10 hover:text-rose-200"
+          aria-label="Cerrar sesión"
+          className="flex items-center gap-1.5 border-l border-line px-3 text-muted hover:bg-rose-500/10 hover:text-rose-300"
         >
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          Cerrar sesión
+          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline" aria-hidden="true">
+            salir
+          </span>
         </button>
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="min-h-screen bg-[#070812] text-[#E6E8F5]">
-      <div className="h-[2px] w-full bg-gradient-to-r from-[#8B5CF6] via-[#2563EB] to-[#38BDF8]" />
-
-      <div className="flex min-h-[calc(100vh-2px)]">
-        <aside className="hidden w-60 shrink-0 border-r border-[#232744] lg:block">
-          {sidebarContent}
-        </aside>
-
-        {menuOpen && (
-          <div className="fixed inset-0 z-40 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-black/70"
-              onClick={() => setMenuOpen(false)}
-              aria-hidden="true"
-            />
-            <aside className="relative z-50 w-64 border-r border-[#232744]">{sidebarContent}</aside>
-          </div>
-        )}
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[#232744] bg-[#070812]/90 px-4 py-3.5 backdrop-blur sm:px-8">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setMenuOpen(true)}
-                className="rounded-md border border-[#232744] p-1.5 text-slate-300 hover:bg-[#171A30] lg:hidden"
-                aria-label="Abrir menú"
-              >
-                <Menu className="h-5 w-5" />
-              </button>
-              <h1 className="text-xl font-semibold text-white">{SECTION_TITLES[active]}</h1>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div className="hidden items-center gap-2 rounded-md border border-[#232744] bg-[#0F1121] px-2.5 py-1 text-xs md:flex">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    bridgeOnline ? "bg-[#38BDF8]" : "bg-slate-600"
-                  }`}
-                />
-                <span className="text-slate-300">
-                  {bridgeOnline ? "Puente PC activo" : "Solo plano cloud"}
-                </span>
-              </div>
-
-              <div className="hidden items-center gap-2 rounded-md border border-[#232744] bg-[#0F1121] px-2.5 py-1 text-xs sm:flex">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    apiOnline && dbOk ? "bg-emerald-400" : "bg-amber-400"
-                  }`}
-                />
-                <span className="text-slate-300">
-                  {apiOnline ? (dbOk ? "API y Neon activos" : "API activa, DB no disponible") : "Sin conexión"}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={refreshing}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#232744] bg-[#0F1121] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-[#38BDF8]/50 hover:text-white disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                Actualizar
-              </button>
-            </div>
-          </header>
-
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8">{children}</main>
+        <div className="flex items-center gap-2 whitespace-nowrap border-l border-line bg-raised px-3 text-fg">
+          <span className="hidden text-muted md:inline">{date}</span>
+          <span className="tabular-nums">{time}</span>
         </div>
-      </div>
+      </footer>
+
+      {paletteOpen && (
+        <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />
+      )}
     </div>
   );
+}
+
+function StatusSegment({
+  label,
+  state,
+  title,
+}: {
+  label: string;
+  state: "ok" | "warn" | "off";
+  title: string;
+}) {
+  const dot =
+    state === "ok"
+      ? "bg-live text-live animate-pulse-live"
+      : state === "warn"
+        ? "bg-amber-400"
+        : "bg-slate-600";
+  return (
+    <div className="flex items-center gap-1.5 border-r border-line px-3 text-muted" title={title}>
+      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden="true" />
+      <span>{label}</span>
+      <span className="sr-only">: {title}</span>
+    </div>
+  );
+}
+
+export function BrandMark({
+  className = "h-6 w-6",
+  tile = true,
+}: {
+  className?: string;
+  /** With a tile the mark sits on red; without, it is drawn in ink on a red surface. */
+  tile?: boolean;
+}) {
+  // Two linked nodes: the cloud control plane and the owner's PC.
+  const ink = "var(--color-ink)";
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      {tile && <rect width="24" height="24" rx="5" fill="var(--color-accent)" />}
+      <circle cx="8.5" cy="12" r="3.25" fill={ink} />
+      <circle cx="15.5" cy="12" r="3.25" fill="none" stroke={ink} strokeWidth="2" />
+    </svg>
+  );
+}
+
+export function Wordmark({ className = "text-[16px]" }: { className?: string }) {
+  return <span className={`font-mono font-semibold tracking-tight text-fg ${className}`}>PonkiOS</span>;
 }

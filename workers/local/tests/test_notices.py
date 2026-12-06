@@ -12,6 +12,7 @@ from ponki_worker.classes.notices import (
     NoticeStore,
     course_of,
     describe,
+    format_detected,
     notices_prompt,
     parse_notices,
 )
@@ -136,12 +137,12 @@ def test_class_dates_join_reminders_and_summary():
     assert item.label == "Anunciado en clase"
     assert any(k.startswith("class:1:") for k, _ in due)
     text = format_reminders([(item, None)], now)
-    assert "Anunciado en clase: Primer parcial" in text
-    assert "no pude confirmar" not in text
+    assert "Primer parcial (anunciado en clase)" in text
+    assert "no pude confirmar" not in text.lower()
     later = notice(now + timedelta(days=3), timed=False, number=2)
     summary = format_summary(snapshot(), now, notices=[soon, later])
-    assert "--:-- Primer parcial (anunciado en clase) — SO2" in summary
-    assert "--:--" not in format_summary(snapshot(), now)
+    assert "Sin hora Primer parcial (anunciado en clase)" in summary
+    assert "Sin hora" not in format_summary(snapshot(), now)
 
 
 def test_bot_context_lists_class_dates():
@@ -152,3 +153,18 @@ def test_bot_context_lists_class_dates():
     assert describe(item) in context
     assert "Fechas anunciadas" in academic_context(None, now, grades=False, notices=[item])
     assert "Fechas anunciadas" not in academic_context(snapshot(), now, grades=False)
+
+
+def test_format_detected_notices_escapes_html():
+    now = datetime.now(UTC).replace(microsecond=0)
+    item = notice(now + timedelta(days=2)).model_copy(
+        update={"what": "Parcial <1> & Lab", "course": "SISTEMAS OPERATIVOS 2 Sección A"}
+    )
+    rendered = format_detected([item], 1, html=True)
+    assert "<b>Fechas detectadas en clase</b> <i>(1 nueva)</i>" in rendered
+    assert "Parcial &lt;1&gt; &amp; Lab" in rendered
+    assert "Sistemas Operativos 2 · #1" in rendered
+    assert "<code>ponki classes forget N</code>" in rendered
+    plain_rendered = format_detected([item], 2, html=False)
+    assert "<b>" not in plain_rendered
+    assert "(2 nuevas)" in plain_rendered

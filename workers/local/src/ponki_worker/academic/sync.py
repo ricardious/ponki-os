@@ -3,10 +3,11 @@
 import os
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
@@ -301,49 +302,118 @@ async def _materials(client: MoodleClient, course_id: int) -> list[Material]:
     ]
 
 
-def describe_changes(old: Snapshot | None, new: Snapshot) -> list[str]:
-    """Human-readable differences; nothing on the first synchronization."""
+ChangeKind = Literal[
+    "event_new",
+    "event_date_changed",
+    "new_course",
+    "new_assignment",
+    "due_changed",
+    "instructions_changed",
+    "status_changed",
+    "grade_updated",
+    "file_updated",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class SyncChange:
+    """One structured difference between two UEDi snapshots. Never carries grade values."""
+
+    course: str
+    kind: ChangeKind
+    title: str = ""
+    detail: str = ""
+    when: datetime | None = None
+
+    def to_english(self) -> str:
+        match self.kind:
+            case "event_new":
+                return f"{self.course}: new on the dashboard: {self.title}"
+            case "event_date_changed":
+                return f"{self.course}: date changed for {self.title}"
+            case "new_course":
+                return f"{self.course}: new course"
+            case "new_assignment":
+                return f"{self.course}: new assignment {self.title}"
+            case "due_changed":
+                return f"{self.course}: due date changed for {self.title}"
+            case "instructions_changed":
+                return f"{self.course}: instructions changed for {self.title}"
+            case "status_changed":
+                return f"{self.course}: {self.title} is now {self.detail}"
+            case "grade_updated":
+                return f"{self.course}: grade updated for {self.title}"
+            case "file_updated":
+                return f"{self.course}: new or updated file {self.title}"
+
+
+def collect_changes(old: Snapshot | None, new: Snapshot) -> list[SyncChange]:
+    """Structured differences; empty on the first synchronization."""
     if old is None:
         return []
     before = {c.id: c for c in old.courses}
-    changes = []
+    changes: list[SyncChange] = []
     if old.events is not None:
         seen_events = {e.id: e.when for e in old.events}
         for event in new.events or []:
             if event.module == "assign" or seen_events.get(event.id) == event.when:
                 continue  # assignments are compared below
-            kind = "date changed for" if event.id in seen_events else "new on the dashboard:"
-            changes.append(f"{event.course}: {kind} {event.name}")
+            kind: ChangeKind = "event_date_changed" if event.id in seen_events else "event_new"
+            changes.append(
+                SyncChange(course=event.course, kind=kind, title=event.name, when=event.when)
+            )
     for course in new.courses:
         previous = before.get(course.id)
         if previous is None:
-            changes.append(f"{course.name}: new course")
+            changes.append(SyncChange(course=course.name, kind="new_course"))
             continue
         tasks = {a.id: a for a in previous.assignments}
         for task in course.assignments:
             seen = tasks.get(task.id)
             if seen is None:
-                changes.append(f"{course.name}: new assignment {task.name}")
+                changes.append(
+                    SyncChange(
+                        course=course.name, kind="new_assignment", title=task.name, when=task.due
+                    )
+                )
                 continue
             if seen.due != task.due:
-                changes.append(f"{course.name}: due date changed for {task.name}")
+                changes.append(
+                    SyncChange(
+                        course=course.name, kind="due_changed", title=task.name, when=task.due
+                    )
+                )
             if seen.description != task.description:
-                changes.append(f"{course.name}: instructions changed for {task.name}")
+                changes.append(
+                    SyncChange(course=course.name, kind="instructions_changed", title=task.name)
+                )
             if seen.status != task.status:
-                changes.append(f"{course.name}: {task.name} is now {task.status}")
+                changes.append(
+                    SyncChange(
+                        course=course.name,
+                        kind="status_changed",
+                        title=task.name,
+                        detail=task.status,
+                    )
+                )
         grades = {g.id: (g.grade, g.feedback) for g in previous.grades}
         changes += [
-            f"{course.name}: grade updated for {g.name}"
+            SyncChange(course=course.name, kind="grade_updated", title=g.name)
             for g in course.grades
             if grades.get(g.id, ("-", "")) != (g.grade, g.feedback)
         ]
         files = {(m.module_id, m.path): (m.size, m.modified) for m in previous.materials}
         changes += [
-            f"{course.name}: new or updated file {clean_text(m.path)}"
+            SyncChange(course=course.name, kind="file_updated", title=clean_text(m.path))
             for m in course.materials
             if files.get((m.module_id, m.path)) != (m.size, m.modified)
         ]
     return changes
+
+
+def describe_changes(old: Snapshot | None, new: Snapshot) -> list[str]:
+    """Human-readable differences; nothing on the first synchronization."""
+    return [change.to_english() for change in collect_changes(old, new)]
 
 
 def _component(text: str) -> str:

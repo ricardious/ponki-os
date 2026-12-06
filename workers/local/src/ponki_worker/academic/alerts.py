@@ -7,7 +7,7 @@ are read by the owner, not by code.
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -18,8 +18,9 @@ from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
-from ponki_worker.academic.sync import Snapshot, plain
+from ponki_worker.academic.sync import Snapshot, SyncChange, plain
 from ponki_worker.errors import ConfigurationError
+from ponki_worker.telegram import Fmt, clean_course_name
 
 if TYPE_CHECKING:
     from ponki_worker.classes.notices import Notice
@@ -334,9 +335,39 @@ async def still_pending(client: MoodleClient, assignment_id: int) -> bool | None
     return None if not state else state != "submitted"
 
 
+STATUS_ES = {
+    "submitted": "entregada",
+    "draft": "borrador",
+    "new": "pendiente",
+    "reopened": "reabierta",
+    "unknown": "sin estado",
+}
+
+
 def _when(value: datetime, timed: bool = True) -> str:
     local = value.astimezone()
     return f"{DAYS[local.weekday()]} {local:%d/%m} " + (f"{local:%H:%M}" if timed else "sin hora")
+
+
+def _day_heading(day: date, today: date) -> str:
+    if day == today:
+        return f"Hoy · {DAYS[day.weekday()]} {day:%d/%m}"
+    if day == today + timedelta(days=1):
+        return f"Mañana · {DAYS[day.weekday()]} {day:%d/%m}"
+    return f"{DAYS[day.weekday()].capitalize()} {day:%d/%m}"
+
+
+def _when_inline(value: datetime, today: date, timed: bool, fmt: Fmt) -> str:
+    local = value.astimezone()
+    day = local.date()
+    if day == today:
+        day_part = "Hoy"
+    elif day == today + timedelta(days=1):
+        day_part = "Mañana"
+    else:
+        day_part = f"{DAYS[day.weekday()].capitalize()} {day:%d/%m}"
+    hour_part = fmt.code(f"{local:%H:%M}") if timed else fmt.code("Sin hora")
+    return f"{day_part} {hour_part}"
 
 
 def _left(value: datetime, now: datetime) -> str:
@@ -345,30 +376,100 @@ def _left(value: datetime, now: datetime) -> str:
     return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min"
 
 
-def _limit(lines: list[str]) -> list[str]:
-    if len(lines) <= MAX_LINES:
-        return lines
-    return [*lines[:MAX_LINES], f"… y {len(lines) - MAX_LINES} más (ponki academic tasks)"]
+def _format_sync_change(change: SyncChange, fmt: Fmt) -> str:
+    when_suffix = f" {fmt.i(f'({_when(change.when)})')}" if change.when else ""
+    match change.kind:
+        case "new_course":
+            return "• 🆕 Nuevo curso"
+        case "new_assignment":
+            return f"• 📝 Nueva tarea: {fmt.esc(change.title)}{when_suffix}"
+        case "due_changed":
+            return f"• 🕒 Cambió fecha: {fmt.esc(change.title)}{when_suffix}"
+        case "instructions_changed":
+            return f"• ✏️ Cambió enunciado: {fmt.esc(change.title)}"
+        case "status_changed":
+            icon = "✅" if change.detail == "submitted" else "🔄"
+            status = STATUS_ES.get(change.detail, change.detail)
+            return f"• {icon} Estado: {fmt.esc(change.title)} → {fmt.esc(status)}"
+        case "grade_updated":
+            return f"• 📊 Nota actualizada: {fmt.esc(change.title)}"
+        case "file_updated":
+            return f"• 📄 Archivo: {fmt.code(change.title)}"
+        case "event_new":
+            return f"• 📌 Nuevo en tablero: {fmt.esc(change.title)}{when_suffix}"
+        case "event_date_changed":
+            return f"• 🕒 Cambió fecha: {fmt.esc(change.title)}{when_suffix}"
 
 
-def format_reminders(items: list[tuple[Pending, bool | None]], now: datetime) -> str:
-    lines = ["⏰ Vence pronto"]
+def format_reminders(
+    items: list[tuple[Pending, bool | None]], now: datetime, *, html: bool = False
+) -> str:
+    fmt = Fmt(html=html)
+    today = now.astimezone().date()
+    blocks = [f"⏰ {fmt.b('Vence pronto')}"]
     for item, live in items:
-        lines.append(f"• {item.label}: {item.name}")
-        left = f" · faltan {_left(item.when, now)}" if item.timed else ""
-        lines.append(f"  {item.course} · {_when(item.when, item.timed)}{left}")
+        urgent = item.when - now <= WINDOWS[0][1]
+        dot = "🔴" if urgent else "🟡"
+        badge = "" if item.kind == "assign" else f" {fmt.i(f'({kind_name(item.kind)})')}"
+        left = f" · {fmt.i(f'faltan {_left(item.when, now)}')}" if item.timed else ""
+        course = fmt.esc(clean_course_name(item.course))
+        when_txt = _when_inline(item.when, today, item.timed, fmt)
+        entry = [
+            f"{dot} {fmt.b(item.name)}{badge}{left}",
+            f"{course} · {when_txt}",
+        ]
         if item.kind == "assign" and live is None:
-            lines.append("  (no pude confirmar en UEDi si ya la entregaste)")
-    return "\n".join(lines)
+            entry.append(fmt.i("⚠️ No pude confirmar en UEDi si ya la entregaste"))
+        blocks.append("\n".join(entry))
+    return "\n\n".join(blocks)
 
 
-def format_changes(changes: list[str], warnings: list[str]) -> str | None:
+def format_changes(
+    changes: Sequence[SyncChange | str], warnings: Sequence[str], *, html: bool = False
+) -> str | None:
     if not changes and not warnings:
         return None
-    lines = [f"📚 UEDi: {len(changes)} cambio(s)"] if changes else ["📚 UEDi"]
-    lines += _limit([f"• {change}" for change in changes])
-    lines += [f"! {warning}" for warning in warnings]
-    return "\n".join(lines)
+    fmt = Fmt(html=html)
+    count = len(changes)
+    if count == 1:
+        header = f"📚 {fmt.b('1 cambio en UEDi')}"
+    elif count > 1:
+        header = f"📚 {fmt.b(f'{count} cambios en UEDi')}"
+    else:
+        header = f"⚠️ {fmt.b('Avisos de UEDi')}"
+
+    sections = [header]
+    visible = list(changes[:MAX_LINES])
+    extra = max(0, count - MAX_LINES)
+
+    structured = [c for c in visible if isinstance(c, SyncChange)]
+    if visible and len(structured) == len(visible):
+        grouped: dict[str, list[SyncChange]] = {}
+        for change in structured:
+            label = clean_course_name(change.course) or "General"
+            grouped.setdefault(label, []).append(change)
+        for course_label, group in grouped.items():
+            lines = [fmt.b(course_label), *(_format_sync_change(c, fmt) for c in group)]
+            sections.append("\n".join(lines))
+    elif visible:
+        sections.append(
+            "\n".join(
+                _format_sync_change(c, fmt) if isinstance(c, SyncChange) else f"• {fmt.esc(c)}"
+                for c in visible
+            )
+        )
+
+    if extra:
+        sections.append(fmt.i(f"… y {extra} más (ponki academic tasks)"))
+
+    if warnings:
+        warn_lines = [
+            f"⚠️ {fmt.b('Avisos de sincronización')}",
+            *(f"• {fmt.esc(w)}" for w in warnings),
+        ]
+        sections.append("\n".join(warn_lines))
+
+    return "\n\n".join(sections)
 
 
 def summary_due(state: AlertState, now: datetime) -> bool:
@@ -397,26 +498,43 @@ def format_summary(
     *,
     days: int = SUMMARY_DAYS,
     notices: Iterable["Notice"] = (),
+    html: bool = False,
 ) -> str:
+    fmt = Fmt(html=html)
     items = pending(snapshot, now, now + timedelta(days=days), notices)
-    lines = [f"☀️ Próximos {days} días"]
+    today = now.astimezone().date()
+    if items:
+        noun = "pendiente" if len(items) == 1 else "pendientes"
+        header = f"☀️ {fmt.b(f'Próximos {days} días')} {fmt.i(f'({len(items)} {noun})')}"
+    else:
+        header = f"☀️ {fmt.b(f'Próximos {days} días')}"
+
+    sections = [header]
     if not items:
-        lines.append("Nada pendiente en UEDi ni anunciado en clase.")
-    day = None
-    body = []
-    for item in items:
-        local = item.when.astimezone()
-        if local.date() != day:
-            day = local.date()
-            body.append(f"{DAYS[local.weekday()]} {local:%d/%m}")
-        kind = "" if item.kind == "assign" else f" ({kind_name(item.kind)})"
-        hour = f"{local:%H:%M}" if item.timed else "--:--"
-        body.append(f"  {hour} {item.name}{kind} — {item.course}")
-    lines += _limit(body)
+        sections.append("✅ Nada pendiente en UEDi ni anunciado en clase.")
+    else:
+        visible = items[:MAX_LINES]
+        extra = len(items) - len(visible)
+        by_day: dict[date, list[Pending]] = {}
+        for item in visible:
+            by_day.setdefault(item.when.astimezone().date(), []).append(item)
+        for day_date, day_items in by_day.items():
+            lines = [fmt.b(_day_heading(day_date, today))]
+            for item in day_items:
+                local = item.when.astimezone()
+                hour = f"{local:%H:%M}" if item.timed else "Sin hora"
+                kind = "" if item.kind == "assign" else f" {fmt.i(f'({kind_name(item.kind)})')}"
+                course = fmt.i(clean_course_name(item.course))
+                lines.append(f"• {fmt.code(hour)} {fmt.b(item.name)}{kind}\n  {course}")
+            sections.append("\n".join(lines))
+        if extra:
+            sections.append(fmt.i(f"… y {extra} más (ponki academic tasks)"))
+
     age = now - snapshot.taken_at
     if age > STALE_AFTER:
-        lines.append(f"(datos de hace {int(age.total_seconds() // 3600)} h: la PC no sincronizó)")
-    return "\n".join(lines)
+        hours = int(age.total_seconds() // 3600)
+        sections.append(fmt.i(f"⚠️ Datos de hace {hours} h: la PC no sincronizó."))
+    return "\n\n".join(sections)
 
 
 def is_quiet(now: datetime) -> bool:

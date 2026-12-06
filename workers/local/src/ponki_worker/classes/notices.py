@@ -8,6 +8,7 @@ kept; they join the UEDi reminders and summaries, marked as coming from a class.
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
@@ -19,6 +20,7 @@ from ponki_worker.academic.session import write_private
 from ponki_worker.classes.transcript import TEACHER, Transcript
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.notes.pdf import MIN_QUOTE_CHARS, normalize
+from ponki_worker.telegram import Fmt, clean_course_name
 
 LOCAL = ZoneInfo("America/Guatemala")
 UNTIMED = time(8, 0)  # a date said without an hour is reminded as if it were 08:00
@@ -224,3 +226,23 @@ def describe(notice: Notice) -> str:
         f"{number}{KIND_LABELS[notice.kind]}: {notice.what} — {notice.course} · "
         f"{DAYS[local.weekday()][:3]} {local:%d/%m} {hour}"
     )
+
+
+def format_detected(notices: Sequence[Notice], added_count: int, *, html: bool = False) -> str:
+    """Format class-extracted dates for Telegram (html=True) or terminal (html=False)."""
+    fmt = Fmt(html=html)
+    noun = "nueva" if added_count == 1 else "nuevas"
+    header = f"📅 {fmt.b('Fechas detectadas en clase')} {fmt.i(f'({added_count} {noun})')}"
+    items: list[str] = []
+    for notice in notices:
+        local = notice.when.astimezone(LOCAL)
+        day_lbl = f"{DAYS[local.weekday()][:3].capitalize()} {local:%d/%m}"
+        hour = fmt.code(f"{local:%H:%M}") if notice.timed else fmt.code("Sin hora")
+        course = clean_course_name(notice.course)
+        num = f" · #{notice.number}" if notice.number else ""
+        items.append(
+            f"• {fmt.b(KIND_LABELS[notice.kind])}: {fmt.esc(notice.what)}\n"
+            f"  {fmt.i(f'{course}{num}')} · {day_lbl} {hour}"
+        )
+    footer = f"{fmt.i('Si alguna está mal:')} {fmt.code('ponki classes forget N')}"
+    return "\n\n".join([header, "\n".join(items), footer])

@@ -188,9 +188,9 @@ async def test_commands_do_not_use_the_agent(make_bot, telegram, agent):
     assert agent.prompts == []
     start, tasks, summary, unknown = telegram.sent
     assert "Comandos rápidos" in start
-    assert tasks.startswith("☀️ Próximos 14 días")
+    assert tasks.startswith("☀️ <b>Próximos 14 días</b>")
     assert "Pr-2.1" in tasks
-    assert summary.startswith("☀️ Próximos 7 días")
+    assert summary.startswith("☀️ <b>Próximos 7 días</b>")
     assert unknown == start
 
 
@@ -198,7 +198,7 @@ async def test_old_messages_are_not_answered(make_bot, telegram, agent):
     telegram.message("¿algo para hoy?", age=timedelta(hours=8))
     await make_bot().poll_once(wait=0)
     assert agent.prompts == []
-    assert "Ignoré 1 mensaje" in telegram.sent[0]
+    assert "Ignoré <b>1</b> mensaje" in telegram.sent[0]
 
 
 async def test_history_is_short_and_can_be_forgotten(make_bot, telegram, agent, tmp_path):
@@ -273,5 +273,7 @@ async def test_class_dates_in_quick_summaries(make_bot, agent):
 
     bot = make_bot(notices=lambda: [notice(NOW + timedelta(days=2))])
     assert "Primer parcial (anunciado en clase)" in await bot.answer("/tareas")
+    assert "<b>" not in await bot.answer("/tareas")
+    assert "<b>Primer parcial</b>" in await bot.answer("/tareas", html=True)
     await bot.answer("¿qué viene esta semana?")
     assert "Fechas anunciadas en clase" in agent.prompts[-1]

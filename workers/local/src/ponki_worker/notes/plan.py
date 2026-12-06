@@ -24,6 +24,7 @@ from ponki_worker.notes.knowledge import (
     scan_course,
 )
 from ponki_worker.notes.vault import NoteCourse, NotesStore
+from ponki_worker.telegram import Fmt, clean_course_name
 
 if TYPE_CHECKING:
     from ponki_worker.classes.notices import Notice
@@ -85,13 +86,13 @@ def _strip_prefix(title: str, prefix: str) -> str:
 
 
 def _fmt_day(day: date) -> str:
-    return f"{DAYS[day.weekday()]} {day:%d/%m}"
+    return f"{DAYS[day.weekday()].capitalize()} {day:%d/%m}"
 
 
-def _fmt_when(item: UpcomingDate) -> str:
+def _fmt_when(item: UpcomingDate, fmt: Fmt) -> str:
     local = item.when.astimezone(LOCAL)
-    hour = f" {local:%H:%M}" if item.timed else " (sin hora)"
-    return f"{_fmt_day(local.date())}{hour}"
+    hour = fmt.code(f"{local:%H:%M}") if item.timed else fmt.code("Sin hora")
+    return f"{fmt.b(_fmt_day(local.date()))} {hour}"
 
 
 def _days_until(when: datetime, today: date) -> int:
@@ -243,12 +244,14 @@ def build_weekly_plan(
         item_day = item.when.astimezone(LOCAL).date()
         if item_day in buckets:
             icon = "🎯" if item.is_exam else "📌"
-            add_to(item_day, f"{icon} {_clean(item.title, 70)} ({_clean(course_label, 40)})")
+            label = clean_course_name(course_label)
+            add_to(item_day, f"{icon} {_clean(item.title, 70)} ({_clean(label, 40)})")
 
     # 2. Study prep sessions before each prioritized course's exam / deadline.
     for cp in course_plans[:MAX_COURSES]:
         targets = _study_targets(cp.knowledge, limit=3)
         topic_hint = ", ".join(targets) if targets else None
+        course_label = clean_course_name(cp.short_name)
         anchor = cp.next_exam or cp.next_deadline
         if anchor is not None:
             anchor_day = anchor.when.astimezone(LOCAL).date()
@@ -259,13 +262,13 @@ def build_weekly_plan(
                     for offset in (2, 1)
                 ]
                 label = (
-                    f"Repasar {_clean(cp.short_name, 35)}: {topic_hint}"
+                    f"📖 Repasar {_clean(course_label, 35)}: {topic_hint}"
                     if topic_hint
-                    else f"Preparar {_clean(anchor.title, 50)} ({_clean(cp.short_name, 35)})"
+                    else f"📖 Preparar {_clean(anchor.title, 50)} ({_clean(course_label, 35)})"
                 )
             else:
                 preferred = [min(end_date, max(today, anchor_day - timedelta(days=1)))]
-                label = f"Avanzar {_clean(anchor.title, 50)} ({_clean(cp.short_name, 35)})"
+                label = f"✏️ Avanzar {_clean(anchor.title, 50)} ({_clean(course_label, 35)})"
             for day in dict.fromkeys(preferred):
                 if add_to(day, label):
                     continue
@@ -277,7 +280,7 @@ def build_weekly_plan(
         elif topic_hint:
             # Maintenance review on the lightest day of the week.
             best = min(day_list, key=lambda d: (len(buckets[d]), d))
-            add_to(best, f"Repaso {_clean(cp.short_name, 35)}: {topic_hint}")
+            add_to(best, f"📖 Repaso {_clean(course_label, 35)}: {topic_hint}")
 
     schedule = tuple(DayBlock(day=d, items=tuple(buckets[d])) for d in day_list if buckets[d])
     stale_hours: int | None = None
@@ -304,82 +307,95 @@ def format_weekly_plan(
     store: NotesStore | None = None,
     days: int = DEFAULT_PLAN_DAYS,
     horizon_days: int = DEFAULT_HORIZON_DAYS,
+    html: bool = False,
 ) -> str:
-    """Plain-text weekly study plan ready for Telegram or terminal output."""
+    """Weekly study plan ready for Telegram HTML (html=True) or clean terminal text."""
     now = now or datetime.now(UTC)
+    fmt = Fmt(html=html)
     plan = build_weekly_plan(
         snapshot, now, notices=notices, store=store, days=days, horizon_days=horizon_days
     )
-    lines = [
-        f"📅 Plan de estudio ({_fmt_day(plan.start)} - {_fmt_day(plan.end)})",
-    ]
+    span = f"{_fmt_day(plan.start)} \u2013 {_fmt_day(plan.end)}"
+    header = f"📅 {fmt.b('Plan de estudio')}\n{fmt.i(span)}"
+    sections = [header]
     if plan.is_empty:
-        lines.append(
-            f"Semana libre: sin entregas ni exámenes en los próximos {plan.horizon_days} días "
+        sections.append(
+            f"✅ Semana libre: sin entregas ni exámenes en los próximos {plan.horizon_days} días "
             "y sin repasos pendientes."
         )
         if plan.stale_hours is not None:
-            lines.append(f"(datos de hace {plan.stale_hours} h: la PC no sincronizó)")
-        return "\n".join(lines)
+            sections.append(fmt.i(f"⚠️ Datos de hace {plan.stale_hours} h: la PC no sincronizó."))
+        return "\n\n".join(sections)
 
     if plan.milestones:
-        lines.append("")
-        lines.append(f"Fechas clave (próximos {plan.horizon_days} días):")
+        lines = [f"{fmt.b('Fechas clave')} {fmt.i(f'(próximos {plan.horizon_days} días)')}"]
         for course_label, item in plan.milestones:
-            icon = "🎯" if item.is_exam else "•"
+            icon = "🎯" if item.is_exam else "📌"
             origin = " · clase" if item.source == "Clase" else ""
+            course = _clean(clean_course_name(course_label), 40)
             lines.append(
-                f"{icon} {_fmt_when(item)} — {_clean(item.title, 70)} "
-                f"({_clean(course_label, 40)}{origin})"
+                f"• {icon} {_fmt_when(item, fmt)} · {fmt.esc(_clean(item.title, 70))}\n"
+                f"  {fmt.i(f'{course}{origin}')}"
             )
+        sections.append("\n".join(lines))
 
     if plan.courses:
-        lines.append("")
-        lines.append("Prioridad por curso:")
+        course_blocks = [fmt.b("Prioridad por curso")]
         for index, cp in enumerate(plan.courses, 1):
             anchor = cp.next_exam or cp.next_deadline
             if anchor is not None:
                 left = _days_until(anchor.when, plan.start)
                 when_txt = "hoy" if left == 0 else f"en {left} d"
-                reason = f"{anchor.kind}: {_clean(anchor.title, 50)} ({when_txt})"
+                reason = (
+                    f"{fmt.esc(anchor.kind)}: {fmt.esc(_clean(anchor.title, 50))} "
+                    f"{fmt.i(f'({when_txt})')}"
+                )
             else:
-                reason = "repaso pendiente"
-            lines.append(f"{index}. {_clean(cp.short_name, 50)} — {reason}")
+                reason = fmt.i("repaso pendiente")
+            name = _clean(clean_course_name(cp.short_name), 50)
+            entry = [f"{index}. {fmt.b(name)} — {reason}"]
             if cp.knowledge is None:
                 if cp.next_exam is not None:
-                    lines.append("   Sin notas en la bóveda todavía (ponki notes build / class).")
-                continue
-            gaps = cp.knowledge.gaps
-            prefix = cp.knowledge.course.prefix
-            if gaps.unverified_concepts:
-                names = ", ".join(_strip_prefix(t, prefix) for t in gaps.unverified_concepts[:3])
-                extra = (
-                    f" (+{len(gaps.unverified_concepts) - 3})"
-                    if len(gaps.unverified_concepts) > 3
-                    else ""
-                )
-                lines.append(f"   ⚠ Verificar citas: {names}{extra}")
-            study = _study_targets(cp.knowledge, limit=MAX_CONCEPTS_PER_COURSE)
-            if study:
-                lines.append(f"   Repasar en orden: {', '.join(study)}")
-            elif cp.knowledge.concepts:
-                lines.append(
-                    f"   Notas al día ({len(gaps.reviewed_concepts)}/{len(cp.knowledge.concepts)} "
-                    "revisados)."
-                )
-            if gaps.proposals:
-                lines.append(f"   Propuestas por revisar: {len(gaps.proposals)}")
+                    entry.append(
+                        f"   {fmt.i('Sin notas en la bóveda todavía')} "
+                        f"({fmt.code('ponki notes build / class')})"
+                    )
+            else:
+                gaps = cp.knowledge.gaps
+                prefix = cp.knowledge.course.prefix
+                if gaps.unverified_concepts:
+                    names = ", ".join(
+                        _strip_prefix(t, prefix) for t in gaps.unverified_concepts[:3]
+                    )
+                    extra = (
+                        f" (+{len(gaps.unverified_concepts) - 3})"
+                        if len(gaps.unverified_concepts) > 3
+                        else ""
+                    )
+                    entry.append(f"   ⚠️ Verificar citas: {fmt.esc(names + extra)}")
+                study = _study_targets(cp.knowledge, limit=MAX_CONCEPTS_PER_COURSE)
+                if study:
+                    entry.append(f"   📖 Repasar en orden: {fmt.esc(', '.join(study))}")
+                elif cp.knowledge.concepts:
+                    entry.append(
+                        f"   ✅ Notas al día ({len(gaps.reviewed_concepts)}/"
+                        f"{len(cp.knowledge.concepts)} revisados)"
+                    )
+                if gaps.proposals:
+                    entry.append(f"   📝 Propuestas por revisar: {len(gaps.proposals)}")
+            course_blocks.append("\n".join(entry))
+        sections.append("\n\n".join(course_blocks))
 
     if plan.schedule:
-        lines.append("")
-        lines.append("Sugerencia día por día:")
+        sched_lines = [fmt.b("Sugerencia día por día")]
         for block in plan.schedule:
-            lines.append(f"{_fmt_day(block.day)}")
+            day_lines = [fmt.b(_fmt_day(block.day))]
             for item in block.items:
-                lines.append(f"  - {item}")
+                day_lines.append(f"• {fmt.esc(item)}")
+            sched_lines.append("\n".join(day_lines))
+        sections.append("\n\n".join(sched_lines))
 
     if plan.stale_hours is not None:
-        lines.append("")
-        lines.append(f"(datos de hace {plan.stale_hours} h: la PC no sincronizó)")
+        sections.append(fmt.i(f"⚠️ Datos de hace {plan.stale_hours} h: la PC no sincronizó."))
 
-    return "\n".join(lines)
+    return "\n\n".join(sections)

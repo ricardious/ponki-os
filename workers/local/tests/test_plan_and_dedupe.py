@@ -275,12 +275,18 @@ def test_weekly_plan_prioritizes_exams_includes_vault_gaps_and_dedupes(tmp_path)
 
     text = format_weekly_plan(snap, NOW, notices=notices, store=store)
     assert text.startswith("📅 Plan de estudio")
+    assert "<b>" not in text
     assert text.count("Hoja de trabajo 3") == 2  # once in Fechas clave, once in day schedule
     assert "Sin notas en la bóveda todavía" in text
-    assert "⚠ Verificar citas: Tabla de páginas" in text
-    assert "Repasar en orden: Tabla de páginas, Paginación" in text
-    assert "Propuestas por revisar: 1" in text
-    assert "Sugerencia día por día:" in text
+    assert "⚠️ Verificar citas: Tabla de páginas" in text
+    assert "📖 Repasar en orden: Tabla de páginas, Paginación" in text
+    assert "📝 Propuestas por revisar: 1" in text
+    assert "Sugerencia día por día" in text
+
+    html_text = format_weekly_plan(snap, NOW, notices=notices, store=store, html=True)
+    assert html_text.startswith("📅 <b>Plan de estudio</b>")
+    assert "<b>Compiladores 1</b>" in html_text
+    assert "<b>Sistemas Operativos 2</b>" in html_text
 
 
 def test_weekly_plan_empty_orphan_and_stale(tmp_path):
@@ -300,8 +306,8 @@ def test_weekly_plan_empty_orphan_and_stale(tmp_path):
     )
     text = format_weekly_plan(stale_snap, NOW, notices=[orphan], store=store)
     assert "Parcial único" in text
-    assert "REDES 1" in text
-    assert "datos de hace 20 h" in text
+    assert "Redes 1" in text
+    assert "Datos de hace 20 h" in text
 
 
 # ---------------------------------------------------------------- schedule, bot & CLI
@@ -400,21 +406,24 @@ def test_cli_notes_plan_alerts_plan_and_announced_dedupe(tmp_path, monkeypatch):
     assert announced.exit_code == 0, announced.output
     assert "(ya en UEDi: Hoja de trabajo 3)" in announced.output
 
-    # notes plan prints locally, --send delivers to Telegram.
+    # notes plan prints locally (plain text), --send delivers HTML to Telegram.
     res = invoke("notes", "plan")
     assert res.exit_code == 0, res.output
     assert "📅 Plan de estudio" in res.output
+    assert "<b>" not in res.output
     assert sent == []
 
     res_send = invoke("notes", "plan", "--send")
     assert res_send.exit_code == 0, res_send.output
     assert len(sent) == 1
-    assert sent[0]["text"].startswith("📅 Plan de estudio")
+    assert sent[0]["parse_mode"] == "HTML"
+    assert sent[0]["text"].startswith("📅 <b>Plan de estudio</b>")
 
-    # academic alerts --plan --dry-run sends and records nothing.
+    # academic alerts --plan --dry-run sends and records nothing (plain text).
     dry = invoke("academic", "alerts", "--plan", "--dry-run")
     assert dry.exit_code == 0, dry.output
     assert "📅 Plan de estudio" in dry.output
+    assert "<b>" not in dry.output
     assert len(sent) == 1
     assert not AlertStore(data_dir).path.exists()
 
@@ -422,7 +431,8 @@ def test_cli_notes_plan_alerts_plan_and_announced_dedupe(tmp_path, monkeypatch):
     sent.clear()
     first = invoke("academic", "alerts")
     assert first.exit_code == 0, first.output
-    assert any(m["text"].startswith("📅 Plan de estudio") for m in sent)
+    assert any(m["text"].startswith("📅 <b>Plan de estudio</b>") for m in sent)
+    assert all(m["parse_mode"] == "HTML" for m in sent)
     assert AlertStore(data_dir).load().plan_week == iso_week(NOW)
 
     count_after_first = len(sent)

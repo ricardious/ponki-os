@@ -2,43 +2,19 @@ import type { JobStatus, JobType } from "../api/types";
 
 export const JOB_STATUS_META: Record<
   JobStatus,
-  { label: string; badge: string; dot: string }
+  { label: string; badge: string; dot: string; live?: boolean }
 > = {
-  QUEUED: {
-    label: "En cola",
-    badge: "border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#7DD3FC]",
-    dot: "bg-[#38BDF8]",
-  },
-  RUNNING: {
-    label: "En curso",
-    badge: "border-[#8B5CF6]/40 bg-[#8B5CF6]/15 text-[#C4B5FD]",
-    dot: "bg-[#8B5CF6]",
-  },
+  QUEUED: { label: "En cola", badge: "text-slate-300", dot: "bg-slate-400" },
+  RUNNING: { label: "En curso", badge: "text-live", dot: "bg-live text-live", live: true },
   WAITING_APPROVAL: {
     label: "Esperando aprobación",
-    badge: "border-amber-400/35 bg-amber-400/10 text-amber-300",
+    badge: "text-amber-300",
     dot: "bg-amber-400",
   },
-  COMPLETED: {
-    label: "Completado",
-    badge: "border-emerald-400/30 bg-emerald-400/10 text-emerald-300",
-    dot: "bg-emerald-400",
-  },
-  REJECTED: {
-    label: "Rechazado",
-    badge: "border-rose-400/30 bg-rose-400/10 text-rose-300",
-    dot: "bg-rose-400",
-  },
-  FAILED: {
-    label: "Fallido",
-    badge: "border-rose-400/35 bg-rose-500/15 text-rose-300",
-    dot: "bg-rose-500",
-  },
-  CANCELLED: {
-    label: "Cancelado",
-    badge: "border-slate-500/35 bg-slate-500/10 text-slate-300",
-    dot: "bg-slate-400",
-  },
+  COMPLETED: { label: "Completado", badge: "text-emerald-300", dot: "bg-emerald-400" },
+  REJECTED: { label: "Rechazado", badge: "text-rose-300", dot: "bg-rose-400" },
+  FAILED: { label: "Fallido", badge: "text-rose-300", dot: "bg-rose-500" },
+  CANCELLED: { label: "Cancelado", badge: "text-slate-500", dot: "bg-slate-600" },
 };
 
 export const JOB_TYPE_LABEL: Record<JobType, string> = {

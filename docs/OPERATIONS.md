@@ -68,7 +68,7 @@ uv run ponki doctor
 - **Token de UEDi caducado:** `ponki academic sync` avisa; vuelve a ejecutar `uv run ponki academic login`.
 - **Dashboard sin datos académicos:** comprueba que el puente local esté corriendo (`uv run ponki dashboard serve --origin https://ponki-dashboard.pages.dev`) y que el token coincida con `uv run ponki dashboard token`.
 - **Despliegue limpio de la API (Vercel):** desde una copia limpia (`git archive origin/main`), nunca desde un directorio con secretos locales. Ver [evidencia 0003](evidence/0003-vercel-validation.md) y [evidencia 0012](evidence/0012-dashboard-deploy.md).
-- **Despliegue limpio del Dashboard (Cloudflare Pages):**
+- **Despliegue del Dashboard (Cloudflare Pages):** automático con el workflow `Dashboard deploy` en cada push a `main` que toque `apps/dashboard/` (secretos `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`). Si el token caduca o se revoca, el workflow falla en «Check deploy secrets» o en el paso de `wrangler`; renuévalo y relanza con *Run workflow*. Despliegue manual de respaldo:
   ```bash
   cd apps/dashboard && npm ci && npm run build
   wrangler pages deploy dist --project-name ponki-dashboard --branch main

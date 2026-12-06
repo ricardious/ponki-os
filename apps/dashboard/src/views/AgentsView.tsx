@@ -4,6 +4,7 @@ import { Ban, Plus, Sparkles } from "lucide-react";
 
 import { ApiClientError, type PonkiApiClient } from "../api/client";
 import type { AgentMode, JobStatus, JobType, JobView } from "../api/types";
+import { Pane } from "../components/Pane";
 import { StatusBadge } from "../components/StatusBadge";
 import { JOB_TYPE_LABEL, formatDateTime, jobPreview } from "../lib/format";
 
@@ -113,10 +114,10 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
               role="tab"
               aria-selected={filter === opt.value}
               onClick={() => setFilter(opt.value)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`px-2 py-1 font-mono text-xs lowercase transition-colors ${
                 filter === opt.value
-                  ? "bg-[#8B5CF6]/20 text-white ring-1 ring-inset ring-[#8B5CF6]/50"
-                  : "bg-[#0F1121] text-slate-400 hover:bg-[#171A30] hover:text-slate-200"
+                  ? "bg-accent font-semibold text-ink"
+                  : "text-muted hover:bg-raised hover:text-fg"
               }`}
             >
               {opt.label}
@@ -130,7 +131,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
             setShowCreate((prev) => !prev);
             setFeedback(null);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs text-ink font-semibold hover:bg-accent-strong"
         >
           <Plus className="h-4 w-4" />
           Nuevo trabajo
@@ -153,14 +154,14 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
       {showCreate && (
         <form
           onSubmit={handleCreate}
-          className="rounded-xl border border-[#8B5CF6]/40 bg-[#0F1121] p-5 space-y-4"
+          className="border border-accent/40 p-5 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-white">Encolar trabajo</h2>
+            <h2 className="text-base font-semibold text-fg">Encolar trabajo</h2>
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="text-xs text-slate-400 hover:text-white"
+              className="text-xs text-slate-400 hover:text-fg"
             >
               Cerrar
             </button>
@@ -175,7 +176,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                 id="job-type"
                 value={jobType}
                 onChange={(e) => setJobType(e.target.value as JobType)}
-                className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 text-sm text-white"
+                className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 text-sm text-fg"
               >
                 <option value="echo">Echo (prueba sin IA)</option>
                 <option value="agent_opencode">Agente OpenCode</option>
@@ -193,7 +194,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                     id="agent-mode"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as AgentMode)}
-                    className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 text-sm text-white"
+                    className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 text-sm text-fg"
                   >
                     <option value="read_only">Solo lectura</option>
                     <option value="workspace_write">Escritura aislada</option>
@@ -214,7 +215,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                     max={3600}
                     value={timeoutSeconds}
                     onChange={(e) => setTimeoutSeconds(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 font-mono text-sm text-white"
+                    className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 font-mono text-sm text-fg"
                   />
                 </div>
               </>
@@ -235,7 +236,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                   ? "Comprobar conectividad con mi-pc"
                   : "Describe la tarea aislada (recuerda que el prompt se guarda en la API)"
               }
-              className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] p-3 text-sm text-white placeholder:text-slate-500 focus:border-[#38BDF8] focus:outline-none"
+              className="mt-1 w-full border border-line bg-sunken/70 p-3 text-sm text-fg placeholder:text-slate-500 focus:border-live focus:outline-none"
             />
           </div>
 
@@ -251,7 +252,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                   type="checkbox"
                   checked={requiresApproval}
                   onChange={(e) => setRequiresApproval(e.target.checked)}
-                  className="rounded border-[#232744]"
+                  className="rounded border-line"
                 />
                 Pedir aprobación humana
               </label>
@@ -262,14 +263,14 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="rounded-lg border border-[#232744] px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-[#171A30]"
+              className="rounded-lg border border-line px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-raised"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-60"
+              className="rounded-lg bg-accent px-4 py-2 text-xs text-ink font-semibold hover:bg-accent-strong disabled:opacity-60"
             >
               {createMutation.isPending ? "Encolando..." : "Crear trabajo"}
             </button>
@@ -277,14 +278,14 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
         </form>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
-        <section className="overflow-hidden rounded-xl border border-[#232744] bg-[#0F1121]">
+      <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr] lg:items-start [&>*]:min-w-0">
+        <Pane title="cola" meta={`[${filtered.length}]`} bodyClassName="pb-2">
           {filtered.length === 0 ? (
             <p className="p-6 text-sm text-slate-400">
               No hay trabajos en este filtro.
             </p>
           ) : (
-            <div className="divide-y divide-[#232744]">
+            <div>
               {filtered.map((job) => {
                 const isSelected = selected?.id === job.id;
                 return (
@@ -292,13 +293,13 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                     key={job.id}
                     type="button"
                     onClick={() => setSelectedId(job.id)}
-                    className={`flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors ${
-                      isSelected ? "bg-[#8B5CF6]/15" : "hover:bg-[#171A30]"
+                    className={`flex w-full items-start justify-between gap-4 border-l-2 px-4 py-2.5 text-left transition-colors ${
+                      isSelected ? "border-accent bg-accent/[0.07]" : "border-transparent hover:bg-raised/60"
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-[#C4B5FD]">
+                        <span className="text-xs font-medium text-accent-soft">
                           {JOB_TYPE_LABEL[job.type]}
                         </span>
                         <span className="font-mono text-xs text-slate-500">
@@ -316,15 +317,15 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
               })}
             </div>
           )}
-        </section>
+        </Pane>
 
-        <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-5">
+        <Pane title="detalle" bodyClassName="px-5 pb-5">
           {selected ? (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#232744] pb-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-base font-semibold text-white">
+                    <h2 className="text-base font-semibold text-fg">
                       {JOB_TYPE_LABEL[selected.type]}
                     </h2>
                     <StatusBadge status={selected.status} />
@@ -368,7 +369,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
 
               <div>
                 <h3 className="text-xs font-medium text-slate-400">Payload</h3>
-                <pre className="mt-1 max-h-40 overflow-auto rounded-lg border border-[#232744] bg-[#070812] p-3 font-mono text-xs text-slate-200">
+                <pre className="mt-1 max-h-40 overflow-auto border border-line bg-sunken/70 p-3 font-mono text-xs text-slate-200">
                   {JSON.stringify(selected.payload, null, 2)}
                 </pre>
               </div>
@@ -376,7 +377,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
               {selected.result && (
                 <div>
                   <h3 className="text-xs font-medium text-slate-400">Resultado</h3>
-                  <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-[#232744] bg-[#070812] p-3 font-mono text-xs text-slate-100">
+                  <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap border border-line bg-sunken/70 p-3 font-mono text-xs text-slate-100">
                     {JSON.stringify(selected.result, null, 2)}
                   </pre>
                 </div>
@@ -392,7 +393,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
           ) : (
             <p className="text-sm text-slate-400">Selecciona un trabajo para ver sus detalles.</p>
           )}
-        </section>
+        </Pane>
       </div>
     </div>
   );

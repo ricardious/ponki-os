@@ -25,6 +25,7 @@ from ponki_worker.agents.base import clean_text
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.executor import JobOutcome
 from ponki_worker.settings import parse_admin_token
+from ponki_worker.telegram import Fmt, format_ai_reply, human_bytes
 
 CODE_CHARS = 8
 SUMMARY_CHARS = 1500
@@ -83,30 +84,41 @@ class Approver:
     artifacts_dir: Path
 
 
-def describe(job: JobView, files: list[ArtifactView], artifacts_dir: Path) -> str:
+def describe(
+    job: JobView, files: list[ArtifactView], artifacts_dir: Path, *, html: bool = False
+) -> str:
     """What the decision covers. Everything here was produced by an agent."""
+    fmt = Fmt(html=html)
     result = job.result or {}
     summary = clean_text(str(result.get("summary") or json.dumps(result, ensure_ascii=False)))
     if len(summary) > SUMMARY_CHARS:
         summary = summary[:SUMMARY_CHARS].rstrip() + "…"
-    lines = [
-        f"🔏 Resultado para aprobar · {job.type.value}",
-        f"Trabajo {job.id}",
-        "",
-        summary,
+
+    sections = [
+        f"🔏 {fmt.b('Resultado para aprobar')}\n"
+        f"{fmt.i(f'{job.type.value} · trabajo {str(job.id)[:8]}')}",
+        format_ai_reply(summary, html=html),
     ]
     if files:
-        lines.append("")
-        lines.append("Archivos:")
+        file_lines = [fmt.b("Archivos")]
         directory = artifacts_dir / str(job.id)
         for item in files:
-            local = "ok" if verify(directory, item.name, item.sha256) else "NO COINCIDE EN LA PC"
-            lines.append(f"• {item.name} · {item.size_bytes} bytes · {local}")
+            ok = verify(directory, item.name, item.sha256)
+            status = "✅ coincide" if ok else "⚠️ NO COINCIDE EN LA PC"
+            file_lines.append(
+                f"• {fmt.code(item.name)} · {human_bytes(item.size_bytes)} · {status}"
+            )
+        sections.append("\n".join(file_lines))
     sha = job.result_sha256 or ""
-    lines += [
-        "",
-        f"Para aprobar: /aprobar {code(sha)}",
-        f"Para rechazar: /rechazar {code(sha)}",
-        "Solo aprueba este resultado; no entrega ni ejecuta nada.",
-    ]
-    return "\n".join(lines)
+    key = code(sha)
+    sections.append(
+        "\n".join(
+            [
+                fmt.b("Decidir"),
+                f"• Aprobar: {fmt.code(f'/aprobar {key}')}",
+                f"• Rechazar: {fmt.code(f'/rechazar {key}')}",
+                fmt.i("Solo aprueba este resultado; no entrega ni ejecuta nada."),
+            ]
+        )
+    )
+    return "\n\n".join(sections)

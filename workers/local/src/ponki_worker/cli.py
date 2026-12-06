@@ -53,7 +53,7 @@ from ponki_worker.academic import (
     SessionStore,
     Snapshot,
     SnapshotStore,
-    describe_changes,
+    collect_changes,
     download_materials,
     login_url,
     new_passport,
@@ -112,6 +112,7 @@ from ponki_worker.classes.notices import (
     parse_notices,
 )
 from ponki_worker.classes.notices import describe as describe_notice
+from ponki_worker.classes.notices import format_detected as format_detected_notices
 from ponki_worker.classes.transcript import (
     ClassStore,
     Transcript,
@@ -896,20 +897,20 @@ def academic_sync(
         return old, new
 
     old, new = _run(go)
-    changes = describe_changes(old, new)
-    for change in changes:
-        console.print(f"• {change}", markup=False, highlight=False)
+    structured = collect_changes(old, new)
+    for change in structured:
+        console.print(f"• {change.to_english()}", markup=False, highlight=False)
     for warning in new.warnings:
         console.print(f"! {warning}", markup=False, highlight=False)
     console.print(
         f"{len(new.courses)} courses, {sum(len(c.assignments) for c in new.courses)} assignments, "
         f"{sum(len(c.materials) for c in new.courses)} files listed."
     )
-    message = format_changes(changes, new.warnings)
+    message = format_changes(structured, new.warnings, html=True)
     if notify and message:
         # The snapshot is already saved: a failed message must not fail the synchronization.
         try:
-            _telegram(state).send_now(message)
+            _telegram(state).send_now(message, html=True)
             console.print("Changes sent to Telegram.")
         except PonkiError as exc:
             err_console.print(f"! Telegram: {_describe(exc)}", markup=False, highlight=False)
@@ -919,8 +920,8 @@ class _Telegram:
     def __init__(self, sender: TelegramSender) -> None:
         self.sender = sender
 
-    def send_now(self, text: str) -> None:
-        asyncio.run(self.sender.send(text, silent=is_quiet(utcnow())))
+    def send_now(self, text: str, *, html: bool = False) -> None:
+        asyncio.run(self.sender.send(text, silent=is_quiet(utcnow()), html=html))
 
 
 def _telegram(state: CliState) -> _Telegram:
@@ -967,14 +968,17 @@ def academic_alerts(
     items: list[tuple[Pending, bool | None]] = [
         (item, ok) for (_, item), ok in zip(due, live, strict=True) if ok is not False
     ]
-    messages = [format_reminders(items, now)] if items else []
+    as_html = not dry_run
+    messages = [format_reminders(items, now, html=as_html)] if items else []
     send_summary = summary or summary_due(alert_state, now)
     if send_summary:
-        messages.append(format_summary(snapshot, now, notices=notices))
+        messages.append(format_summary(snapshot, now, notices=notices, html=as_html))
     send_plan = weekly_plan or plan_due(alert_state, now)
     if send_plan:
         messages.append(
-            format_weekly_plan(snapshot, now, notices=notices, store=_notes_store(state))
+            format_weekly_plan(
+                snapshot, now, notices=notices, store=_notes_store(state), html=as_html
+            )
         )
     if dry_run:
         for text in messages:
@@ -986,7 +990,7 @@ def academic_alerts(
         try:
             telegram = _telegram(state)
             for text in messages:
-                telegram.send_now(text)
+                telegram.send_now(text, html=True)
         except PonkiError as exc:
             raise _abort(_describe(exc)) from None
     alert_state.reminded |= dict.fromkeys(keys, now)  # submitted ones are settled too
@@ -1618,10 +1622,11 @@ def notes_plan(
         raise _abort(str(exc)) from None
     if snapshot is None and not notices:
         raise _abort("nothing synchronized yet; run: ponki academic sync")
+    now = utcnow()
     try:
         text = format_weekly_plan(
             snapshot,
-            utcnow(),
+            now,
             notices=notices,
             store=store,
             days=days,
@@ -1632,7 +1637,16 @@ def notes_plan(
     console.print(text, markup=False, highlight=False)
     if send:
         try:
-            _telegram(state).send_now(text)
+            html_text = format_weekly_plan(
+                snapshot,
+                now,
+                notices=notices,
+                store=store,
+                days=days,
+                horizon_days=horizon,
+                html=True,
+            )
+            _telegram(state).send_now(html_text, html=True)
         except PonkiError as exc:
             raise _abort(_describe(exc)) from None
         console.print("Weekly study plan sent to Telegram.")
@@ -1982,14 +1996,18 @@ def classes_live(
             raise ConfigurationError(f"{adapter.name}: {problem}")
         return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=300)
 
+    as_html = sender is not None
+
     async def send(text: str) -> None:
         if sender is None:
             console.print(Text(text), "")
         else:
-            await sender.send(text, silent=is_quiet(utcnow()))
+            await sender.send(text, silent=is_quiet(utcnow()), html=True)
 
     live = LiveClass()
-    reporter = LiveReporter(live, title, send, None if no_ai else ask, every_seconds=every * 60)
+    reporter = LiveReporter(
+        live, title, send, None if no_ai else ask, every_seconds=every * 60, html=as_html
+    )
     receiver = Receiver(live, token, port)
     started = datetime.now().astimezone()
 
@@ -2032,13 +2050,7 @@ def classes_live(
             error(f"dates not extracted: {exc}")
             return
         if found:
-            lines = [describe_notice(n) for n in found]
-            await send(
-                "📅 Fechas de la clase, agregadas a tus recordatorios "
-                f"({len(added)} nuevas):\n"
-                + "\n".join(lines)
-                + "\nSi alguna está mal: ponki classes forget N"
-            )
+            await send(format_detected_notices(found, len(added), html=as_html))
 
     console.print(
         f"Listening on 127.0.0.1:{port}. Turn on CC in Meet; the extension sends the captions.",

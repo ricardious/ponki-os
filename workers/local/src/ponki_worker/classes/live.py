@@ -28,6 +28,7 @@ from ponki_worker.agents.base import AgentOutput
 from ponki_worker.classes.transcript import TEACHER, ClassStore, Cue, Transcript, anonymize
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
+from ponki_worker.telegram import Fmt, clean_course_name, format_ai_reply
 
 TOKEN_FILE = "live.token"  # noqa: S105 - a file name, not a secret
 DEFAULT_PORT = 8765
@@ -181,8 +182,8 @@ estudiante de ingeniería de la USAC. Recibes la transcripción automática de M
 minutos {first}\u2013{last}. Tiene errores de reconocimiento y muletillas. "{TEACHER}" es el \
 catedrático; "Estudiante N", otros estudiantes.
 
-Escribe un aviso para Telegram, en español y texto plano (sin Markdown), de 8 líneas como \
-máximo, con solo lo importante de estos minutos:
+Escribe un aviso para Telegram, en español, claro y fácil de leer en teléfono (viñetas con "•", \
+sin tablas ni etiquetas HTML), de 8 líneas como máximo, con solo lo importante de estos minutos:
 - Primero, si los hay, con "⚠": anuncios de exámenes, tareas, entregas, fechas, puntos o \
 algo que el catedrático pida hacer o diga que entra en el examen.
 - Luego, los conceptos, definiciones o fórmulas que explicó, en una línea cada uno.
@@ -206,8 +207,8 @@ en vivo para un estudiante de ingeniería de la USAC. Abajo está su transcripci
 de Meet: tiene errores y muletillas. "{TEACHER}" es el catedrático; "Estudiante N", otros \
 estudiantes.
 
-Escribe el resumen final para Telegram, en español y texto plano (sin Markdown), de 25 \
-líneas como máximo:
+Escribe el resumen final para Telegram, en español, claro y fácil de leer en teléfono (viñetas \
+con "•", sin tablas ni etiquetas HTML), de 25 líneas como máximo:
 1. "⚠ Pendientes": tareas, entregas, exámenes, fechas y lo que dijo que entra en el examen \
 (o "ninguno").
 2. "Temas": lo que se explicó, en orden, una línea por tema, con su minuto aproximado.
@@ -234,6 +235,7 @@ class LiveReporter:
     ask: Ask | None  # None: alerts only, no AI
     every_seconds: int = 600
     clock: Callable[[], float] = time.monotonic
+    html: bool = False
     summaries: list[str] = field(default_factory=list)
     _last_summary: float | None = None
     _last_alert: float | None = None
@@ -246,10 +248,15 @@ class LiveReporter:
             self._last_alert is not None and now - self._last_alert < ALERT_GAP_SECONDS
         ):
             return
-        body = "\n".join(f"min {c.start // 60}: {c.text[-300:]}" for c in self._held[-4:])
+        fmt = Fmt(html=self.html)
+        course = clean_course_name(self.title)
+        body = "\n".join(
+            f"• {fmt.code(f'min {c.start // 60}')} {fmt.esc(c.text[-300:])}"
+            for c in self._held[-4:]
+        )
         self._held.clear()
         self._last_alert = now
-        await self.send(f"⚠ {self.title}, en vivo\n{body}")
+        await self.send(f"⚠️ {fmt.b(f'{course} · en vivo')}\n\n{body}")
 
     async def summary(self, *, force: bool = False) -> bool:
         now = self.clock()
@@ -266,8 +273,11 @@ class LiveReporter:
         text = answer.summary.strip()
         if not text or text.strip(". ").upper() == NOTHING:
             return False
-        self.summaries.append(text)
-        await self.send(f"📚 {self.title}, min {first}\u2013{last}\n{text}")
+        self.summaries.append(format_ai_reply(text, html=False))
+        fmt = Fmt(html=self.html)
+        course = clean_course_name(self.title)
+        rendered = format_ai_reply(text, html=self.html)
+        await self.send(f"📚 {fmt.b(f'{course} · min {first}\u2013{last}')}\n\n{rendered}")
         return True
 
     async def final(self) -> str | None:
@@ -277,8 +287,11 @@ class LiveReporter:
         answer = await self.ask(final_prompt(self.title, cues))
         text = answer.summary.strip()
         if text:
-            cut = "" if answer.complete else "\n(El resumen quedó cortado.)"
-            await self.send(f"🏁 {self.title}, resumen final\n{text}{cut}")
+            fmt = Fmt(html=self.html)
+            course = clean_course_name(self.title)
+            rendered = format_ai_reply(text, html=self.html)
+            cut = "" if answer.complete else f"\n\n{fmt.i('(El resumen quedó cortado.)')}"
+            await self.send(f"🏁 {fmt.b(f'{course} · resumen final')}\n\n{rendered}{cut}")
         return text or None
 
 

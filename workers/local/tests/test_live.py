@@ -121,7 +121,7 @@ def test_periodic_summary_only_of_new_text():
     assert not asyncio.run(rep.summary())  # starts the timer
     clock.now += 601
     assert asyncio.run(rep.summary())
-    assert sent == ["📚 SO2, min 0\u20131\nPaginación de dos niveles."]
+    assert sent == ["📚 SO2 · min 0\u20131\n\nPaginación de dos niveles."]
     assert "ANA" not in agent.prompts[0]
     assert "<clase>" in agent.prompts[0]
     clock.now += 601
@@ -148,7 +148,7 @@ def test_without_ai_only_alerts():
     clock.now += 700
     assert not asyncio.run(rep.summary())
     asyncio.run(rep.alerts())
-    assert sent == ["⚠ SO2, en vivo\nmin 0: la tarea es para el lunes"]
+    assert sent == ["⚠️ SO2 · en vivo\n\n• min 0 la tarea es para el lunes"]
     rep.live.update(batch((2, "ANA PÉREZ", "y el examen el viernes")))
     clock.now += 10
     asyncio.run(rep.alerts())
@@ -164,8 +164,34 @@ def test_final_summary_of_the_whole_class():
     rep, sent = reporter(clock, agent)
     rep.live.update(batch((0, "ANA PÉREZ", LECTURE)))
     assert asyncio.run(rep.final()) == "Pendientes: ninguno."
-    assert sent == ["🏁 SO2, resumen final\nPendientes: ninguno."]
+    assert sent == ["🏁 SO2 · resumen final\n\nPendientes: ninguno."]
     assert "ANA" not in agent.prompts[0]
+
+
+def test_live_reporter_html_mode_escapes_captions_and_formats_summary():
+    clock = Clock()
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    live = LiveClass(clock=clock)
+    rep = LiveReporter(
+        live,
+        "SISTEMAS OPERATIVOS 2 Sección A",
+        send,
+        Agent("**Tema**: <paginación>"),
+        every_seconds=600,
+        clock=clock,
+        html=True,
+    )
+    live.update(batch((0, "ANA", LECTURE), (1, "ANA", "el parcial <hoy>")))
+    clock.now += 700
+    asyncio.run(rep.alerts())
+    asyncio.run(rep.summary(force=True))
+    assert "<b>Sistemas Operativos 2 · en vivo</b>" in sent[0]
+    assert "&lt;hoy&gt;" in sent[0]
+    assert "<b>Tema</b>: &lt;paginación&gt;" in sent[1]
 
 
 def receiver() -> Receiver:
@@ -231,7 +257,7 @@ def test_follow_serves_on_loopback_until_stopped(unused_tcp_port):
         await task
         return sent
 
-    assert asyncio.run(scenario()) == ["⚠ SO2, en vivo\nmin 0: el parcial"]
+    assert asyncio.run(scenario()) == ["⚠️ SO2 · en vivo\n\n• min 0 el parcial"]
 
 
 def test_follow_stops_when_captions_stop(unused_tcp_port):

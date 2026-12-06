@@ -226,3 +226,26 @@ async def test_disabled_without_admin_token(make_bot, telegram, api):
     telegram.message("/pendientes")
     await make_bot(approvals=False).poll_once(wait=0)
     assert "no están activadas" in telegram.sent[0]
+
+
+def test_describe_html_escapes_untrusted_text_and_formats_size(tmp_path):
+    job_id = uuid4()
+    job = job_view(job_id)
+    job = job.model_copy(
+        update={"result": {"summary": "Revisar <script> & **ok**", "artifacts": []}}
+    )
+    artifact = ArtifactView(
+        id=uuid4(),
+        job_id=job_id,
+        name="informe_<1>.pdf",
+        media_type="application/pdf",
+        size_bytes=14_238,
+        sha256="f" * 64,
+        created_at=datetime.now(UTC),
+    )
+    rendered = describe(job, [artifact], tmp_path, html=True)
+    assert "<script>" not in rendered
+    assert "&lt;script&gt; &amp; <b>ok</b>" in rendered
+    assert "<code>informe_&lt;1&gt;.pdf</code>" in rendered
+    assert "13.9 KB" in rendered
+    assert f"<code>/aprobar {code(SHA)}</code>" in rendered

@@ -33,7 +33,7 @@ from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.notes import NotesStore, format_weekly_plan
-from ponki_worker.telegram import TelegramError, TelegramSender
+from ponki_worker.telegram import Fmt, TelegramError, TelegramSender, format_ai_reply
 
 logger = logging.getLogger("ponki_worker.bot")
 
@@ -50,18 +50,31 @@ GRADE_WORDS = re.compile(
     re.IGNORECASE,
 )
 
-HELP = """Soy PonkiOS. Escríbeme lo que quieras saber de tus cursos o pídeme ayuda para estudiar.
 
-Comandos rápidos (sin IA):
-/tareas — lo pendiente de los próximos 14 días
-/resumen — los próximos 7 días
-/plan — plan de estudio de los próximos 7 días
-/olvidar — borra la conversación reciente
-/pendientes — resultados de agentes por aprobar
-/aprobar CÓDIGO, /rechazar CÓDIGO — decidir sobre uno de ellos
-/ayuda — este mensaje
+def format_help(*, html: bool = False) -> str:
+    fmt = Fmt(html=html)
+    return "\n\n".join(
+        [
+            f"👋 {fmt.b('PonkiOS')}\n"
+            "Escríbeme lo que quieras saber de tus cursos o pídeme ayuda para estudiar.",
+            f"{fmt.b('Comandos rápidos')} {fmt.i('(sin IA)')}\n"
+            "• /resumen — pendientes de los próximos 7 días\n"
+            "• /tareas — pendientes de los próximos 14 días\n"
+            "• /plan — plan de estudio semanal\n"
+            "• /olvidar — borra la conversación reciente\n"
+            "• /ayuda — muestra este mensaje",
+            f"{fmt.b('Aprobaciones')}\n"
+            "• /pendientes — resultados de agentes por aprobar\n"
+            f"• {fmt.code('/aprobar CÓDIGO')} · {fmt.code('/rechazar CÓDIGO')}",
+            fmt.i(
+                "No entrego tareas ni cambio nada en UEDi. "
+                "Aprobar un resultado solo lo acepta; no ejecuta nada."
+            ),
+        ]
+    )
 
-No entrego tareas ni cambio nada en UEDi. Aprobar un resultado solo lo acepta: no ejecuta nada."""
+
+HELP = format_help(html=False)
 APPROVAL_DAYS = 7
 
 LIVE_AHEAD = timedelta(days=7)
@@ -212,7 +225,8 @@ def build_prompt(
 de la USAC. Le respondes por Telegram.
 
 Reglas:
-- Responde en español, en texto plano: sin Markdown, sin tablas, sin encabezados. Sé breve \
+- Responde en español, de forma clara y fácil de leer en teléfono: párrafos cortos, viñetas \
+con "•" y **negrita** solo para lo importante. Sin tablas Markdown ni etiquetas HTML. Sé breve \
 (unas 15 líneas como máximo) salvo que te pida más detalle.
 - Para preguntas sobre sus cursos, tareas, fechas o notas usa solo los datos de UEDi de abajo. \
 Si algo no está ahí, dilo; no inventes fechas, notas ni tareas.
@@ -283,15 +297,19 @@ class Bot:
             if self.now() - sent > STALE_AFTER:
                 stale += 1
                 continue
-            await self.sender.send(await self.answer(message.get("text")))
+            await self.sender.send(await self.answer(message.get("text"), html=True), html=True)
         if stale:
+            noun = "mensaje" if stale == 1 else "mensajes"
             await self.sender.send(
-                f"Ignoré {stale} mensaje(s) de hace más de una hora (la PC estaba apagada). "
-                "Pregúntame de nuevo si sigue haciendo falta."
+                f"⏳ Ignoré <b>{stale}</b> {noun} de hace más de una hora "
+                "<i>(la PC estaba apagada)</i>.\n"
+                "Pregúntame de nuevo si sigue haciendo falta.",
+                html=True,
             )
         return len(updates)
 
-    async def answer(self, text: object) -> str:
+    async def answer(self, text: object, *, html: bool = False) -> str:
+        fmt = Fmt(html=html)
         if not isinstance(text, str) or not text.strip():
             return "Por ahora solo entiendo mensajes de texto."
         text = text.strip()
@@ -299,31 +317,36 @@ class Bot:
         now = self.now()
         snapshot = self._snapshot()
         if command in ("/start", "/ayuda", "/help"):
-            return HELP
+            return format_help(html=html)
         if command in ("/tareas", "/resumen"):
             if snapshot is None:
-                return "Aún no hay datos de UEDi en la PC."
+                return (
+                    f"Aún no hay datos de UEDi en la PC. Ejecuta {fmt.code('ponki academic sync')}."
+                )
             days = 14 if command == "/tareas" else 7
-            return format_summary(snapshot, now, days=days, notices=self._notices())
+            return format_summary(snapshot, now, days=days, notices=self._notices(), html=html)
         if command == "/plan":
             notices = self._notices()
             if snapshot is None and not notices:
                 return "Aún no hay datos de UEDi ni fechas de clase en la PC."
-            return format_weekly_plan(snapshot, now, notices=notices, store=self.notes)
+            return format_weekly_plan(snapshot, now, notices=notices, store=self.notes, html=html)
         if command == "/olvidar":
             self.state.history = []
             self.store.save(self.state)
-            return "Listo, olvidé la conversación reciente."
+            return "🧹 Listo, olvidé la conversación reciente."
         if command in ("/aprobar", "/rechazar", "/pendientes"):
             if self.approver is None:
-                return "Las aprobaciones desde Telegram no están activadas en la PC (ADR-0016)."
+                return (
+                    "Las aprobaciones desde Telegram no están activadas en la PC "
+                    f"{fmt.i('(ADR-0016)')}."
+                )
             if command == "/pendientes":
-                return await self._waiting()
+                return await self._waiting(html=html)
             argument = text.split()[1] if len(text.split()) > 1 else ""
-            return await self._decide(argument, approve=command == "/aprobar")
+            return await self._decide(argument, approve=command == "/aprobar", html=html)
         if command is not None:
-            return HELP
-        return await self._ask(text, snapshot, now)
+            return format_help(html=html)
+        return await self._ask(text, snapshot, now, html=html)
 
     # ------------------------------------------------------------ approvals (ADR-0016)
 
@@ -349,28 +372,36 @@ class Bot:
                 job, files = await self.approver.fetch(job_id)
                 if job.status is JobStatus.WAITING_APPROVAL and job.result_sha256:
                     self._remember(job.id, job.result_sha256)
-                    await self.sender.send(describe(job, files, self.approver.artifacts_dir))
+                    await self.sender.send(
+                        describe(job, files, self.approver.artifacts_dir, html=True), html=True
+                    )
             except PonkiError as exc:
                 logger.warning("approval %s not announced yet: %s", job_id, exc)
                 return
             self.inbox.done(job_id)
 
-    async def _waiting(self) -> str:
+    async def _waiting(self, *, html: bool = False) -> str:
+        fmt = Fmt(html=html)
         try:
             jobs = await self.approver.waiting() if self.approver else []
         except PonkiError as exc:
-            return f"No pude consultar la API: {exc}"
-        if not jobs:
-            return "No hay resultados esperando aprobación."
-        lines = ["Esperando aprobación:"]
-        for job in jobs:
-            if job.result_sha256:
-                key = self._remember(job.id, job.result_sha256)
-                summary = _line(str((job.result or {}).get("summary") or ""), 160)
-                lines.append(f"• {job.type.value} · {summary}\n  /aprobar {key} · /rechazar {key}")
-        return "\n".join(lines)
+            return f"⚠️ No pude consultar la API: {fmt.esc(exc)}"
+        ready = [(job, job.result_sha256) for job in jobs if job.result_sha256]
+        if not ready:
+            return "✅ No hay resultados esperando aprobación."
+        blocks = [f"🔏 {fmt.b('Esperando aprobación')} {fmt.i(f'({len(ready)})')}"]
+        for job, sha in ready:
+            key = self._remember(job.id, sha)
+            summary = _line(str((job.result or {}).get("summary") or ""), 160)
+            blocks.append(
+                f"• {fmt.b(job.type.value)}\n"
+                f"  {fmt.esc(summary)}\n"
+                f"  {fmt.code(f'/aprobar {key}')} · {fmt.code(f'/rechazar {key}')}"
+            )
+        return "\n\n".join(blocks)
 
-    async def _decide(self, argument: str, *, approve: bool) -> str:
+    async def _decide(self, argument: str, *, approve: bool, html: bool = False) -> str:
+        fmt = Fmt(html=html)
         verb = "aprobar" if approve else "rechazar"
         waiting = self.state.approvals.get(argument.strip().lower())
         if waiting is None or self.approver is None:
@@ -378,18 +409,21 @@ class Bot:
         try:
             job, _ = await self.approver.fetch(waiting.job_id)
             if job.status is not JobStatus.WAITING_APPROVAL:
-                result = f"Ese trabajo ya está {job.status.value}: no hice nada."
+                result = f"Ese trabajo ya está {fmt.b(job.status.value)}: no hice nada."
             elif job.result_sha256 != waiting.result_sha256:
                 result = (
-                    "El resultado cambió desde que te lo mostré: no hice nada. Usa /pendientes."
+                    "⚠️ El resultado cambió desde que te lo mostré: no hice nada. Usa /pendientes."
                 )
             else:
                 # Bound to the version shown: the API answers 409 if it changed meanwhile.
                 done = await self.approver.decide(job.id, waiting.result_sha256, approve)
                 label = "✅ Aprobado" if approve else "❌ Rechazado"
-                result = f"{label}: {done.id} ({done.status.value})"
+                result = (
+                    f"{fmt.b(label)}: {fmt.code(str(done.id)[:8])} "
+                    f"{fmt.i(f'({done.status.value})')}"
+                )
         except PonkiError as exc:
-            return f"No pude {verb}: {exc}. Revisa el estado con /pendientes."
+            return f"⚠️ No pude {verb}: {fmt.esc(exc)}. Revisa el estado con /pendientes."
         self.state.approvals.pop(argument.strip().lower(), None)
         self.store.save(self.state)
         return result
@@ -406,7 +440,9 @@ class Bot:
         except PonkiError:
             return None
 
-    async def _ask(self, question: str, snapshot: Snapshot | None, now: datetime) -> str:
+    async def _ask(
+        self, question: str, snapshot: Snapshot | None, now: datetime, *, html: bool = False
+    ) -> str:
         if len(question) > MAX_QUESTION:
             return f"Es muy largo: envíame como máximo {MAX_QUESTION} caracteres."
         today = now.astimezone().date()
@@ -422,21 +458,22 @@ class Bot:
         prompt = build_prompt(question, snapshot, self.state.history, now, self._notices())
         typing = asyncio.create_task(self._typing())
         try:
-            reply = clean_answer(await self.ask(prompt))
+            raw_reply = clean_answer(await self.ask(prompt))
         except (HandlerFailedError, PonkiError) as exc:
             logger.warning("agent failed: %s", exc)
-            return "No pude responder ahora: la IA falló. Inténtalo de nuevo en un rato."
+            return "⚠️ No pude responder ahora: la IA falló. Inténtalo de nuevo en un rato."
         finally:
             typing.cancel()
             with suppress(asyncio.CancelledError):
                 await typing
+        plain_reply = format_ai_reply(raw_reply, html=False)
         self.state.history = [
             *self.state.history,
             Turn(role="owner", text=question, at=now),
-            Turn(role="bot", text=reply, at=self.now()),
+            Turn(role="bot", text=plain_reply, at=self.now()),
         ][-2 * HISTORY_TURNS :]
         self.store.save(self.state)
-        return reply
+        return format_ai_reply(raw_reply, html=html)
 
     async def _refresh(self, snapshot: Snapshot | None, now: datetime) -> Snapshot | None:
         """The snapshot can be hours old: re-read what is due soon, as reminders do."""

@@ -1,12 +1,16 @@
-"""Telegram for one private chat: notifications (ADR-0014) and the owner's messages (ADR-0015).
+"""Telegram for one private chat: notifications (ADR-0014), bot (ADR-0015) and safe HTML (ADR-0026).
 
-Plain text only: no parse mode, so names coming from Moodle cannot inject formatting or links.
+Untrusted data (Moodle, transcripts, agent output) is always escaped before wrapping in Telegram
+HTML tags, and link previews stay disabled so external text can never inject markup or links.
 The bot token is part of the request URL, so it never appears in errors or logs from here.
 """
 
 import json
 import logging
+import re
 import stat
+from dataclasses import dataclass
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +27,41 @@ CHAT_FILE = "telegram.json"
 # httpx logs request URLs at INFO; the URL carries the token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
+_SECTION_TAIL = re.compile(r"(?:\s*-\s*|\s+)secci[oó]n\s+\S+\s*$", re.IGNORECASE)
+_CLASS_PREFIX = re.compile(r"^clase\s+magistral\s+", re.IGNORECASE)
+_CODE_PREFIX = re.compile(r"^\d{3,5}\s*(?:-\s*)?(?=[A-Za-zÁÉÍÓÚÜÑáéíóúüñ])")
+_ROMAN = frozenset({"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"})
+_LOWER_WORDS = frozenset(
+    {
+        "a",
+        "al",
+        "con",
+        "de",
+        "del",
+        "e",
+        "el",
+        "en",
+        "la",
+        "las",
+        "los",
+        "o",
+        "para",
+        "por",
+        "sin",
+        "u",
+        "y",
+    }
+)
+
+_HTML_TAG = re.compile(r"<(/?)(b|i|code|pre|blockquote)>")
+_FENCED_BLOCK = re.compile(r"```[A-Za-z0-9_+-]*\n?(.*?)```", re.DOTALL)
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
+_BULLET = re.compile(r"^([ \t]*)[-*]\s+", re.MULTILINE)
+_BOLD_STAR = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+_BOLD_UNDER = re.compile(r"__(?=\S)(.+?)(?<=\S)__")
+_ITALIC_STAR = re.compile(r"(?<!\*)\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\*)")
+
 
 class TelegramError(PonkiError):
     """Telegram could not be reached or refused the message."""
@@ -31,6 +70,100 @@ class TelegramError(PonkiError):
 class TelegramConfig(BaseModel):
     token: SecretStr
     chat_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class Fmt:
+    """Safe renderer for Telegram HTML (html=True) or clean plain text (html=False)."""
+
+    html: bool = False
+
+    def esc(self, text: object) -> str:
+        raw = str(text)
+        return html_escape(raw, quote=False) if self.html else raw
+
+    def b(self, text: object) -> str:
+        escaped = self.esc(text)
+        return f"<b>{escaped}</b>" if self.html else escaped
+
+    def i(self, text: object) -> str:
+        escaped = self.esc(text)
+        return f"<i>{escaped}</i>" if self.html else escaped
+
+    def code(self, text: object) -> str:
+        escaped = self.esc(text)
+        return f"<code>{escaped}</code>" if self.html else escaped
+
+    def quote(self, text: object) -> str:
+        escaped = self.esc(text)
+        return f"<blockquote>{escaped}</blockquote>" if self.html else escaped
+
+
+def clean_course_name(name: str) -> str:
+    """Make verbose Moodle/Meet course titles concise and readable on a phone screen."""
+    cleaned = " ".join(name.split())
+    cleaned = _CLASS_PREFIX.sub("", cleaned).strip()
+    cleaned = _SECTION_TAIL.sub("", cleaned).strip(" -")
+    cleaned = _CODE_PREFIX.sub("", cleaned).strip()
+    if not cleaned:
+        return " ".join(name.split())
+    letters = [ch for ch in cleaned if ch.isalpha()]
+    # Keep short acronyms like "SO2", "IPC1", "BD1" uppercase; soften ALL-CAPS course titles.
+    if letters and all(ch.isupper() for ch in letters) and (" " in cleaned or len(cleaned) > 5):
+        words = cleaned.split(" ")
+        titled: list[str] = []
+        for idx, word in enumerate(words):
+            if word in _ROMAN or (len(word) <= 4 and any(ch.isdigit() for ch in word)):
+                titled.append(word)
+            elif idx > 0 and word.casefold() in _LOWER_WORDS:
+                titled.append(word.casefold())
+            else:
+                titled.append(word.capitalize())
+        return " ".join(titled)
+    return cleaned
+
+
+def human_bytes(size: int) -> str:
+    """Readable file size: 5 B, 13.9 KB, 2.4 MB."""
+    if size < 1024:
+        return f"{size} B"
+    value = float(size)
+    for unit in ("KB", "MB", "GB"):
+        value /= 1024.0
+        if value < 1024.0 or unit == "GB":
+            return f"{value:.1f} {unit}"
+    return f"{size} B"
+
+
+def format_ai_reply(text: str, *, html: bool = False) -> str:
+    """Render an AI reply safely: escape first, then convert simple Markdown to clean HTML/text."""
+    source = html_escape(text, quote=False) if html else text
+    placeholders: list[str] = []
+
+    def stash(rendered: str) -> str:
+        token = f"\x00PH{len(placeholders)}\x00"
+        placeholders.append(rendered)
+        return token
+
+    def replace_fenced(match: re.Match[str]) -> str:
+        body = match.group(1).strip("\n")
+        return stash(f"<pre>{body}</pre>" if html else body)
+
+    def replace_inline(match: re.Match[str]) -> str:
+        body = match.group(1)
+        return stash(f"<code>{body}</code>" if html else body)
+
+    work = _FENCED_BLOCK.sub(replace_fenced, source)
+    work = _INLINE_CODE.sub(replace_inline, work)
+    work = _HEADING.sub(lambda m: f"<b>{m.group(1)}</b>" if html else m.group(1), work)
+    work = _BULLET.sub(r"\1• ", work)
+    work = _BOLD_STAR.sub(lambda m: f"<b>{m.group(1)}</b>" if html else m.group(1), work)
+    work = _BOLD_UNDER.sub(lambda m: f"<b>{m.group(1)}</b>" if html else m.group(1), work)
+    work = _ITALIC_STAR.sub(lambda m: f"<i>{m.group(1)}</i>" if html else m.group(1), work)
+
+    for index, rendered in enumerate(placeholders):
+        work = work.replace(f"\x00PH{index}\x00", rendered)
+    return work
 
 
 def _read_private(path: Path) -> str:
@@ -73,6 +206,85 @@ def split(text: str, limit: int = MAX_CHARS) -> list[str]:
     return chunks
 
 
+def _update_open_tags(segment: str, open_tags: list[str]) -> list[str]:
+    tags = list(open_tags)
+    for match in _HTML_TAG.finditer(segment):
+        closing, name = bool(match.group(1)), match.group(2)
+        if not closing:
+            tags.append(name)
+        elif name in tags:
+            idx = len(tags) - 1 - tags[::-1].index(name)
+            tags.pop(idx)
+    return tags
+
+
+def _close_tags(tags: list[str]) -> str:
+    return "".join(f"</{tag}>" for tag in reversed(tags))
+
+
+def _open_tags(tags: list[str]) -> str:
+    return "".join(f"<{tag}>" for tag in tags)
+
+
+def _safe_cut(text: str, max_len: int) -> int:
+    """Find a cut index <= max_len that does not split an HTML tag or entity."""
+    if len(text) <= max_len:
+        return len(text)
+    cut = max_len
+    lt = text.rfind("<", 0, cut)
+    gt = text.rfind(">", 0, cut)
+    if lt > gt:
+        cut = lt
+    amp = text.rfind("&", 0, cut)
+    semi = text.rfind(";", 0, cut)
+    if amp > semi and cut - amp <= 8:
+        cut = amp
+    return cut if cut > 0 else max_len
+
+
+def split_html(text: str, limit: int = MAX_CHARS) -> list[str]:
+    """Split Telegram HTML into balanced chunks of at most ``limit`` characters."""
+    chunks: list[str] = []
+    current = ""
+    active: list[str] = []
+
+    def flush() -> None:
+        nonlocal current
+        if current.strip():
+            chunks.append(current + _close_tags(active))
+        current = _open_tags(active)
+
+    for line in text.splitlines():
+        pending = line
+        while True:
+            closing_len = len(_close_tags(active))
+            prefix = f"{current}\n" if current and current != _open_tags(active) else current
+            candidate = f"{prefix}{pending}"
+            next_tags = _update_open_tags(pending, active)
+            if len(candidate) + len(_close_tags(next_tags)) <= limit:
+                current = candidate
+                active = next_tags
+                break
+            if current and current != _open_tags(active):
+                flush()
+                continue
+            # Single line exceeds limit: split safely outside tags/entities.
+            overhead = len(current) + closing_len + 16  # room to close newly opened tags
+            budget = max(1, limit - overhead)
+            cut = _safe_cut(pending, budget)
+            piece = pending[:cut]
+            active = _update_open_tags(piece, active)
+            current = f"{current}{piece}"
+            flush()
+            pending = pending[cut:]
+            if not pending:
+                break
+
+    if current.strip() and current != _open_tags(active):
+        chunks.append(current + _close_tags(active))
+    return chunks
+
+
 class TelegramSender:
     def __init__(
         self, config: TelegramConfig, *, transport: httpx.AsyncBaseTransport | None = None
@@ -101,14 +313,17 @@ class TelegramSender:
             raise TelegramError(f"Telegram refused {method}: {detail or 'unknown'}")
         return body.get("result")
 
-    async def send(self, text: str, *, silent: bool = False) -> None:
-        for chunk in split(text):
-            payload = {
+    async def send(self, text: str, *, silent: bool = False, html: bool = False) -> None:
+        chunks = split_html(text) if html else split(text)
+        for chunk in chunks:
+            payload: dict[str, Any] = {
                 "chat_id": self._config.chat_id,
                 "text": chunk,
                 "link_preview_options": {"is_disabled": True},
                 "disable_notification": silent,
             }
+            if html:
+                payload["parse_mode"] = "HTML"
             await self._call("sendMessage", payload)
 
     async def typing(self) -> None:

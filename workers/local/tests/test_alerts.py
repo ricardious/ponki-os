@@ -22,18 +22,23 @@ from ponki_worker.academic.alerts import (
     AlertState,
     AlertStore,
     format_changes,
+    format_reminders,
     format_summary,
     reminders,
 )
-from ponki_worker.academic.sync import Assignment, Event
+from ponki_worker.academic.sync import Assignment, Event, Grade, SyncChange, collect_changes
 from ponki_worker.credentials import CredentialStore
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.telegram import (
     TelegramConfig,
     TelegramError,
     TelegramSender,
+    clean_course_name,
+    format_ai_reply,
+    human_bytes,
     load_config,
     split,
+    split_html,
 )
 
 BOT = "123456:" + "A" * 35
@@ -214,12 +219,108 @@ def test_summary_and_limits():
     assert "Vencida" not in text
     assert "datos de hace" not in text
     old = format_summary(snapshot(taken_at=NOW - timedelta(hours=20)), NOW)
-    assert "datos de hace 20 h" in old
+    assert "Datos de hace 20 h" in old
     assert "Nada pendiente" in format_summary(snapshot(courses=[], events=[]), NOW)
     many = format_changes([f"cambio {i}" for i in range(MAX_LINES + 5)], [])
     assert many.count("•") == MAX_LINES
     assert "y 5 más" in many
     assert format_changes([], []) is None
+
+
+def test_clean_course_name_and_human_bytes():
+    assert clean_course_name("SO2") == "SO2"
+    assert clean_course_name("IPC1") == "IPC1"
+    assert clean_course_name("SISTEMAS OPERATIVOS 2 Sección A") == "Sistemas Operativos 2"
+    assert (
+        clean_course_name("0770 INTRODUCCION A LA PROGRAMACION Y COMPUTACION 1 Sección N")
+        == "Introduccion a la Programacion y Computacion 1"
+    )
+    assert clean_course_name("CLASE MAGISTRAL COMPILADORES II - Sección B") == "Compiladores II"
+    assert human_bytes(5) == "5 B"
+    assert human_bytes(14_238) == "13.9 KB"
+    assert human_bytes(2_621_440) == "2.5 MB"
+
+
+def test_split_html_keeps_tags_balanced_and_under_limit():
+    long_body = "<b>" + ("a &amp; b " * 40) + "</b>"
+    chunks = split_html(long_body, limit=80)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert len(chunk) <= 80
+        assert chunk.count("<b>") == chunk.count("</b>")
+        assert not chunk.endswith("&amp")
+
+
+def test_format_ai_reply_escapes_html_and_converts_simple_markdown():
+    raw = "### Tema <script>x</script>\n- Usa **paginación** y `mmap()` con *cuidado* & orden"
+    html_out = format_ai_reply(raw, html=True)
+    assert "<script>" not in html_out
+    assert "&lt;script&gt;x&lt;/script&gt;" in html_out
+    assert "<b>Tema &lt;script&gt;x&lt;/script&gt;</b>" in html_out
+    expected_line = "• Usa <b>paginación</b> y <code>mmap()</code> con <i>cuidado</i> &amp; orden"
+    assert expected_line in html_out
+    plain_out = format_ai_reply(raw, html=False)
+    assert "<b>" not in plain_out
+    assert "**" not in plain_out
+    assert "• Usa paginación y mmap() con cuidado & orden" in plain_out
+
+
+async def test_sender_html_mode_sets_parse_mode_and_disables_previews(services):
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT), chat_id=42),
+        transport=httpx.MockTransport(services.handle),
+    )
+    await sender.send("<b>Hola</b>", html=True)
+    (sent,) = services.sent
+    assert sent["parse_mode"] == "HTML"
+    assert sent["link_preview_options"] == {"is_disabled": True}
+
+
+def test_html_formatting_escapes_untrusted_moodle_text_and_groups_changes():
+    evil_course = "0770 SISTEMAS <a href='https://evil'>OPERATIVOS</a> & 2 Sección A"
+    old = Snapshot(
+        taken_at=NOW,
+        courses=[
+            Course(
+                id=1,
+                name=evil_course,
+                assignments=[
+                    Assignment(
+                        id=1, name="Tarea <b>1</b>", due=NOW + timedelta(hours=2), status="new"
+                    )
+                ],
+                grades=[Grade(id=5, name="Parcial 1", grade="-", maximum=100)],
+            )
+        ],
+    )
+    new = old.model_copy(deep=True)
+    new.courses[0].assignments[0].status = "submitted"
+    new.courses[0].grades[0].grade = "98.50"
+    new.courses[0].assignments.append(
+        Assignment(id=2, name="Hoja <2> & Lab", due=NOW + timedelta(days=1), status="new")
+    )
+
+    structured = collect_changes(old, new)
+    assert all(isinstance(c, SyncChange) for c in structured)
+    html_msg = format_changes(structured, ["warning <raw>"], html=True)
+    assert html_msg is not None
+    assert "<a href" not in html_msg
+    assert "&lt;a href=" in html_msg
+    assert "&lt;2&gt; &amp; Lab" in html_msg
+    assert "→ entregada" in html_msg
+    assert "Nota actualizada: Parcial 1" in html_msg
+    assert "98.50" not in html_msg  # ADR-0014: never include grade values
+    assert "warning &lt;raw&gt;" in html_msg
+
+    # Reminders and summary also escape untrusted text and distinguish urgency.
+    due = reminders(old, AlertState(), NOW)
+    rem_html = format_reminders([(due[0][1], None)], NOW, html=True)
+    assert "🔴" in rem_html
+    assert "&lt;b&gt;1&lt;/b&gt;" in rem_html
+    assert "⚠️ No pude confirmar" in rem_html
+    sum_html = format_summary(old, NOW, html=True)
+    assert "&lt;b&gt;1&lt;/b&gt;" in sum_html
+    assert "&lt;a href=" in sum_html
 
 
 # ---------------------------------------------------------------- commands
@@ -251,16 +352,18 @@ def test_alerts_without_moodle_still_remind(run, services):
     services.moodle_down = True
     run("alerts")
     (message,) = services.sent
-    assert "no pude confirmar" in message["text"]
+    assert message["parse_mode"] == "HTML"
+    assert "No pude confirmar" in message["text"]
 
 
 def test_alerts_summary_once_a_day(run, services, monkeypatch):
     monkeypatch.setattr(cli, "summary_due", lambda state, now: state.summary_day is None)
     run("alerts")
     assert [m["text"].split("\n")[0] for m in services.sent] == [
-        "⏰ Vence pronto",
-        "☀️ Próximos 7 días",
+        "⏰ <b>Vence pronto</b>",
+        "☀️ <b>Próximos 7 días</b> <i>(4 pendientes)</i>",
     ]
+    assert all(m["parse_mode"] == "HTML" for m in services.sent)
     run("alerts")
     assert len(services.sent) == 2
 
@@ -283,7 +386,9 @@ def test_sync_notify_sends_changes(run, services, monkeypatch):
     result = run("sync", "--notify")
     assert "Changes sent to Telegram" in result.output
     (message,) = services.sent
-    assert "SO2: new assignment Pr-2.1" in message["text"]
+    assert message["parse_mode"] == "HTML"
+    assert "<b>SO2</b>" in message["text"]
+    assert "Nueva tarea: Pr-2.1" in message["text"]
     run("sync", "--notify")  # nothing changed: nothing sent
     assert len(services.sent) == 1
 

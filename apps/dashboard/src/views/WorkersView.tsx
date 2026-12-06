@@ -88,7 +88,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
             setShowEnroll((prev) => !prev);
             setError(null);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs text-ink font-semibold hover:bg-accent-strong"
         >
           <Plus className="h-4 w-4" />
           Registrar worker
@@ -107,7 +107,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
             <button
               type="button"
               onClick={() => setEnrolled(null)}
-              className="text-xs text-emerald-200/80 hover:text-white"
+              className="text-xs text-emerald-200/80 hover:text-fg"
             >
               Ocultar
             </button>
@@ -117,7 +117,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
             {formatDateTime(enrolled.token_expires_at)}.
           </p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 overflow-x-auto rounded-lg border border-emerald-400/30 bg-[#070812] px-3 py-2 font-mono text-xs text-emerald-200">
+            <code className="flex-1 overflow-x-auto rounded-lg border border-emerald-400/30 bg-sunken px-3 py-2 font-mono text-xs text-emerald-200">
               {enrolled.token}
             </code>
             <button
@@ -135,9 +135,9 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
       {showEnroll && (
         <form
           onSubmit={handleSubmit}
-          className="rounded-xl border border-[#8B5CF6]/40 bg-[#0F1121] p-5 space-y-4"
+          className="border border-accent/40 p-5 space-y-4"
         >
-          <h2 className="text-base font-semibold text-white">Nuevo worker local</h2>
+          <h2 className="text-base font-semibold text-fg">Nuevo worker local</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="worker-name" className="block text-xs font-medium text-slate-300">
@@ -150,7 +150,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="mi-pc"
-                className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 text-sm text-white focus:border-[#38BDF8] focus:outline-none"
+                className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 text-sm text-fg focus:border-live focus:outline-none"
               />
             </div>
 
@@ -165,7 +165,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
                 max={90}
                 value={ttlDays}
                 onChange={(e) => setTtlDays(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-[#232744] bg-[#070812] px-3 py-2 font-mono text-sm text-white"
+                className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 font-mono text-sm text-fg"
               />
             </div>
           </div>
@@ -176,7 +176,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
               {ALL_CAPABILITIES.map((cap) => (
                 <label
                   key={cap.id}
-                  className="flex items-center gap-2 rounded-lg border border-[#232744] bg-[#070812] px-3 py-1.5 font-mono text-xs text-slate-200"
+                  className="flex items-center gap-2 border border-line bg-sunken/70 px-3 py-1.5 font-mono text-xs text-slate-200"
                 >
                   <input
                     type="checkbox"
@@ -199,14 +199,14 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
             <button
               type="button"
               onClick={() => setShowEnroll(false)}
-              className="rounded-lg border border-[#232744] px-3.5 py-2 text-xs text-slate-300 hover:bg-[#171A30]"
+              className="rounded-lg border border-line px-3.5 py-2 text-xs text-slate-300 hover:bg-raised"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={registerMutation.isPending}
-              className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-60"
+              className="rounded-lg bg-accent px-4 py-2 text-xs text-ink font-semibold hover:bg-accent-strong disabled:opacity-60"
             >
               {registerMutation.isPending ? "Registrando..." : "Emitir token"}
             </button>
@@ -214,14 +214,14 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
         </form>
       )}
 
-      <section className="overflow-x-auto rounded-xl border border-[#232744] bg-[#0F1121]">
+      <section className="overflow-x-auto border border-line-strong/70">
         {workers.length === 0 ? (
           <p className="p-6 text-sm text-slate-400">
             No hay workers registrados todavía.
           </p>
         ) : (
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#232744] text-xs text-slate-400">
+            <thead className="border-b border-line text-xs text-slate-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Worker</th>
                 <th className="px-4 py-3 font-medium">Estado</th>
@@ -230,11 +230,11 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
                 <th className="px-4 py-3 font-medium">Creado</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#232744]">
+            <tbody className="divide-y divide-line/80">
               {workers.map((worker) => (
-                <tr key={worker.id} className="hover:bg-[#171A30]/50">
+                <tr key={worker.id} className="hover:bg-raised/50">
                   <td className="px-4 py-3">
-                    <p className="font-medium text-white">{worker.name}</p>
+                    <p className="font-medium text-fg">{worker.name}</p>
                     <p className="font-mono text-xs text-slate-500">{worker.id}</p>
                   </td>
                   <td className="px-4 py-3">
@@ -264,7 +264,7 @@ export function WorkersView({ client, workers }: WorkersViewProps) {
                       {worker.capabilities.map((cap) => (
                         <span
                           key={cap}
-                          className="rounded border border-[#232744] bg-[#070812] px-1.5 py-0.5 font-mono text-xs text-slate-300"
+                          className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-xs text-slate-300"
                         >
                           {cap}
                         </span>

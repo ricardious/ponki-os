@@ -88,13 +88,13 @@ export function LocalBridgeView({
   }
 
   return (
-    <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-6 sm:p-8 space-y-6">
+    <section className="border border-line-strong/70 p-6 sm:p-8 space-y-6">
       <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#38BDF8]/35 bg-[#38BDF8]/10 text-[#38BDF8]">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-live/35 bg-live/10 text-live">
           <Lock className="h-5 w-5" />
         </div>
         <div>
-          <h2 className="text-lg font-semibold text-white">{details.title}</h2>
+          <h2 className="text-lg font-semibold text-fg">{details.title}</h2>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-300">
             {details.description}
           </p>
@@ -103,10 +103,10 @@ export function LocalBridgeView({
 
       <form
         onSubmit={handleConnect}
-        className="rounded-lg border border-[#232744] bg-[#070812] p-4 space-y-4"
+        className="border border-line bg-sunken/70 p-4 space-y-4"
       >
-        <div className="flex items-center gap-2 text-xs font-medium text-[#C4B5FD]">
-          <Plug className="h-3.5 w-3.5 text-[#38BDF8]" />
+        <div className="flex items-center gap-2 text-xs font-medium text-accent-soft">
+          <Plug className="h-3.5 w-3.5 text-live" />
           Conectar puente local de solo lectura (ADR-0025)
         </div>
         <p className="text-xs leading-relaxed text-slate-400">
@@ -124,7 +124,7 @@ export function LocalBridgeView({
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#232744] bg-[#0F1121] px-3 py-2 font-mono text-xs text-white focus:border-[#38BDF8] focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-line bg-panel px-3 py-2 font-mono text-xs text-fg focus:border-live focus:outline-none"
             />
           </div>
           <div>
@@ -138,7 +138,7 @@ export function LocalBridgeView({
               onChange={(e) => setToken(e.target.value)}
               autoComplete="off"
               placeholder="Pega el token local"
-              className="mt-1 w-full rounded-lg border border-[#232744] bg-[#0F1121] px-3 py-2 font-mono text-xs text-white focus:border-[#8B5CF6] focus:outline-none"
+              className="mt-1 w-full rounded-lg border border-line bg-panel px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
             />
           </div>
         </div>
@@ -152,7 +152,7 @@ export function LocalBridgeView({
         <button
           type="submit"
           disabled={testing}
-          className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-60"
+          className="rounded-lg bg-accent px-4 py-2 text-xs text-ink font-semibold hover:bg-accent-strong disabled:opacity-60"
         >
           {testing ? "Comprobando puente..." : "Conectar puente local"}
         </button>
@@ -160,14 +160,14 @@ export function LocalBridgeView({
 
       <div className="space-y-2">
         <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-          <Terminal className="h-3.5 w-3.5 text-[#8B5CF6]" />
+          <Terminal className="h-3.5 w-3.5 text-accent" />
           Comandos en tu PC
         </div>
         <ul className="space-y-1.5">
           {details.commands.map((cmd) => (
             <li
               key={cmd}
-              className="rounded-md border border-[#232744] bg-[#070812] px-3 py-2 font-mono text-xs text-slate-200"
+              className="rounded-md border border-line bg-sunken px-3 py-2 font-mono text-xs text-slate-200"
             >
               {cmd}
             </li>

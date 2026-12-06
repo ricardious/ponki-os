@@ -1,5 +1,4 @@
 import { type FormEvent, useState } from "react";
-import { KeyRound, ShieldCheck } from "lucide-react";
 
 import { ApiClientError, createApiClient, normalizeBaseUrl } from "../api/client";
 import {
@@ -7,6 +6,7 @@ import {
   DEFAULT_API_URL,
   DEFAULT_BRIDGE_URL,
 } from "../auth/session";
+import { BrandMark, Wordmark } from "./Shell";
 
 interface LoginScreenProps {
   onAuthenticated: (session: AdminSession) => void;
@@ -54,52 +54,47 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#070812] text-[#E6E8F5] flex flex-col justify-between">
-      <div className="h-[2px] w-full bg-gradient-to-r from-[#8B5CF6] via-[#2563EB] to-[#38BDF8]" />
-
+    <div className="flex min-h-screen flex-col bg-ink text-fg">
       <main className="mx-auto flex w-full max-w-5xl flex-1 items-center px-6 py-12">
-        <div className="grid w-full gap-12 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
-          <section className="space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-md border border-[#232744] bg-[#0F1121] px-3 py-1 text-xs text-[#A5B4FC]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#38BDF8]" />
-              Plano de control personal
+        <div className="grid w-full gap-14 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
+          <section>
+            <div className="flex items-center gap-3">
+              <BrandMark className="h-9 w-9" />
+              <Wordmark className="text-2xl" />
             </div>
 
-            <h1 className="text-4xl font-semibold leading-tight text-white sm:text-5xl">
-              PonkiOS
+            <h1 className="mt-10 max-w-lg text-3xl font-semibold leading-[1.12] sm:text-[40px]">
+              Tu PC hace el trabajo. Tú decides qué se acepta.
+              <span
+                className="ml-2 inline-block h-[0.9em] w-[0.5em] translate-y-[0.1em] animate-cursor bg-accent"
+                aria-hidden="true"
+              />
             </h1>
 
-            <p className="max-w-lg text-base leading-relaxed text-slate-300">
-              Supervisa tus workers locales, revisa y aprueba resultados de agentes ligados por
-              SHA-256 y coordina tu entorno académico sin exponer datos privados en la nube.
+            <p className="mt-5 max-w-md text-[15px] leading-relaxed text-muted">
+              Supervisa tus workers, revisa lo que entregan los agentes y aprueba cada resultado
+              por su hash. Tus cursos, notas y calificaciones se quedan en tu computadora.
             </p>
 
-            <dl className="grid max-w-md grid-cols-2 gap-6 border-t border-[#232744] pt-6 text-sm">
+            <dl className="mt-10 grid max-w-md grid-cols-2 gap-6 border-t border-line pt-6 text-sm">
               <div>
-                <dt className="text-slate-400">Sesión en navegador</dt>
-                <dd className="mt-1 font-medium text-slate-100">Solo pestaña activa</dd>
+                <dt className="text-faint">Sesión</dt>
+                <dd className="mt-1 text-slate-200">Solo dura en esta pestaña</dd>
               </div>
               <div>
-                <dt className="text-slate-400">Material académico</dt>
-                <dd className="mt-1 font-medium text-slate-100">Siempre en tu PC</dd>
+                <dt className="text-faint">Material académico</dt>
+                <dd className="mt-1 text-slate-200">Siempre en tu PC</dd>
               </div>
             </dl>
           </section>
 
-          <section className="rounded-xl border border-[#232744] bg-[#0F1121] p-6 sm:p-8">
-            <div className="mb-6 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#8B5CF6]/40 bg-[#8B5CF6]/15 text-[#C4B5FD]">
-                <KeyRound className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-white">Conectar con la API</h2>
-                <p className="text-sm text-slate-400">
-                  Se valida contra <code className="text-slate-300">/api/v1/status</code>.
-                </p>
-              </div>
-            </div>
+          <section className="rounded-xl border border-line bg-panel p-6 sm:p-8">
+            <h2 className="text-xl font-semibold">Entrar al panel</h2>
+            <p className="mt-1 text-sm text-muted">
+              Usa la URL de tu API y tu token de administrador.
+            </p>
 
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit} className="mt-7 space-y-5">
               <div>
                 <label htmlFor="api-url" className="block text-sm font-medium text-slate-200">
                   URL de la API
@@ -111,11 +106,11 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
                   onChange={(e) => setApiUrl(e.target.value)}
                   placeholder="https://ponki-api.vercel.app"
                   autoComplete="url"
-                  className="mt-1.5 w-full rounded-lg border border-[#232744] bg-[#070812] px-3.5 py-2.5 font-mono text-sm text-white placeholder:text-slate-500 focus:border-[#38BDF8] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-line bg-sunken px-3.5 py-2.5 font-mono text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
                 />
-                <p className="mt-1.5 text-xs text-slate-400">
-                  En desarrollo local usa <code className="text-slate-300">/api-proxy</code> junto
-                  con <code className="text-slate-300">PONKI_DEV_API_URL</code>.
+                <p className="mt-1.5 text-xs text-faint">
+                  En desarrollo local usa <code className="text-slate-300">/api-proxy</code> con{" "}
+                  <code className="text-slate-300">PONKI_DEV_API_URL</code>.
                 </p>
               </div>
 
@@ -130,7 +125,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="pka_..."
                   autoComplete="off"
-                  className="mt-1.5 w-full rounded-lg border border-[#232744] bg-[#070812] px-3.5 py-2.5 font-mono text-sm text-white placeholder:text-slate-500 focus:border-[#8B5CF6] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-line bg-sunken px-3.5 py-2.5 font-mono text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
                 />
               </div>
 
@@ -146,7 +141,7 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {submitting ? "Verificando sesión..." : "Entrar al panel"}
               </button>
@@ -155,8 +150,8 @@ export function LoginScreen({ onAuthenticated }: LoginScreenProps) {
         </div>
       </main>
 
-      <footer className="border-t border-[#232744]/70 px-6 py-4 text-xs text-slate-500">
-        PonkiOS Dashboard v0.6.0 — el token se guarda solo en sessionStorage y nunca se envía a
+      <footer className="border-t border-line px-6 py-4 text-xs text-faint">
+        PonkiOS Dashboard v0.6.0. El token se guarda solo en sessionStorage y nunca se envía a
         terceros.
       </footer>
     </div>

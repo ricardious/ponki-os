@@ -11,7 +11,7 @@ PonkiOS mantiene una separación estricta de datos ([ADR-0011](0011-academic-acc
 - **Plano de control en la nube (`apps/api`, Vercel + Neon):** estado del sistema, workers, cola de trabajos (`echo`, `agent_codex`, `agent_opencode`), metadatos de artefactos y aprobaciones humanas ligadas a `result_sha256`.
 - **Datos académicos privados en la PC (`workers/local`):** instantánea de UEDi (`snapshot.json`), fechas anunciadas en clase (`notices.json`), transcripciones, base de conocimiento en Obsidian (`scan_course`), plan semanal y sesiones locales (UEDi, Telegram, Drive, OpenCode/Codex).
 
-El dashboard web (`apps/dashboard`) debe ofrecer una interfaz única en dark mode (violeta y azul eléctrico, responsive) con React, TypeScript, Vite, Tailwind CSS y TanStack Query, sin mostrar nunca datos simulados como reales ([PROJECT_SPEC.md](../PROJECT_SPEC.md) §14) y sin romper la privacidad local de los datos académicos.
+El dashboard web (`apps/dashboard`) debe ofrecer una interfaz única en dark mode (responsive; identidad visual «terminal fósforo», ver Nota de diseño) con React, TypeScript, Vite, Tailwind CSS y TanStack Query, sin mostrar nunca datos simulados como reales ([PROJECT_SPEC.md](../PROJECT_SPEC.md) §14) y sin romper la privacidad local de los datos académicos.
 
 ## Decisión
 
@@ -61,3 +61,9 @@ El dashboard web (`apps/dashboard`) debe ofrecer una interfaz única en dark mod
 ## Referencias
 
 [PROJECT_SPEC.md](../PROJECT_SPEC.md), [ROADMAP.md](../ROADMAP.md), [CONTRACTS.md](../CONTRACTS.md), [ADR-0005](0005-authentication-and-authorization.md), [ADR-0010](0010-agent-jobs-approvals-artifacts.md), [ADR-0011](0011-academic-access-and-data.md), [ADR-0019](0019-live-class-captions.md).
+
+## Nota de diseño (2026-12-06)
+
+El propietario descartó la paleta inicial violeta y azul eléctrico por genérica. La identidad visual pasa a «terminal fósforo» en rojo, su color favorito: fondos grafito cálido, rojo fósforo (`#FF3B3B`) para la marca, las acciones principales y lo que requiere tu decisión; verde CRT (`#7CFF9B`) reservado para señales en vivo (en línea, en curso), y magenta (`#FF4FA3`) para errores, para que no se confundan con el rojo de marca. El logotipo son dos nodos enlazados (la nube y tu PC). Usa IBM Plex Mono en títulos y estados e IBM Plex Sans en el cuerpo. Los tokens viven en `apps/dashboard/src/index.css`; las vistas no usan colores hex fijos.
+
+La presentación también cambió a una **consola estilo tmux**: no hay barra lateral; las secciones son ventanas numeradas en la barra superior (teclas `0`-`9`, `,` para ajustes), cada bloque es un panel con el título insertado en el marco, una línea de estado fija abajo muestra nube, PC, aprobaciones pendientes y hora, y `:` o `Ctrl K` abre una paleta de comandos. Aprobar o rechazar sigue requiriendo los botones explícitos de la ventana de aprobaciones; ningún atajo de teclado aprueba resultados.

@@ -57,7 +57,7 @@ Alertas académicas por Telegram ([ADR-0014](decisions/0014-telegram-academic-al
 ## Fase 6 — Dashboard
 
 - **Inicialización y plano de control web** (`apps/dashboard`, [ADR-0025](decisions/0025-hybrid-dashboard.md)):
-  - React 19, TypeScript estricto, Vite, Tailwind CSS v4 (dark mode violeta/azul eléctrico responsive) y TanStack Query v5;
+  - React 19, TypeScript estricto, Vite, Tailwind CSS v4 (dark mode «terminal fósforo»: grafito cálido, rojo y verde CRT; vista de consola tipo tmux; responsive) y TanStack Query v5;
   - autenticación con token admin en `sessionStorage`, cliente HTTP tipado contra `packages/contracts`, CORS explícito por lista permitida en `apps/api` (`PONKI_CORS_ORIGINS`);
   - vistas en vivo del plano cloud: Overview, Aprobaciones (con artefactos y `result_sha256`), Agentes/Trabajos (crear, inspeccionar, cancelar), Workers (estado y registro), Actividad y Ajustes;
   - **puente local de solo lectura** (`ponki dashboard serve` y `ponki dashboard token` en `127.0.0.1:8766`, stdlib `asyncio` sin dependencias nuevas, validación de `Host`, `Origin` y token `0600`) conectando en vivo Cursos, Tareas deduplicadas, Calendario + Plan semanal, Conocimiento en Obsidian e Integraciones locales.

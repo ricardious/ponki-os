@@ -84,6 +84,10 @@ async def test_app_role_can_run_queue_but_not_ddl_or_deletes(app_role, pg_connec
         "DELETE FROM approvals",
         "UPDATE artifacts SET sha256 = repeat('0', 64)",
         "DELETE FROM artifacts",
+        "UPDATE benchmark_events SET payload = '{}'",
+        "DELETE FROM benchmark_events",
+        "DELETE FROM benchmark_runs",
+        "DELETE FROM benchmark_user_defaults",
         "INSERT INTO users (name, email) VALUES ('B', 'b@example.test')",
         "DROP TABLE jobs",
         "CREATE TABLE evil (id int)",
@@ -129,6 +133,13 @@ async def test_0003_removes_inherited_default_privileges(
             "job_events": "INSERT,SELECT",
             "artifacts": "INSERT,SELECT",
             "approvals": "INSERT,SELECT",
+            "benchmark_targets": "INSERT,SELECT,UPDATE",
+            "benchmark_user_defaults": "INSERT,SELECT,UPDATE",
+            "benchmark_runs": "INSERT,SELECT,UPDATE",
+            "benchmark_attempts": "INSERT,SELECT,UPDATE",
+            "benchmark_questions": "INSERT,SELECT,UPDATE",
+            "benchmark_results": "INSERT,SELECT,UPDATE",
+            "benchmark_events": "INSERT,SELECT",
         }
     finally:
         await admin.execute(f'DROP SCHEMA IF EXISTS "{pg_schema}" CASCADE')

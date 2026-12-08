@@ -15,6 +15,13 @@ EXPECTED_TABLES = {
     "job_events",
     "artifacts",
     "approvals",
+    "benchmark_targets",
+    "benchmark_user_defaults",
+    "benchmark_runs",
+    "benchmark_attempts",
+    "benchmark_questions",
+    "benchmark_results",
+    "benchmark_events",
     "alembic_version",
 }
 EXPECTED_INDEXES = {
@@ -70,7 +77,7 @@ async def test_upgrade_from_empty_creates_schema(conn, migrated):
         )
     }
     assert indexes >= EXPECTED_INDEXES
-    assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0003"
+    assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0004"
 
 
 async def test_upgrade_is_reproducible_and_downgrade_is_guarded(conn, migrated, alembic_run):

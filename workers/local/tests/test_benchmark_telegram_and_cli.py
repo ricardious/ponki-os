@@ -1,6 +1,7 @@
 """Tests for Telegram benchmark integration: commands, NL, inline buttons, exports & CLI."""
 
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -44,6 +45,12 @@ from ponki_worker.bot import Bot, BotStore
 from ponki_worker.cli import CliState, app
 from ponki_worker.credentials import CredentialStore
 from ponki_worker.telegram import TelegramConfig, TelegramSender
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return _ANSI.sub("", text)
 
 
 def _make_run(
@@ -390,7 +397,7 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
     )
     assert res_ok.exit_code == 0, res_ok.output
     assert "moodle-lab" in res_ok.output
-    assert "attempt_id=77" in res_ok.output
+    assert "attempt_id=77" in _plain(res_ok.output)
 
     res_unreg = runner.invoke(
         app,

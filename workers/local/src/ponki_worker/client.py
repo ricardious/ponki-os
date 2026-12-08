@@ -16,6 +16,33 @@ from pydantic import BaseModel, SecretStr, ValidationError
 
 from ponki_contracts import routes
 from ponki_contracts.auth import AUTH_HEADER, AUTH_SCHEME, REQUEST_ID_HEADER
+from ponki_contracts.benchmarks import (
+    BenchmarkCancelRequest,
+    BenchmarkCompareResponse,
+    BenchmarkCreateRequest,
+    BenchmarkEventListResponse,
+    BenchmarkMetricsSummary,
+    BenchmarkMode,
+    BenchmarkResolveUrlRequest,
+    BenchmarkResolveUrlResponse,
+    BenchmarkResultsResponse,
+    BenchmarkRunListResponse,
+    BenchmarkRunView,
+    BenchmarkSyncGradesRequest,
+    BenchmarkSyncGradesResponse,
+    BenchmarkTargetCreateRequest,
+    BenchmarkTargetListResponse,
+    BenchmarkTargetStatusUpdateRequest,
+    BenchmarkTargetView,
+    BenchmarkUserDefaults,
+    BenchmarkUserDefaultsUpdateRequest,
+    BenchmarkWorkerSyncAck,
+    BenchmarkWorkerSyncRequest,
+    EvaluationStatus,
+    ExecutionStatus,
+    ManualAnswerKeyImportRequest,
+    ManualGradeUpdateRequest,
+)
 from ponki_contracts.errors import ErrorCode, ErrorResponse
 from ponki_contracts.jobs import (
     ArtifactListResponse,
@@ -292,4 +319,174 @@ class PonkiClient:
     async def fail_job(self, job_id: UUID, request: JobFailRequest) -> JobAck:
         return await self._call(
             routes.JOB_FAIL, JobAck, path_params={"job_id": job_id}, body=request
+        )
+
+    # ------------------------------------------------------------ benchmarks (admin)
+
+    async def register_benchmark_target(
+        self, request: BenchmarkTargetCreateRequest
+    ) -> BenchmarkTargetView:
+        return await self._call(routes.BENCHMARK_TARGET_CREATE, BenchmarkTargetView, body=request)
+
+    async def list_benchmark_targets(self) -> BenchmarkTargetListResponse:
+        return await self._call(routes.BENCHMARK_TARGET_LIST, BenchmarkTargetListResponse)
+
+    async def update_benchmark_target_status(
+        self, slug: str, request: BenchmarkTargetStatusUpdateRequest
+    ) -> BenchmarkTargetView:
+        return await self._call(
+            routes.BENCHMARK_TARGET_STATUS,
+            BenchmarkTargetView,
+            path_params={"slug": slug},
+            body=request,
+        )
+
+    async def worker_update_benchmark_target_status(
+        self, slug: str, request: BenchmarkTargetStatusUpdateRequest
+    ) -> BenchmarkTargetView:
+        return await self._call(
+            routes.BENCHMARK_TARGET_WORKER_STATUS,
+            BenchmarkTargetView,
+            path_params={"slug": slug},
+            body=request,
+        )
+
+    async def get_benchmark_defaults(self) -> BenchmarkUserDefaults:
+        return await self._call(routes.BENCHMARK_DEFAULTS_GET, BenchmarkUserDefaults)
+
+    async def update_benchmark_defaults(
+        self, request: BenchmarkUserDefaultsUpdateRequest
+    ) -> BenchmarkUserDefaults:
+        return await self._call(routes.BENCHMARK_DEFAULTS_PUT, BenchmarkUserDefaults, body=request)
+
+    async def resolve_benchmark_url(self, url: str) -> BenchmarkResolveUrlResponse:
+        return await self._call(
+            routes.BENCHMARK_RESOLVE_URL,
+            BenchmarkResolveUrlResponse,
+            body=BenchmarkResolveUrlRequest(url=url),
+        )
+
+    async def create_benchmark(self, request: BenchmarkCreateRequest) -> BenchmarkRunView:
+        return await self._call(routes.BENCHMARK_CREATE, BenchmarkRunView, body=request)
+
+    async def list_benchmarks(
+        self,
+        *,
+        target: str | None = None,
+        quiz_id: str | None = None,
+        mode: BenchmarkMode | None = None,
+        provider: str | None = None,
+        execution_status: ExecutionStatus | None = None,
+        evaluation_status: EvaluationStatus | None = None,
+        limit: int = 50,
+    ) -> BenchmarkRunListResponse:
+        params: dict[str, str | int] = {"limit": limit}
+        if target:
+            params["target"] = target
+        if quiz_id:
+            params["quiz_id"] = quiz_id
+        if mode:
+            params["mode"] = mode.value
+        if provider:
+            params["provider"] = provider
+        if execution_status:
+            params["execution_status"] = execution_status.value
+        if evaluation_status:
+            params["evaluation_status"] = evaluation_status.value
+        return await self._call(routes.BENCHMARK_LIST, BenchmarkRunListResponse, params=params)
+
+    async def get_benchmark(self, benchmark_id: UUID) -> BenchmarkRunView:
+        return await self._call(
+            routes.BENCHMARK_GET, BenchmarkRunView, path_params={"benchmark_id": benchmark_id}
+        )
+
+    async def cancel_benchmark(
+        self, benchmark_id: UUID, reason: str | None = None
+    ) -> BenchmarkRunView:
+        return await self._call(
+            routes.BENCHMARK_CANCEL,
+            BenchmarkRunView,
+            path_params={"benchmark_id": benchmark_id},
+            body=BenchmarkCancelRequest(reason=reason),
+        )
+
+    async def get_benchmark_results(self, benchmark_id: UUID) -> BenchmarkResultsResponse:
+        return await self._call(
+            routes.BENCHMARK_RESULTS,
+            BenchmarkResultsResponse,
+            path_params={"benchmark_id": benchmark_id},
+        )
+
+    async def get_benchmark_events(
+        self, benchmark_id: UUID, *, limit: int = 200
+    ) -> BenchmarkEventListResponse:
+        return await self._call(
+            routes.BENCHMARK_EVENTS,
+            BenchmarkEventListResponse,
+            path_params={"benchmark_id": benchmark_id},
+            params={"limit": limit},
+        )
+
+    async def get_benchmark_metrics(self, benchmark_id: UUID) -> BenchmarkMetricsSummary:
+        return await self._call(
+            routes.BENCHMARK_METRICS,
+            BenchmarkMetricsSummary,
+            path_params={"benchmark_id": benchmark_id},
+        )
+
+    async def compare_benchmarks(
+        self, *, quiz_id: str | None = None, target: str | None = None, limit: int = 50
+    ) -> BenchmarkCompareResponse:
+        params: dict[str, str | int] = {"limit": limit}
+        if quiz_id:
+            params["quiz_id"] = quiz_id
+        if target:
+            params["target"] = target
+        return await self._call(routes.BENCHMARK_COMPARE, BenchmarkCompareResponse, params=params)
+
+    async def sync_benchmark_grades(
+        self, benchmark_id: UUID, moodle_attempt_id: str | None = None
+    ) -> BenchmarkSyncGradesResponse:
+        return await self._call(
+            routes.BENCHMARK_SYNC_GRADES,
+            BenchmarkSyncGradesResponse,
+            path_params={"benchmark_id": benchmark_id},
+            body=BenchmarkSyncGradesRequest(moodle_attempt_id=moodle_attempt_id),
+        )
+
+    async def import_benchmark_answer_keys(
+        self, benchmark_id: UUID, request: ManualAnswerKeyImportRequest
+    ) -> BenchmarkResultsResponse:
+        return await self._call(
+            routes.BENCHMARK_IMPORT_KEYS,
+            BenchmarkResultsResponse,
+            path_params={"benchmark_id": benchmark_id},
+            body=request,
+        )
+
+    async def manual_grade_benchmark(
+        self, benchmark_id: UUID, request: ManualGradeUpdateRequest
+    ) -> BenchmarkResultsResponse:
+        return await self._call(
+            routes.BENCHMARK_MANUAL_GRADE,
+            BenchmarkResultsResponse,
+            path_params={"benchmark_id": benchmark_id},
+            body=request,
+        )
+
+    # ------------------------------------------------------------ benchmarks (worker)
+
+    async def worker_sync_benchmark(
+        self, benchmark_id: UUID, request: BenchmarkWorkerSyncRequest | dict[str, Any]
+    ) -> BenchmarkWorkerSyncAck:
+        model = (
+            request
+            if isinstance(request, BenchmarkWorkerSyncRequest)
+            else BenchmarkWorkerSyncRequest.model_validate(request)
+        )
+        return await self._call(
+            routes.BENCHMARK_WORKER_SYNC,
+            BenchmarkWorkerSyncAck,
+            path_params={"benchmark_id": benchmark_id},
+            body=model,
         )

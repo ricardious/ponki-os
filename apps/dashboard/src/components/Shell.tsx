@@ -7,6 +7,7 @@ export type NavSection =
   | "overview"
   | "approvals"
   | "agents"
+  | "benchmarks"
   | "workers"
   | "activity"
   | "courses"
@@ -41,6 +42,7 @@ export const WINDOWS: WindowDef[] = [
 
 export const SECTION_LABEL: Record<NavSection, string> = {
   ...(Object.fromEntries(WINDOWS.map((w) => [w.id, w.label])) as Record<NavSection, string>),
+  benchmarks: "AI Benchmarks",
   settings: "Ajustes",
 };
 
@@ -102,6 +104,10 @@ export function Shell({
         if (target) onSelect(target.id);
         return;
       }
+      if (event.key.toLowerCase() === "b") {
+        onSelect("benchmarks");
+        return;
+      }
       if (event.key === ",") onSelect("settings");
     },
     [onSelect, paletteOpen],
@@ -119,6 +125,7 @@ export function Shell({
       hint: String(index),
       run: () => onSelect(w.id),
     })),
+    { id: "go-benchmarks", label: "Ir a ai benchmarks", hint: "b", run: () => onSelect("benchmarks") },
     { id: "go-settings", label: "Ir a ajustes", hint: ",", run: () => onSelect("settings") },
     {
       id: "bridge",
@@ -184,6 +191,21 @@ export function Shell({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => onSelect("benchmarks")}
+            aria-label="AI Benchmarks"
+            aria-current={active === "benchmarks" ? "page" : undefined}
+            className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-2.5 transition-colors ${
+              active === "benchmarks"
+                ? "bg-raised text-accent"
+                : "text-muted hover:bg-raised/60 hover:text-fg"
+            }`}
+          >
+            <span className={active === "benchmarks" ? "text-accent" : "text-faint"}>b:</span>
+            <span>benchmarks</span>
+            {active === "benchmarks" && <span className="text-accent">*</span>}
+          </button>
         </nav>
 
         <button

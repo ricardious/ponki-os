@@ -8,6 +8,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from ponki_contracts.benchmarks import (
+    BenchmarkJobPayload,
+    BenchmarkJobResult,
+    BenchmarkSyncGradesPayload,
+)
 from ponki_contracts.common import (
     IdempotencyKey,
     RequestModel,
@@ -26,12 +31,15 @@ class Capability(StrEnum):
     ECHO = "echo"
     AGENT_CODEX = "agent_codex"
     AGENT_OPENCODE = "agent_opencode"
+    BENCHMARK_MOODLE = "benchmark_moodle"
 
 
 class JobType(StrEnum):
     ECHO = "echo"
     AGENT_CODEX = "agent_codex"
     AGENT_OPENCODE = "agent_opencode"
+    BENCHMARK_MOODLE = "benchmark.moodle"
+    BENCHMARK_SYNC_GRADES = "benchmark.moodle.sync_grades"
 
 
 class EchoPayload(RequestModel):
@@ -130,6 +138,19 @@ JOB_HANDLERS: dict[JobType, JobHandlerSpec] = {
         result_model=AgentRunResult,
         required_capabilities=frozenset({Capability.AGENT_OPENCODE}),
         retryable=False,
+    ),
+    # Benchmarks execute real Moodle lab attempts and model inference: never auto-retried.
+    JobType.BENCHMARK_MOODLE: JobHandlerSpec(
+        payload_model=BenchmarkJobPayload,
+        result_model=BenchmarkJobResult,
+        required_capabilities=frozenset({Capability.BENCHMARK_MOODLE}),
+        retryable=False,
+    ),
+    JobType.BENCHMARK_SYNC_GRADES: JobHandlerSpec(
+        payload_model=BenchmarkSyncGradesPayload,
+        result_model=BenchmarkJobResult,
+        required_capabilities=frozenset({Capability.BENCHMARK_MOODLE}),
+        retryable=True,
     ),
 }
 

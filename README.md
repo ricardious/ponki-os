@@ -16,6 +16,7 @@ PonkiOS es una asistente académica personal que conecta plataformas educativas,
 - Integración de Google Meet, Calendar y Drive con permisos autorizados.
 - Apuntes, resúmenes, material de estudio y conocimiento por curso.
 - Codex y OpenCode como agentes locales.
+- Motor de evaluación automatizada de IA en instancias Moodle de laboratorio autorizadas (Direct, MCP, Browser + Multimodal + evaluación diferida, [ADR-0027](docs/decisions/0027-local-multimodal-ai-benchmark-engine-with-mcp.md)).
 - Telegram y WhatsApp para comandos y notificaciones.
 - Cola persistente, aprobaciones, auditoría, CLI y dashboard.
 

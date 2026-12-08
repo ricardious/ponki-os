@@ -1,0 +1,665 @@
+"""Browser transports: Playwright, Camofox (non-stealth), and grouped DOM Moodle driver.
+
+Adapted from MoodleSolver's ``client.py`` & ``quizapi.py`` (MIT License), migrated
+from aiohttp to HTTPX, using grouped single-call JS extraction (``extract_question.js``),
+observable state waits instead of fixed sleeps, and explicit timeouts.
+"""
+
+import asyncio
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from ponki_contracts.benchmarks import BenchmarkQuestionRecord, MoodleAuthMode, QuestionType
+from ponki_contracts.moodle_url import LOCAL_HTTP_HOSTS, is_blocked_ssrf_ip
+from ponki_worker.integrations.moodle.auth import detect_auth_challenge
+from ponki_worker.integrations.moodle.errors import (
+    MoodleAccessDeniedError,
+    MoodleAuthError,
+    MoodleError,
+    MoodleManualAuthRequiredError,
+    MoodleQuizPasswordRequiredError,
+    MoodleQuizUnavailableError,
+    MoodleSessionError,
+)
+from ponki_worker.integrations.moodle.parser import (
+    parse_extracted_dom,
+    parse_remaining_ms,
+    parse_review_html,
+)
+from ponki_worker.integrations.moodle.session import MoodleLabTarget
+from ponki_worker.integrations.moodle.transports.base import (
+    BrowserSession,
+    QuizInfo,
+    QuizPageState,
+)
+
+logger = logging.getLogger(__name__)
+_SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "extract_question.js"
+
+
+def load_extract_script() -> str:
+    return _SCRIPT_PATH.read_text(encoding="utf-8")
+
+
+class PlaywrightBrowserSession:
+    """Isolated Playwright BrowserContext + Page backed by a persistent Browser."""
+
+    def __init__(self, context: Any, page: Any, *, timeout_ms: int = 30_000) -> None:
+        self._context = context
+        self._page = page
+        self._timeout_ms = timeout_ms
+        self._page.set_default_timeout(timeout_ms)
+
+    async def evaluate(self, script: str) -> Any:
+        return await self._page.evaluate(script)
+
+    async def navigate(self, url: str) -> None:
+        await self._page.goto(url, wait_until="domcontentloaded", timeout=self._timeout_ms)
+
+    async def current_url(self) -> str:
+        return str(self._page.url)
+
+    async def screenshot(self, selector: str | None = None) -> bytes | None:
+        try:
+            if selector:
+                locator = self._page.locator(selector).first
+                if await locator.count() > 0:
+                    return bytes(await locator.screenshot(timeout=5_000))
+            que = self._page.locator(".que").first
+            if await que.count() > 0:
+                return bytes(await que.screenshot(timeout=5_000))
+            return bytes(await self._page.screenshot(timeout=5_000))
+        except Exception:
+            return None
+
+    async def cookies(self) -> dict[str, str]:
+        try:
+            items = await self._context.cookies()
+            return {str(c["name"]): str(c["value"]) for c in items if "name" in c and "value" in c}
+        except Exception:
+            return {}
+
+    async def close(self) -> None:
+        try:
+            await self._context.close()
+        except Exception as exc:
+            logger.debug("Ignored Playwright context close error: %s", exc)
+
+
+class CamofoxBrowserSession:
+    """HTTP Browser-as-a-Service session adapted from MoodleSolver ``AsyncTab`` over HTTPX.
+
+    Anti-detection / stealth overrides are intentionally omitted: only authorized lab
+    Moodle instances are supported.
+    """
+
+    def __init__(
+        self,
+        service_url: str,
+        *,
+        user_key: str,
+        initial_url: str = "about:blank",
+        timeout_seconds: float = 30.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._service_url = service_url.rstrip("/")
+        self._user_key = user_key
+        self._initial_url = initial_url
+        self._timeout = timeout_seconds
+        self._client = httpx.AsyncClient(
+            base_url=self._service_url,
+            timeout=timeout_seconds,
+            transport=transport,
+            follow_redirects=False,
+        )
+        self._tab_id: str | None = None
+
+    async def open(self) -> None:
+        if self._tab_id is not None:
+            return
+        resp = await self._client.post(
+            "/tabs",
+            json={"userId": self._user_key, "sessionKey": self._user_key, "url": self._initial_url},
+        )
+        if resp.status_code >= 400:
+            raise MoodleSessionError(
+                "E_NO_TAB", f"browser service returned HTTP {resp.status_code}"
+            )
+        data = resp.json()
+        tab_id = data.get("tabId")
+        if not tab_id:
+            raise MoodleSessionError("E_NO_TAB", "browser service did not return tabId")
+        self._tab_id = str(tab_id)
+
+    async def _require_tab(self) -> str:
+        if self._tab_id is None:
+            await self.open()
+        if self._tab_id is None:
+            raise MoodleSessionError("E_NO_TAB", "browser tab could not be opened")
+        return self._tab_id
+
+    async def evaluate(self, script: str) -> Any:
+        tab_id = await self._require_tab()
+        resp = await self._client.post(
+            f"/tabs/{tab_id}/evaluate",
+            json={"userId": self._user_key, "expression": script},
+        )
+        if resp.status_code >= 400:
+            raise MoodleSessionError("E_NO_TAB", f"evaluate failed HTTP {resp.status_code}")
+        data = resp.json()
+        return data.get("result")
+
+    async def navigate(self, url: str) -> None:
+        tab_id = await self._require_tab()
+        resp = await self._client.post(
+            f"/tabs/{tab_id}/navigate",
+            json={"userId": self._user_key, "url": url},
+        )
+        if resp.status_code >= 400:
+            raise MoodleSessionError("E_NO_TAB", f"navigate failed HTTP {resp.status_code}")
+
+    async def current_url(self) -> str:
+        tab_id = await self._require_tab()
+        resp = await self._client.get(f"/tabs/{tab_id}/snapshot", params={"userId": self._user_key})
+        if resp.status_code >= 400:
+            return ""
+        return str(resp.json().get("url") or "")
+
+    async def screenshot(self, selector: str | None = None) -> bytes | None:
+        return None
+
+    async def cookies(self) -> dict[str, str]:
+        return {}
+
+    async def close(self) -> None:
+        if self._tab_id is not None:
+            try:
+                await self._client.delete(
+                    f"/tabs/{self._tab_id}", params={"userId": self._user_key}
+                )
+            except Exception as exc:
+                logger.debug("Ignored browser service tab close error: %s", exc)
+            self._tab_id = None
+        await self._client.aclose()
+
+
+class BrowserMoodleTransport:
+    """High-level Moodle quiz driver built on any ``BrowserSession``."""
+
+    def __init__(
+        self,
+        target: MoodleLabTarget,
+        session: BrowserSession,
+        *,
+        wait_timeout_seconds: float = 15.0,
+    ) -> None:
+        self.target = target
+        self.session = session
+        self.wait_timeout_seconds = wait_timeout_seconds
+        self._extract_js = load_extract_script()
+        self._site = target.base_url.rstrip("/")
+
+    def _assert_same_site(self, url: str) -> None:
+        parsed = urlparse(url)
+        scheme = parsed.scheme.lower()
+        if scheme and scheme not in ("http", "https"):
+            raise MoodleError("E_UNAUTHORIZED_TARGET", f"blocked navigation scheme {scheme!r}")
+        if parsed.username or parsed.password:
+            raise MoodleError("E_UNAUTHORIZED_TARGET", "embedded credentials in URL are blocked")
+        host = (parsed.hostname or "").lower()
+        if host and host not in self.target.effective_allowed_hosts():
+            raise MoodleError("E_UNAUTHORIZED_TARGET", f"blocked navigation to host {host!r}")
+        if scheme == "http" and host and host not in LOCAL_HTTP_HOSTS:
+            raise MoodleError("E_UNAUTHORIZED_TARGET", f"plain HTTP blocked for {host!r}")
+        if host and host not in LOCAL_HTTP_HOSTS and is_blocked_ssrf_ip(host, allow_local=False):
+            raise MoodleError("E_UNAUTHORIZED_TARGET", f"SSRF blocked private IP {host!r}")
+
+    async def _navigate_checked(self, url: str, *, wait_seconds: float = 8.0) -> str:
+        self._assert_same_site(url)
+        await self.session.navigate(url)
+        await self._wait_for_condition(
+            "document.readyState !== 'loading'", wait_seconds=wait_seconds
+        )
+        final_url = await self.session.current_url()
+        if final_url:
+            self._assert_same_site(final_url)
+        return final_url
+
+    async def _wait_for_condition(
+        self, js_predicate: str, *, wait_seconds: float | None = None
+    ) -> bool:
+        deadline = asyncio.get_running_loop().time() + (wait_seconds or self.wait_timeout_seconds)
+        delay = 0.02
+        while asyncio.get_running_loop().time() < deadline:
+            try:
+                ok = await self.session.evaluate(js_predicate)
+                if ok:
+                    return True
+            except Exception as exc:
+                logger.debug("Condition check deferred during browser wait: %s", exc)
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(delay, remaining))
+            delay = min(0.08, delay * 2.0)
+        return False
+
+    async def authenticate(self) -> dict[str, Any]:
+        login_url = f"{self._site}/login/index.php"
+        self._assert_same_site(login_url)
+        await self.session.navigate(login_url)
+        await self._wait_for_condition("document.readyState !== 'loading'", wait_seconds=8.0)
+
+        already = await self.session.evaluate(
+            "Boolean(document.querySelector('.usertext, [data-userid], a[href*=\"logout.php\"]'))"
+        )
+        if already:
+            return {"authenticated": True, "relogin": False}
+
+        cur_url = await self.session.current_url()
+        cur_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+        challenge = detect_auth_challenge(cur_url, cur_html)
+        if challenge and challenge.error_code == "E_MANUAL_AUTH_REQUIRED":
+            raise MoodleManualAuthRequiredError(
+                challenge.reason, challenge_url=challenge.challenge_url
+            )
+        if self.target.auth_mode is MoodleAuthMode.PERSISTENT_SESSION and not (
+            self.target.username and self.target.password
+        ):
+            raise MoodleManualAuthRequiredError(
+                "La sesión persistente requiere autenticación manual (SSO / 2FA) en el navegador",
+                challenge_url=cur_url or login_url,
+            )
+
+        if not (self.target.username and self.target.password):
+            raise MoodleAuthError("no local credentials or active session for Moodle target")
+
+        user_js = json.dumps(self.target.username, ensure_ascii=False)
+        pass_js = json.dumps(self.target.password.get_secret_value(), ensure_ascii=False)
+        submit_js = f"""(() => {{
+            const u = document.querySelector('#username, input[name=username]');
+            const p = document.querySelector('#password, input[name=password]');
+            const b = document.querySelector('#loginbtn, button[type=submit], input[type=submit]');
+            if (!u || !p || !b) return 'noform';
+            u.value = {user_js};
+            p.value = {pass_js};
+            b.click();
+            return 'submitted';
+        }})()"""
+        res = await self.session.evaluate(submit_js)
+        if res != "submitted":
+            raise MoodleManualAuthRequiredError(
+                "Moodle login form not found (SSO o flujo personalizado); requiere login manual",
+                challenge_url=cur_url or login_url,
+            )
+        ok = await self._wait_for_condition(
+            "Boolean(!location.href.includes('login/index.php') || "
+            "document.querySelector('.usertext, a[href*=\"logout.php\"]'))",
+            wait_seconds=12.0,
+        )
+        after_url = await self.session.current_url()
+        after_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+        post_ch = detect_auth_challenge(after_url, after_html)
+        if post_ch and post_ch.error_code == "E_MANUAL_AUTH_REQUIRED":
+            raise MoodleManualAuthRequiredError(post_ch.reason, challenge_url=post_ch.challenge_url)
+        if not ok:
+            raise MoodleAuthError("Moodle login did not complete before timeout")
+        return {"authenticated": True, "relogin": True}
+
+    async def get_quiz_info(self, quiz_id: str) -> QuizInfo:
+        url = f"{self._site}/mod/quiz/view.php?id={quiz_id}"
+        self._assert_same_site(url)
+        await self.session.navigate(url)
+        await self._wait_for_condition("document.readyState !== 'loading'", wait_seconds=8.0)
+        raw = await self.session.evaluate(
+            """(() => {
+                const text = document.body ? document.body.innerText : '';
+                const title = (document.querySelector('h1, h2') || {}).textContent || '';
+                const startForm = document.querySelector('form[action*="startattempt.php"]');
+                const contBtn = [...document.querySelectorAll('button, input[type=submit], a')]
+                    .find(el => {
+                        const label = el.textContent || el.value || '';
+                        return /continue|continuar|reanudar|продолжить/i.test(label);
+                    });
+                const mAtt = document.documentElement.innerHTML.match(/attempt=(\\d+)/);
+                return JSON.stringify({
+                    title: title.trim(),
+                    text: text.slice(0, 4000),
+                    can_start: Boolean(startForm),
+                    can_continue: Boolean(contBtn),
+                    attempt_id: mAtt ? mAtt[1] : null,
+                });
+            })()"""
+        )
+        data = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        text = str(data.get("text") or "")
+        low = text.casefold()
+        unavailable = any(
+            w in low for w in ("not currently available", "no está disponible", "недоступен")
+        )
+        m_left = re.search(
+            r"(?:Attempts allowed|Intentos permitidos|Разрешено попыток)\s*:\s*(\d+)",
+            text,
+            re.IGNORECASE,
+        )
+        return QuizInfo(
+            quiz_id=quiz_id,
+            title=str(data.get("title") or ""),
+            available=not unavailable,
+            can_start=bool(data.get("can_start")),
+            can_continue=bool(data.get("can_continue")),
+            attempts_left=int(m_left.group(1)) if m_left else None,
+            attempt_id=data.get("attempt_id"),
+            time_limit_ms=parse_remaining_ms(text),
+        )
+
+    async def start_or_resume_attempt(
+        self,
+        quiz_id: str,
+        *,
+        attempt_id: str | None = None,
+        start_page: int | None = None,
+    ) -> str:
+        if attempt_id:
+            cmid_part = f"&cmid={quiz_id}" if quiz_id.isdigit() else ""
+            page_num = start_page if start_page is not None else 0
+            attempt_url = (
+                f"{self._site}/mod/quiz/attempt.php?attempt={attempt_id}{cmid_part}&page={page_num}"
+            )
+            final_url = await self._navigate_checked(attempt_url, wait_seconds=12.0)
+            m = re.search(r"attempt=(\d+)", final_url)
+            return m.group(1) if m else attempt_id
+
+        url = f"{self._site}/mod/quiz/view.php?id={quiz_id}"
+        view_url = await self._navigate_checked(url, wait_seconds=8.0)
+        view_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+        view_ch = detect_auth_challenge(view_url, view_html)
+        if view_ch:
+            if view_ch.error_code == "E_ACCESS_DENIED":
+                raise MoodleAccessDeniedError(view_ch.reason)
+            if view_ch.error_code == "E_QUIZ_CLOSED":
+                raise MoodleQuizUnavailableError(view_ch.reason)
+            if view_ch.error_code == "E_MANUAL_AUTH_REQUIRED":
+                raise MoodleManualAuthRequiredError(
+                    view_ch.reason, challenge_url=view_ch.challenge_url
+                )
+
+        quiz_pwd = self.target.quiz_password_for(quiz_id)
+        pwd_js = json.dumps(quiz_pwd, ensure_ascii=False) if quiz_pwd is not None else "null"
+        action = await self.session.evaluate(
+            f"""(() => {{
+                const pwdSel = 'input[name=quizpassword], #id_quizpassword';
+                const pwdInput = document.querySelector(pwdSel);
+                if (pwdInput) {{
+                    const val = {pwd_js};
+                    if (!val) return 'need_password';
+                    pwdInput.value = val;
+                    const form = pwdInput.closest('form');
+                    const btnSel = 'button[type=submit], input[type=submit]';
+                    const btn = form ? form.querySelector(btnSel) : null;
+                    if (btn) btn.click(); else if (form) form.submit();
+                    return 'password_submitted';
+                }}
+                const subSel = 'form button[type=submit], form input[type=submit]';
+                const submits = [...document.querySelectorAll(subSel)];
+                const cont = submits.find(el => {{
+                    const label = el.textContent || el.value || '';
+                    return /continue|continuar|reanudar|продолжить/i.test(label);
+                }});
+                if (cont) {{
+                    cont.click();
+                    return 'resumed';
+                }}
+                const startForm = document.querySelector('form[action*="startattempt.php"]');
+                if (startForm) {{
+                    const btn = startForm.querySelector('button[type=submit], input[type=submit]');
+                    if (btn) btn.click(); else startForm.submit();
+                    return 'started';
+                }}
+                const anyAtt = submits.find(el => {{
+                    const label = el.textContent || el.value || '';
+                    return /attempt|intento/i.test(label);
+                }});
+                if (anyAtt) {{
+                    anyAtt.click();
+                    return 'resumed';
+                }}
+                return 'none';
+            }})()"""
+        )
+        if action == "need_password":
+            raise MoodleQuizPasswordRequiredError(
+                f"El cuestionario {quiz_id} requiere contraseña adicional",
+                quiz_id=quiz_id,
+            )
+        if action == "none":
+            raise MoodleError("E_NO_ATTEMPT", f"could not start or resume quiz {quiz_id}")
+        reached = await self._wait_for_condition(
+            "location.href.includes('attempt.php') || Boolean(document.querySelector('.que'))",
+            wait_seconds=15.0,
+        )
+        if not reached:
+            raise MoodleError("E_NO_ATTEMPT", "quiz attempt page did not load")
+        cur_url = await self.session.current_url()
+        self._assert_same_site(cur_url)
+        m = re.search(r"attempt=(\d+)", cur_url)
+        return m.group(1) if m else f"quiz-{quiz_id}"
+
+    async def read_page(self) -> QuizPageState:
+        raw = await self.session.evaluate(self._extract_js)
+        data = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        url = str(data.get("url") or await self.session.current_url())
+        if data.get("is_login"):
+            raise MoodleAuthError("session redirected to Moodle login page")
+        questions = parse_extracted_dom(data, base_url=self._site)
+        nav = data.get("navigation") or {}
+        return QuizPageState(
+            url=url,
+            attempt_id=data.get("attempt_id"),
+            page=int(data.get("page") or 0),
+            questions=questions,
+            remaining_ms=data.get("remaining_ms"),
+            is_summary=bool(data.get("is_summary")),
+            is_finished=bool(data.get("is_review")),
+            has_next=bool(nav.get("has_next") or nav.get("has_finish")),
+            has_prev=bool(nav.get("has_prev")),
+            is_sequential=bool(nav.get("is_sequential")),
+            raw_navigation=nav,
+        )
+
+    async def apply_answer(
+        self,
+        question: BenchmarkQuestionRecord,
+        *,
+        selected: list[int],
+        text: str | None,
+        fields: dict[str, str],
+    ) -> dict[str, Any]:
+        raw_qid = str(question.metadata.get("raw_qid") or question.question_id)
+        qid_js = json.dumps(raw_qid)
+
+        if question.question_type in (
+            QuestionType.SINGLE_CHOICE,
+            QuestionType.MULTIPLE_CHOICE,
+            QuestionType.TRUE_FALSE,
+        ):
+            sel_js = json.dumps(selected)
+            is_multi = "true" if question.question_type is QuestionType.MULTIPLE_CHOICE else "false"
+            js = f"""(() => {{
+                const q = document.getElementById({qid_js}) || document.querySelector('.que');
+                if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
+                const sel = '.answer input[type=radio], .answer input[type=checkbox]';
+                const ins = [...q.querySelectorAll(sel)].filter(
+                    el => !String(el.name || '').includes('clear')
+                        && !el.closest('.qtype_multichoice_clearchoice')
+                );
+                const want = new Set({sel_js});
+                let applied = 0;
+                ins.forEach((el, idx) => {{
+                    const should = want.has(idx);
+                    if ({is_multi}) {{
+                        if (Boolean(el.checked) !== should) el.click();
+                        if (Boolean(el.checked) === should) applied++;
+                    }} else if (should) {{
+                        if (!el.checked) el.click();
+                        if (el.checked) applied++;
+                    }}
+                }});
+                return JSON.stringify({{ok: applied > 0, applied}});
+            }})()"""
+            raw = await self.session.evaluate(js)
+            return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
+
+        if question.question_type in (QuestionType.TEXT, QuestionType.NUMERIC):
+            val_js = json.dumps(text or "")
+            js = f"""(() => {{
+                const q = document.getElementById({qid_js}) || document.querySelector('.que');
+                if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
+                const sel = '.answer input[type=text], .answer input[type=number], '
+                    + '.answer textarea, input[type=text]';
+                const el = [...q.querySelectorAll(sel)]
+                    .filter(x => !String(x.name || '').includes('sesskey'))[0];
+                if (!el) return JSON.stringify({{ok: false, reason: 'no_input'}});
+                el.focus();
+                el.value = {val_js};
+                el.dispatchEvent(new Event('input', {{bubbles: true}}));
+                el.dispatchEvent(new Event('change', {{bubbles: true}}));
+                el.dispatchEvent(new Event('blur', {{bubbles: true}}));
+                return JSON.stringify({{ok: el.value === {val_js}}});
+            }})()"""
+            raw = await self.session.evaluate(js)
+            return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
+
+        if question.question_type in (QuestionType.SELECT, QuestionType.MATCHING):
+            fields_js = json.dumps(fields, ensure_ascii=False)
+            js = f"""(() => {{
+                const q = document.getElementById({qid_js}) || document.querySelector('.que');
+                if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
+                const selects = [...q.querySelectorAll('.answer select, select')]
+                    .filter(s => !s.closest('.othernav, #quiznav, nav'));
+                const want = {fields_js};
+                let applied = 0;
+                selects.forEach((s, idx) => {{
+                    const row = s.closest('tr, .d-flex, li, p');
+                    const promptEl = row ? row.querySelector('td.text, .text, label') : null;
+                    const prompt = (promptEl ? promptEl.textContent : '').trim();
+                    const desired = (
+                        want[s.name] ?? want[prompt] ?? want[String(idx)] ?? want[`field_${{idx}}`]
+                    );
+                    if (desired === undefined) return;
+                    const desiredLow = String(desired).trim().toLowerCase();
+                    const opt = [...s.options].find(
+                        o => o.value === String(desired)
+                            || o.textContent.trim().toLowerCase() === desiredLow
+                    );
+                    if (opt) {{
+                        s.value = opt.value;
+                        s.dispatchEvent(new Event('change', {{bubbles: true}}));
+                        applied++;
+                    }}
+                }});
+                return JSON.stringify({{ok: applied > 0, applied}});
+            }})()"""
+            raw = await self.session.evaluate(js)
+            return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
+
+        return {"ok": False, "reason": "unsupported"}
+
+    async def next_page(self) -> QuizPageState:
+        before_url = await self.session.current_url()
+        before_qid = await self.session.evaluate(
+            "(() => {"
+            " const q = document.querySelector('.que');"
+            " return q ? (q.id || q.innerText.slice(0, 60)) : '';"
+            " })()"
+        )
+        clicked = await self.session.evaluate(
+            """(() => {
+                const sel = 'input[name=next], button[name=next], '
+                    + 'input[name=finishattempt], button[name=finishattempt]';
+                const btn = document.querySelector(sel);
+                if (!btn) return 'nobtn';
+                btn.click();
+                return btn.name || 'clicked';
+            })()"""
+        )
+        if clicked == "nobtn":
+            return await self.read_page()
+        before_qid_js = json.dumps(str(before_qid or ""))
+        await self._wait_for_condition(
+            f"location.href !== {json.dumps(before_url)} || "
+            f"((document.querySelector('.que') || {{}}).id || '') !== {before_qid_js}",
+            wait_seconds=12.0,
+        )
+        return await self.read_page()
+
+    async def finish_attempt(self) -> dict[str, Any]:
+        for _ in range(6):
+            url = await self.session.current_url()
+            if "review.php" in url or "view.php" in url:
+                return {"finished": True, "url": url}
+            if "summary.php" in url:
+                await self.session.evaluate(
+                    """(() => {
+                        const f = document.querySelector('form[action*="processattempt.php"]');
+                        const sel = 'button[type=submit], input[type=submit]';
+                        const btn = f ? f.querySelector(sel) : null;
+                        if (btn) { btn.click(); return 'clicked'; }
+                        if (f) { f.submit(); return 'submitted'; }
+                        return 'noform';
+                    })()"""
+                )
+                modal_sel = (
+                    ".modal button[data-action=save], "
+                    ".moodle-dialogue-confirm input[type=button], "
+                    ".modal-footer .btn-primary"
+                )
+                await self._wait_for_condition(
+                    f"Boolean(document.querySelector({json.dumps(modal_sel)})) || "
+                    "!location.href.includes('summary.php')",
+                    wait_seconds=6.0,
+                )
+                # Confirm Moodle's "Submit all and finish" modal if present.
+                confirm_sel = (
+                    ".modal button[data-action=save], "
+                    ".modal-footer .btn-primary, "
+                    ".confirmation-buttons input[type=button]"
+                )
+                await self.session.evaluate(
+                    f"""(() => {{
+                        const confirm = document.querySelector({json.dumps(confirm_sel)});
+                        if (confirm) {{ confirm.click(); return 'confirmed'; }}
+                        return 'nomodal';
+                    }})()"""
+                )
+                await self._wait_for_condition(
+                    "!location.href.includes('summary.php')",
+                    wait_seconds=12.0,
+                )
+                continue
+            await self.next_page()
+        return {"finished": True, "url": await self.session.current_url()}
+
+    async def fetch_review_grades(self, quiz_id: str, attempt_id: str | None) -> dict[str, Any]:
+        if not attempt_id:
+            return {"available": False, "raw_score": None, "max_score": None, "questions": {}}
+        cmid_part = f"&cmid={quiz_id}" if quiz_id.isdigit() else ""
+        url = f"{self._site}/mod/quiz/review.php?attempt={attempt_id}{cmid_part}&showall=1"
+        await self._navigate_checked(url, wait_seconds=10.0)
+        html = await self.session.evaluate("document.documentElement.outerHTML")
+        return parse_review_html(str(html or ""), attempt_id=attempt_id)
+
+    async def screenshot(self, selector: str | None = None) -> bytes | None:
+        return await self.session.screenshot(selector)
+
+    async def session_cookies(self) -> dict[str, str]:
+        return await self.session.cookies()
+
+    async def close(self) -> None:
+        await self.session.close()

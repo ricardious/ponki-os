@@ -32,6 +32,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0024](0024-pgvector-not-now.md) | `pgvector` no se integra por ahora | Aceptada |
 | [0025](0025-hybrid-dashboard.md) | Dashboard híbrido (plano de control + puente académico local) | Propuesta |
 | [0026](0026-telegram-html-formatting.md) | Formato HTML seguro y mensajes legibles para Telegram | Aceptada |
+| [0027](0027-local-multimodal-ai-benchmark-engine-with-mcp.md) | Motor local multimodal de benchmarks IA en Moodle con MCP y evaluación diferida | Propuesta |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

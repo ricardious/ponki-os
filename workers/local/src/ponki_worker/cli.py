@@ -92,6 +92,13 @@ from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
+from ponki_worker.benchmark.cli import benchmark_app
+from ponki_worker.benchmark.dispatcher import make_api_sync_callback
+from ponki_worker.benchmark.telegram_control import (
+    BenchmarkApiBridge,
+    BenchmarkNotificationInbox,
+    BenchmarkTelegramController,
+)
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.classes.drive import Rclone
 from ponki_worker.classes.live import (
@@ -133,6 +140,7 @@ from ponki_worker.dashboard import (
 )
 from ponki_worker.errors import ApiError, ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
+from ponki_worker.integrations.moodle.session import MoodleTargetStore
 from ponki_worker.isolation import AllowlistProxy
 from ponki_worker.logs import LogFormat, configure_logging
 from ponki_worker.notes import (
@@ -205,6 +213,7 @@ backup_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(backup_app, name="backup")
+app.add_typer(benchmark_app, name="benchmark")
 
 
 @dataclass
@@ -366,13 +375,21 @@ def worker_register(
     force: Annotated[
         bool, typer.Option("--force", help="Replace existing local credentials.")
     ] = False,
+    benchmarks: Annotated[
+        bool,
+        typer.Option(
+            "--benchmarks", help="Enable benchmark_moodle capability even before adding targets."
+        ),
+    ] = False,
 ) -> None:
     """Enroll this PC as a worker (requires the admin token once)."""
     state = _state(ctx)
     store = state.credential_store()
     if store.exists() and not force:
         raise _abort(f"credentials already exist at {store.path}; use --force to replace")
-    registry = _run(lambda: build_registry(state.agent_paths()))
+    paths = state.agent_paths()
+    has_targets = bool(MoodleTargetStore(paths.config_dir).list())
+    registry = _run(lambda: build_registry(paths, include_benchmarks=benchmarks or has_targets))
     try:
         fields: dict[str, Any] = {"name": name, "capabilities": registry.capabilities()}
         if token_ttl_days is not None:
@@ -450,14 +467,39 @@ def worker_start(
     configure_logging(fmt, log_level)
 
     async def go() -> None:
+        paths = state.agent_paths()
+        notif_inbox = BenchmarkNotificationInbox(paths.data_dir)
+
+        async def notify_benchmark(kind: str, payload: dict[str, Any]) -> None:
+            notif_inbox.push(kind, payload)
+
         async with state.client(creds.token, timeout=config.request_timeout_seconds) as client:
+
+            async def report_target_status(slug: str, conn_status: Any, detail: str | None) -> None:
+                from ponki_contracts.benchmarks import BenchmarkTargetStatusUpdateRequest
+
+                with suppress(PonkiError):
+                    await client.worker_update_benchmark_target_status(
+                        slug,
+                        BenchmarkTargetStatusUpdateRequest(
+                            connection_status=conn_status,
+                            status_detail=detail,
+                        ),
+                    )
+
             runtime = WorkerRuntime(
                 client,
                 creds,
-                registry=await build_registry(state.agent_paths(), wanted=creds.capabilities),
+                registry=await build_registry(
+                    paths,
+                    wanted=creds.capabilities,
+                    benchmark_sync_fn=make_api_sync_callback(client.worker_sync_benchmark),
+                    benchmark_notify_fn=notify_benchmark,
+                    benchmark_target_status_fn=report_target_status,
+                ),
                 config=config,
                 wake_file=WakeFile(state.credential_store().directory),
-                on_outcome=ApprovalInbox(state.agent_paths().data_dir).record,
+                on_outcome=ApprovalInbox(paths.data_dir).record,
             )
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -2104,7 +2146,76 @@ def _bot(state: CliState) -> Bot:
         inbox=ApprovalInbox(paths.data_dir),
         notices=NoticeStore(paths.data_dir).all,
         notes=_notes_store(state),
+        benchmarks=_benchmark_telegram(state),
     )
+
+
+def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
+    """Enable Telegram benchmark control plane when admin.token is configured on this PC."""
+    paths = state.agent_paths()
+    admin = load_admin_token(paths.config_dir)
+    if admin is None:
+        return None
+
+    async def list_targets() -> Any:
+        async with state.client(admin) as c:
+            return (await c.list_benchmark_targets()).items
+
+    async def create_benchmark(req: Any) -> Any:
+        async with state.client(admin) as c:
+            return await c.create_benchmark(req)
+
+    async def list_benchmarks() -> Any:
+        async with state.client(admin) as c:
+            return (await c.list_benchmarks()).items
+
+    async def get_benchmark(rid: UUID) -> Any:
+        async with state.client(admin) as c:
+            return await c.get_benchmark(rid)
+
+    async def cancel_benchmark(rid: UUID, reason: str | None) -> Any:
+        async with state.client(admin) as c:
+            return await c.cancel_benchmark(rid, reason)
+
+    async def get_results(rid: UUID) -> Any:
+        async with state.client(admin) as c:
+            return await c.get_benchmark_results(rid)
+
+    async def compare(quiz_id: str | None) -> Any:
+        async with state.client(admin) as c:
+            return await c.compare_benchmarks(quiz_id=quiz_id)
+
+    async def sync_grades(rid: UUID) -> Any:
+        async with state.client(admin) as c:
+            return await c.sync_benchmark_grades(rid)
+
+    async def get_defaults() -> Any:
+        async with state.client(admin) as c:
+            return await c.get_benchmark_defaults()
+
+    async def update_defaults(req: Any) -> Any:
+        async with state.client(admin) as c:
+            return await c.update_benchmark_defaults(req)
+
+    async def resolve_url(url: str) -> Any:
+        async with state.client(admin) as c:
+            return await c.resolve_benchmark_url(url)
+
+    bridge = BenchmarkApiBridge(
+        list_targets=list_targets,
+        create_benchmark=create_benchmark,
+        list_benchmarks=list_benchmarks,
+        get_benchmark=get_benchmark,
+        cancel_benchmark=cancel_benchmark,
+        get_results=get_results,
+        compare=compare,
+        sync_grades=sync_grades,
+        get_defaults=get_defaults,
+        update_defaults=update_defaults,
+        resolve_url=resolve_url,
+        poke_worker=lambda: _poke(state) if state.credential_store().exists() else None,
+    )
+    return BenchmarkTelegramController(bridge, inbox=BenchmarkNotificationInbox(paths.data_dir))
 
 
 def _approver(state: CliState) -> Approver | None:

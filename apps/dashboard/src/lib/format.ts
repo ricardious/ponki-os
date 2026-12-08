@@ -21,6 +21,8 @@ export const JOB_TYPE_LABEL: Record<JobType, string> = {
   echo: "Echo",
   agent_codex: "Codex",
   agent_opencode: "OpenCode",
+  "benchmark.moodle": "Benchmark Moodle",
+  "benchmark.moodle.sync_grades": "Sync notas Moodle",
 };
 
 export function formatDateTime(iso: string | null | undefined): string {
@@ -64,6 +66,12 @@ export function jobPreview(job: { type: JobType; payload: Record<string, unknown
   }
   if (typeof job.payload.prompt === "string") {
     return job.payload.prompt;
+  }
+  if (job.type === "benchmark.moodle" || job.type === "benchmark.moodle.sync_grades") {
+    const t = typeof job.payload.target === "string" ? job.payload.target : "lab";
+    const q = typeof job.payload.quiz_id === "string" ? job.payload.quiz_id : "?";
+    const m = typeof job.payload.model === "string" ? ` · ${job.payload.model}` : "";
+    return `${t} / quiz #${q}${m}`;
   }
   return JSON.stringify(job.payload);
 }

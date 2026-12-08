@@ -17,7 +17,12 @@ WORKER_ONLY = [
 
 
 def _url(route: Route, worker_id: uuid.UUID | None = None) -> str:
-    return route.path.format(worker_id=worker_id or uuid.uuid4(), job_id=uuid.uuid4())
+    return route.path.format(
+        worker_id=worker_id or uuid.uuid4(),
+        job_id=uuid.uuid4(),
+        benchmark_id=uuid.uuid4(),
+        slug="moodle-lab",
+    )
 
 
 def _call(client, route: Route, headers=None, worker_id=None):

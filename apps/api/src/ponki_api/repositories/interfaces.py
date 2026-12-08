@@ -21,6 +21,13 @@ from uuid import UUID
 
 from ponki_api.repositories.records import (
     ArtifactRecord,
+    BenchmarkAttemptRecord,
+    BenchmarkEventRow,
+    BenchmarkQuestionRow,
+    BenchmarkResultRow,
+    BenchmarkRunRecord,
+    BenchmarkTargetRecord,
+    BenchmarkUserDefaultsRecord,
     CreateJobOutcome,
     FinishOutcome,
     JobEventRecord,
@@ -31,6 +38,18 @@ from ponki_api.repositories.records import (
     UserRecord,
     WorkerIdentity,
     WorkerRecord,
+)
+from ponki_contracts.benchmarks import (
+    BenchmarkEngine,
+    BenchmarkEventIn,
+    BenchmarkMode,
+    BenchmarkQuestionRecord,
+    BenchmarkQuestionResultIn,
+    EvaluationStatus,
+    ExecutionStatus,
+    GradingSource,
+    MoodleAuthMode,
+    MoodleConnectionStatus,
 )
 from ponki_contracts.jobs import Capability, JobType
 from ponki_contracts.lifecycle import JobStatus, LeasePolicy, RetryPolicy
@@ -232,6 +251,146 @@ class HealthRepository(Protocol):
         ...
 
 
+class BenchmarkRepository(Protocol):
+    async def upsert_target(
+        self,
+        *,
+        user_id: UUID,
+        slug: str,
+        label: str,
+        base_url: str,
+        allowed_hosts: list[str],
+        auth_mode: MoodleAuthMode,
+        enabled: bool,
+        notes: str | None,
+        worker_id: UUID | None = None,
+        account_label: str | None = None,
+        is_default: bool = False,
+    ) -> BenchmarkTargetRecord: ...
+
+    async def update_target_status(
+        self,
+        slug: str,
+        *,
+        user_id: UUID,
+        connection_status: MoodleConnectionStatus,
+        status_detail: str | None,
+        last_verified_at: datetime | None,
+    ) -> BenchmarkTargetRecord: ...
+
+    async def get_target_by_slug(
+        self, slug: str, *, user_id: UUID
+    ) -> BenchmarkTargetRecord | None: ...
+
+    async def list_targets(self, *, user_id: UUID) -> Sequence[BenchmarkTargetRecord]: ...
+
+    async def get_user_defaults(self, *, user_id: UUID) -> BenchmarkUserDefaultsRecord | None: ...
+
+    async def upsert_user_defaults(
+        self,
+        *,
+        user_id: UUID,
+        default_target: str | None,
+        mode: BenchmarkMode,
+        engine: BenchmarkEngine,
+        provider: str,
+        model: str,
+        config: dict[str, Any],
+    ) -> BenchmarkUserDefaultsRecord: ...
+
+    async def find_run_by_moodle_attempt(
+        self,
+        *,
+        user_id: UUID,
+        target_id: UUID,
+        moodle_attempt_id: str,
+    ) -> BenchmarkRunRecord | None: ...
+
+    async def create_run(
+        self,
+        *,
+        user_id: UUID,
+        target_id: UUID,
+        target_slug: str,
+        quiz_id: str,
+        mode: BenchmarkMode,
+        engine: BenchmarkEngine,
+        provider: str,
+        model: str,
+        config: dict[str, Any],
+        job_id: UUID | None = None,
+    ) -> BenchmarkRunRecord: ...
+
+    async def attach_job(
+        self, run_id: UUID, *, user_id: UUID, job_id: UUID
+    ) -> BenchmarkRunRecord: ...
+
+    async def get_run(self, run_id: UUID, *, user_id: UUID) -> BenchmarkRunRecord | None: ...
+
+    async def list_runs(
+        self,
+        *,
+        user_id: UUID,
+        target_slug: str | None = None,
+        quiz_id: str | None = None,
+        mode: BenchmarkMode | None = None,
+        provider: str | None = None,
+        execution_status: ExecutionStatus | None = None,
+        evaluation_status: EvaluationStatus | None = None,
+        limit: int = 50,
+    ) -> Sequence[BenchmarkRunRecord]: ...
+
+    async def cancel_run(
+        self, run_id: UUID, *, user_id: UUID, reason: str | None
+    ) -> BenchmarkRunRecord: ...
+
+    async def list_attempts(
+        self, run_id: UUID, *, user_id: UUID
+    ) -> Sequence[BenchmarkAttemptRecord]: ...
+
+    async def list_questions(
+        self, run_id: UUID, *, user_id: UUID
+    ) -> Sequence[BenchmarkQuestionRow]: ...
+
+    async def list_results(
+        self, run_id: UUID, *, user_id: UUID
+    ) -> Sequence[BenchmarkResultRow]: ...
+
+    async def list_events(
+        self, run_id: UUID, *, user_id: UUID, limit: int = 200
+    ) -> Sequence[BenchmarkEventRow]: ...
+
+    async def worker_sync(
+        self,
+        run_id: UUID,
+        *,
+        user_id: UUID,
+        attempt_number: int,
+        moodle_attempt_id: str | None,
+        execution_status: ExecutionStatus | None,
+        evaluation_status: EvaluationStatus | None,
+        progress: dict[str, Any] | None,
+        metrics: dict[str, Any] | None,
+        error_message: str | None,
+        questions: Sequence[BenchmarkQuestionRecord],
+        results: Sequence[BenchmarkQuestionResultIn],
+        events: Sequence[BenchmarkEventIn],
+        raw_score: float | None,
+        max_score: float | None,
+    ) -> tuple[BenchmarkRunRecord, int, int, int]: ...
+
+    async def apply_grades(
+        self,
+        run_id: UUID,
+        *,
+        user_id: UUID,
+        updates: Sequence[dict[str, Any]],
+        source: GradingSource,
+        evaluation_status: EvaluationStatus,
+        metrics: dict[str, Any],
+    ) -> BenchmarkRunRecord: ...
+
+
 class Repositories(Protocol):
     """Bundle handed to services for one request."""
 
@@ -241,6 +400,7 @@ class Repositories(Protocol):
     jobs: JobRepository
     job_events: JobEventRepository
     artifacts: ArtifactRepository
+    benchmarks: BenchmarkRepository
     health: HealthRepository
 
 
@@ -252,6 +412,7 @@ class RepositoryFactory(Protocol):
 
 __all__ = [
     "ArtifactRepository",
+    "BenchmarkRepository",
     "ConnectionProvider",
     "HealthRepository",
     "JobEventRepository",

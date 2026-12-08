@@ -28,6 +28,7 @@ from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput
 from ponki_worker.approvals import ApprovalInbox, Approver, code, describe
+from ponki_worker.benchmark.telegram_control import BenchmarkTelegramController, TelegramReply
 from ponki_worker.classes.notices import Notice
 from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
@@ -66,6 +67,12 @@ def format_help(*, html: bool = False) -> str:
             f"{fmt.b('Aprobaciones')}\n"
             "• /pendientes — resultados de agentes por aprobar\n"
             f"• {fmt.code('/aprobar CÓDIGO')} · {fmt.code('/rechazar CÓDIGO')}",
+            f"{fmt.b('Benchmarks IA (Moodle Lab)')}\n"
+            "• /bench — menú interactivo con botones inline\n"
+            f"• {fmt.code('/bench crear <target> <quiz_id> [modo] [proveedor] [modelo]')}\n"
+            f"• {fmt.code('/bench estado [id]')} · {fmt.code('/bench cancelar <id>')}\n"
+            f"• {fmt.code('/bench resultados <id>')} · {fmt.code('/bench comparar [quiz_id]')}\n"
+            f"• {fmt.code('/bench exportar <id> json|csv')} · {fmt.code('/bench calificar <id>')}",
             fmt.i(
                 "No entrego tareas ni cambio nada en UEDi. "
                 "Aprobar un resultado solo lo acepta; no ejecuta nada."
@@ -132,6 +139,21 @@ def owner_message(update: dict[str, Any], chat_id: int) -> dict[str, Any] | None
     if sender.get("id") != chat_id or sender.get("is_bot"):
         return None
     return message
+
+
+def owner_callback(update: dict[str, Any], chat_id: int) -> dict[str, Any] | None:
+    """Inline button callback, only when triggered by the owner in the private chat."""
+    cb = update.get("callback_query")
+    if not isinstance(cb, dict):
+        return None
+    sender = cb.get("from") or {}
+    msg = cb.get("message") or {}
+    chat = msg.get("chat") or {}
+    if sender.get("id") != chat_id or sender.get("is_bot"):
+        return None
+    if chat.get("id") != chat_id or chat.get("type") != "private":
+        return None
+    return cb
 
 
 def _local(value: datetime) -> str:
@@ -273,23 +295,52 @@ class Bot:
         inbox: ApprovalInbox | None = None,
         notices: Callable[[], list[Notice]] = list,
         notes: NotesStore | None = None,
+        benchmarks: BenchmarkTelegramController | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self.sender, self.store, self.snapshots = sender, store, snapshots
         self.notices, self.notes = notices, notes
         self.ask, self.live, self.now = ask, live, now
         self.approver, self.inbox = approver, inbox
+        self.benchmarks = benchmarks
         self.state = store.load()
+
+    async def _deliver_reply(self, reply: TelegramReply) -> None:
+        await self.sender.send(reply.text, html=True, reply_markup=reply.reply_markup)
+        if reply.document is not None:
+            filename, data, mime, caption = reply.document
+            await self.sender.send_document(filename, data, caption=caption, mime_type=mime)
 
     async def poll_once(self, *, wait: int = 50) -> int:
         """Handle one batch. The offset is saved before answering: a crash never repeats a
         paid question (at most once)."""
         await self.announce()
-        updates = await self.sender.updates(self.state.offset, wait=wait)
+        updates = await self.sender.updates(
+            self.state.offset, wait=wait, include_callbacks=self.benchmarks is not None
+        )
         stale = 0
         for update in sorted(updates, key=lambda u: int(u.get("update_id", 0))):
             self.state.offset = int(update["update_id"]) + 1
             self.store.save(self.state)
+            if (
+                self.benchmarks is not None
+                and (cb := owner_callback(update, self.sender.chat_id)) is not None
+            ):
+                cb_id = str(cb.get("id") or "")
+                cb_data = str(cb.get("data") or "")
+                try:
+                    toast, reply = await self.benchmarks.handle_callback(cb_data, html=True)
+                except PonkiError as exc:
+                    toast, reply = (
+                        "Error",
+                        TelegramReply(text=f"⚠️ Error: {Fmt(html=True).esc(exc)}"),
+                    )
+                if cb_id:
+                    with suppress(TelegramError):
+                        await self.sender.answer_callback_query(cb_id, text=toast)
+                if reply is not None:
+                    await self._deliver_reply(reply)
+                continue
             message = owner_message(update, self.sender.chat_id)
             if message is None:
                 continue
@@ -297,7 +348,13 @@ class Bot:
             if self.now() - sent > STALE_AFTER:
                 stale += 1
                 continue
-            await self.sender.send(await self.answer(message.get("text"), html=True), html=True)
+            text = message.get("text")
+            if self.benchmarks is not None and isinstance(text, str):
+                reply = await self._try_benchmark_text(text, html=True)
+                if reply is not None:
+                    await self._deliver_reply(reply)
+                    continue
+            await self.sender.send(await self.answer(text, html=True), html=True)
         if stale:
             noun = "mensaje" if stale == 1 else "mensajes"
             await self.sender.send(
@@ -307,6 +364,22 @@ class Bot:
                 html=True,
             )
         return len(updates)
+
+    async def _try_benchmark_text(self, text: str, *, html: bool) -> TelegramReply | None:
+        if self.benchmarks is None:
+            return None
+        stripped = text.strip()
+        cmd = stripped.split()[0].split("@")[0].lower() if stripped.startswith("/") else None
+        try:
+            if cmd in ("/bench", "/benchmark"):
+                return await self.benchmarks.handle_command(stripped, html=html)
+            if cmd is None:
+                return await self.benchmarks.try_natural_language(stripped, html=html)
+        except PonkiError as exc:
+            return TelegramReply(
+                text=f"⚠️ No pude ejecutar la operación de benchmark: {Fmt(html=html).esc(exc)}"
+            )
+        return None
 
     async def answer(self, text: object, *, html: bool = False) -> str:
         fmt = Fmt(html=html)
@@ -344,8 +417,17 @@ class Bot:
                 return await self._waiting(html=html)
             argument = text.split()[1] if len(text.split()) > 1 else ""
             return await self._decide(argument, approve=command == "/aprobar", html=html)
+        if command in ("/bench", "/benchmark"):
+            if self.benchmarks is None:
+                return "Los controles de benchmark por Telegram no están activados en la PC."
+            reply = await self._try_benchmark_text(text, html=html)
+            return reply.text if reply is not None else format_help(html=html)
         if command is not None:
             return format_help(html=html)
+        if self.benchmarks is not None:
+            reply = await self._try_benchmark_text(text, html=html)
+            if reply is not None:
+                return reply.text
         return await self._ask(text, snapshot, now, html=html)
 
     # ------------------------------------------------------------ approvals (ADR-0016)
@@ -364,7 +446,9 @@ class Bot:
         return code(result_sha256)
 
     async def announce(self) -> None:
-        """Tell the owner about jobs the worker left waiting. Kept in the inbox on errors."""
+        """Tell the owner about jobs the worker left waiting and benchmark notifications."""
+        if self.benchmarks is not None:
+            await self.benchmarks.flush_notifications(self.sender)
         if self.approver is None or self.inbox is None:
             return
         for job_id in self.inbox.pending():

@@ -23,7 +23,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_DB_AND_SERVER = {
+_DB_DRIVERS = {
     "asyncpg",
     "psycopg",
     "psycopg2",
@@ -32,11 +32,13 @@ _DB_AND_SERVER = {
     "sqlalchemy",
     "alembic",
     "greenlet",
-    "uvicorn",
 }
+_DB_AND_SERVER = _DB_DRIVERS | {"uvicorn"}
 _DEV_TOOLS = {"pytest", "pytest-asyncio", "ruff", "workers-py", "httpx2"}
 
 # member -> packages forbidden anywhere in its runtime closure.
+# ponki-worker legitimately pulls uvicorn transitively through the official ``mcp`` SDK
+# (Streamable HTTP transport) while still strictly forbidding DB drivers and ponki-api.
 FORBIDDEN: Mapping[str, frozenset[str]] = {
     "ponki-contracts": frozenset(
         _DB_AND_SERVER | _DEV_TOOLS | {"fastapi", "starlette", "httpx", "ponki-api"}
@@ -44,7 +46,7 @@ FORBIDDEN: Mapping[str, frozenset[str]] = {
     "ponki-api": frozenset(
         (_DB_AND_SERVER - {"asyncpg"}) | _DEV_TOOLS | {"httpx", "typer", "rich", "ponki-worker"}
     ),
-    "ponki-worker": frozenset(_DB_AND_SERVER | _DEV_TOOLS | {"fastapi", "ponki-api"}),
+    "ponki-worker": frozenset(_DB_DRIVERS | _DEV_TOOLS | {"fastapi", "ponki-api"}),
 }
 
 # Runtime closure of the contracts package must be exactly this set (plus itself).

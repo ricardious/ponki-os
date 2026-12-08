@@ -9,7 +9,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
-from ponki_contracts import jobs, workers
+from ponki_contracts import benchmarks, jobs, workers
 from ponki_contracts.common import API_PREFIX
 
 
@@ -133,6 +133,164 @@ JOB_REJECT = Route(
     jobs.JobView,
 )
 
+# ---------------------------------------------------------------- benchmarks
+
+BENCHMARK_TARGET_CREATE = Route(
+    "benchmark_target_create",
+    "POST",
+    f"{API_PREFIX}/benchmarks/targets",
+    Access.ADMIN,
+    benchmarks.BenchmarkTargetCreateRequest,
+    benchmarks.BenchmarkTargetView,
+    201,
+)
+BENCHMARK_TARGET_LIST = Route(
+    "benchmark_target_list",
+    "GET",
+    f"{API_PREFIX}/benchmarks/targets",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkTargetListResponse,
+)
+BENCHMARK_TARGET_STATUS = Route(
+    "benchmark_target_status",
+    "POST",
+    f"{API_PREFIX}/benchmarks/targets/{{slug}}/status",
+    Access.ADMIN,
+    benchmarks.BenchmarkTargetStatusUpdateRequest,
+    benchmarks.BenchmarkTargetView,
+)
+BENCHMARK_TARGET_WORKER_STATUS = Route(
+    "benchmark_target_worker_status",
+    "POST",
+    f"{API_PREFIX}/benchmarks/targets/{{slug}}/worker-status",
+    Access.WORKER,
+    benchmarks.BenchmarkTargetStatusUpdateRequest,
+    benchmarks.BenchmarkTargetView,
+)
+BENCHMARK_DEFAULTS_GET = Route(
+    "benchmark_defaults_get",
+    "GET",
+    f"{API_PREFIX}/benchmarks/defaults",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkUserDefaults,
+)
+BENCHMARK_DEFAULTS_PUT = Route(
+    "benchmark_defaults_put",
+    "PUT",
+    f"{API_PREFIX}/benchmarks/defaults",
+    Access.ADMIN,
+    benchmarks.BenchmarkUserDefaultsUpdateRequest,
+    benchmarks.BenchmarkUserDefaults,
+)
+BENCHMARK_RESOLVE_URL = Route(
+    "benchmark_resolve_url",
+    "POST",
+    f"{API_PREFIX}/benchmarks/resolve-url",
+    Access.ADMIN,
+    benchmarks.BenchmarkResolveUrlRequest,
+    benchmarks.BenchmarkResolveUrlResponse,
+)
+BENCHMARK_COMPARE = Route(
+    "benchmark_compare",
+    "GET",
+    f"{API_PREFIX}/benchmarks/compare",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkCompareResponse,
+)
+BENCHMARK_CREATE = Route(
+    "benchmark_create",
+    "POST",
+    f"{API_PREFIX}/benchmarks",
+    Access.ADMIN,
+    benchmarks.BenchmarkCreateRequest,
+    benchmarks.BenchmarkRunView,
+    201,
+)
+BENCHMARK_LIST = Route(
+    "benchmark_list",
+    "GET",
+    f"{API_PREFIX}/benchmarks",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkRunListResponse,
+)
+BENCHMARK_GET = Route(
+    "benchmark_get",
+    "GET",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkRunView,
+)
+BENCHMARK_CANCEL = Route(
+    "benchmark_cancel",
+    "POST",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/cancel",
+    Access.ADMIN,
+    benchmarks.BenchmarkCancelRequest,
+    benchmarks.BenchmarkRunView,
+)
+BENCHMARK_RESULTS = Route(
+    "benchmark_results",
+    "GET",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/results",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkResultsResponse,
+)
+BENCHMARK_EVENTS = Route(
+    "benchmark_events",
+    "GET",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/events",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkEventListResponse,
+)
+BENCHMARK_METRICS = Route(
+    "benchmark_metrics",
+    "GET",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/metrics",
+    Access.ADMIN,
+    None,
+    benchmarks.BenchmarkMetricsSummary,
+)
+BENCHMARK_SYNC_GRADES = Route(
+    "benchmark_sync_grades",
+    "POST",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/sync-grades",
+    Access.ADMIN,
+    benchmarks.BenchmarkSyncGradesRequest,
+    benchmarks.BenchmarkSyncGradesResponse,
+    202,
+)
+BENCHMARK_IMPORT_KEYS = Route(
+    "benchmark_import_keys",
+    "POST",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/answer-keys",
+    Access.ADMIN,
+    benchmarks.ManualAnswerKeyImportRequest,
+    benchmarks.BenchmarkResultsResponse,
+)
+BENCHMARK_MANUAL_GRADE = Route(
+    "benchmark_manual_grade",
+    "POST",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/grade",
+    Access.ADMIN,
+    benchmarks.ManualGradeUpdateRequest,
+    benchmarks.BenchmarkResultsResponse,
+)
+BENCHMARK_WORKER_SYNC = Route(
+    "benchmark_worker_sync",
+    "POST",
+    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/worker-sync",
+    Access.WORKER,
+    benchmarks.BenchmarkWorkerSyncRequest,
+    benchmarks.BenchmarkWorkerSyncAck,
+)
+
 ROUTES: tuple[Route, ...] = (
     HEALTH,
     STATUS,
@@ -150,4 +308,23 @@ ROUTES: tuple[Route, ...] = (
     JOB_ARTIFACTS,
     JOB_APPROVE,
     JOB_REJECT,
+    BENCHMARK_TARGET_CREATE,
+    BENCHMARK_TARGET_LIST,
+    BENCHMARK_TARGET_STATUS,
+    BENCHMARK_TARGET_WORKER_STATUS,
+    BENCHMARK_DEFAULTS_GET,
+    BENCHMARK_DEFAULTS_PUT,
+    BENCHMARK_RESOLVE_URL,
+    BENCHMARK_COMPARE,
+    BENCHMARK_CREATE,
+    BENCHMARK_LIST,
+    BENCHMARK_GET,
+    BENCHMARK_CANCEL,
+    BENCHMARK_RESULTS,
+    BENCHMARK_EVENTS,
+    BENCHMARK_METRICS,
+    BENCHMARK_SYNC_GRADES,
+    BENCHMARK_IMPORT_KEYS,
+    BENCHMARK_MANUAL_GRADE,
+    BENCHMARK_WORKER_SYNC,
 )

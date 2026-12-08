@@ -10,6 +10,17 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from ponki_contracts.benchmarks import (
+    BenchmarkEngine,
+    BenchmarkMode,
+    EvaluationStatus,
+    ExecutionStatus,
+    GradingSource,
+    MoodleAuthMode,
+    MoodleConnectionStatus,
+    QuestionStatus,
+    QuestionType,
+)
 from ponki_contracts.jobs import Capability, JobType
 from ponki_contracts.lifecycle import JobEventType, JobStatus
 
@@ -130,3 +141,155 @@ class RecoveryReport:
     failed: int = 0
     deadline_exceeded: int = 0
     job_ids: list[UUID] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkTargetRecord:
+    id: UUID
+    user_id: UUID
+    slug: str
+    label: str
+    base_url: str
+    allowed_hosts: list[str]
+    auth_mode: MoodleAuthMode
+    enabled: bool
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime
+    worker_id: UUID | None = None
+    account_label: str | None = None
+    is_default: bool = False
+    connection_status: MoodleConnectionStatus = MoodleConnectionStatus.DISCONNECTED
+    status_detail: str | None = None
+    last_verified_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkRunRecord:
+    id: UUID
+    user_id: UUID
+    job_id: UUID | None
+    target_id: UUID
+    target_slug: str
+    quiz_id: str
+    mode: BenchmarkMode
+    engine: BenchmarkEngine
+    provider: str
+    model: str
+    config: dict[str, Any]
+    execution_status: ExecutionStatus
+    evaluation_status: EvaluationStatus
+    progress: dict[str, Any]
+    metrics: dict[str, Any]
+    error_message: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    graded_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkAttemptRecord:
+    id: UUID
+    run_id: UUID
+    attempt_number: int
+    moodle_attempt_id: str | None
+    execution_status: ExecutionStatus
+    evaluation_status: EvaluationStatus
+    raw_score: float | None
+    max_score: float | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    graded_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkQuestionRow:
+    id: UUID
+    run_id: UUID
+    attempt_id: UUID | None
+    question_id: str
+    question_key: str
+    question_index: int
+    question_type: QuestionType
+    content: list[dict[str, Any]]
+    options: list[dict[str, Any]]
+    has_images: bool
+    remaining_ms: int | None
+    metadata: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkResultRow:
+    id: UUID
+    run_id: UUID
+    attempt_id: UUID | None
+    question_id: str
+    question_key: str
+    question_index: int
+    question_type: QuestionType
+    is_visual: bool
+    provider: str
+    model: str
+    raw_response: str | None
+    selected: list[int]
+    selected_option_keys: list[str]
+    answer_text: str | None
+    answer_fields: dict[str, str]
+    extraction_ms: float
+    download_ms: float
+    processing_ms: float
+    serialization_ms: float
+    inference_ms: float
+    submission_ms: float
+    total_ms: float
+    status: QuestionStatus
+    error_code: str | None
+    error_message: str | None
+    input_tokens: int | None
+    output_tokens: int | None
+    image_tokens: int | None
+    estimated_cost_usd: float | None
+    cost_source: str | None
+    mcp_calls: int
+    image_count: int
+    image_bytes: int
+    cache_hits: int
+    cache_misses: int
+    correct: bool | None
+    score: float | None
+    max_score: float | None
+    correct_answer: dict[str, Any] | None
+    grading_source: GradingSource | None
+    grading_note: str | None
+    graded_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    prompt_build_ms: float = 0.0
+    validation_ms: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkUserDefaultsRecord:
+    user_id: UUID
+    default_target: str | None
+    mode: BenchmarkMode
+    engine: BenchmarkEngine
+    provider: str
+    model: str
+    config: dict[str, Any]
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkEventRow:
+    id: UUID
+    run_id: UUID
+    event_uid: str
+    event_type: str
+    payload: dict[str, Any]
+    created_at: datetime

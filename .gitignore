@@ -72,6 +72,10 @@ storage_state*.json
 
 # Academic files and agent artifacts
 storage/
+# ...but keep the worker's storage source package tracked.
+!workers/local/src/ponki_worker/storage/
+!workers/local/src/ponki_worker/storage/**
+workers/local/src/ponki_worker/storage/__pycache__/
 downloads/
 artifacts/
 transcripts/

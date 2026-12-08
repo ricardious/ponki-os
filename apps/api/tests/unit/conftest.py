@@ -27,6 +27,13 @@ from ponki_api.repositories.errors import (
 )
 from ponki_api.repositories.records import (
     ArtifactRecord,
+    BenchmarkAttemptRecord,
+    BenchmarkEventRow,
+    BenchmarkQuestionRow,
+    BenchmarkResultRow,
+    BenchmarkRunRecord,
+    BenchmarkTargetRecord,
+    BenchmarkUserDefaultsRecord,
     CreateJobOutcome,
     FinishOutcome,
     JobPage,
@@ -40,6 +47,7 @@ from ponki_api.security.tokens import generate_token, hash_token, lease_token_fi
 from ponki_api.services import mappers
 from ponki_api.settings import Settings
 from ponki_contracts.auth import Role
+from ponki_contracts.benchmarks import EvaluationStatus, ExecutionStatus, MoodleConnectionStatus
 from ponki_contracts.errors import LeaseLostReason
 from ponki_contracts.jobs import Capability, JobType, requires_approval, result_digest
 from ponki_contracts.lifecycle import (
@@ -83,6 +91,13 @@ class FakeStore:
     finishes: dict[UUID, _Finish] = field(default_factory=dict)
     decisions: dict[UUID, tuple[bool, str]] = field(default_factory=dict)
     recover_calls: int = 0
+    benchmark_targets: dict[tuple[UUID, str], BenchmarkTargetRecord] = field(default_factory=dict)
+    benchmark_user_defaults: dict[UUID, BenchmarkUserDefaultsRecord] = field(default_factory=dict)
+    benchmark_runs: dict[UUID, BenchmarkRunRecord] = field(default_factory=dict)
+    benchmark_attempts: dict[tuple[UUID, int], BenchmarkAttemptRecord] = field(default_factory=dict)
+    benchmark_questions: dict[tuple[UUID, str], BenchmarkQuestionRow] = field(default_factory=dict)
+    benchmark_results: dict[tuple[UUID, str], BenchmarkResultRow] = field(default_factory=dict)
+    benchmark_events: dict[tuple[UUID, str], BenchmarkEventRow] = field(default_factory=dict)
 
     def advance(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
@@ -428,6 +443,464 @@ class FakeHealth:
         return self.s.db_up
 
 
+class FakeBenchmarks:
+    def __init__(self, s: FakeStore) -> None:
+        self.s = s
+
+    async def upsert_target(
+        self,
+        *,
+        user_id,
+        slug,
+        label,
+        base_url,
+        allowed_hosts,
+        auth_mode,
+        enabled,
+        notes,
+        worker_id=None,
+        account_label=None,
+        is_default=False,
+    ):
+        if is_default:
+            for key, other in list(self.s.benchmark_targets.items()):
+                if (
+                    key[0] == user_id
+                    and other.base_url == base_url
+                    and other.slug != slug
+                    and other.is_default
+                ):
+                    self.s.benchmark_targets[key] = replace(
+                        other, is_default=False, updated_at=self.s.now
+                    )
+        existing = self.s.benchmark_targets.get((user_id, slug))
+        rec = BenchmarkTargetRecord(
+            id=existing.id if existing else uuid.uuid4(),
+            user_id=user_id,
+            worker_id=worker_id,
+            slug=slug,
+            label=label,
+            account_label=account_label,
+            base_url=base_url,
+            allowed_hosts=list(allowed_hosts),
+            auth_mode=auth_mode,
+            is_default=is_default,
+            connection_status=existing.connection_status
+            if existing
+            else MoodleConnectionStatus.DISCONNECTED,
+            status_detail=existing.status_detail if existing else None,
+            last_verified_at=existing.last_verified_at if existing else None,
+            enabled=enabled,
+            notes=notes,
+            created_at=existing.created_at if existing else self.s.now,
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_targets[(user_id, slug)] = rec
+        return rec
+
+    async def update_target_status(
+        self, slug, *, user_id, connection_status, status_detail, last_verified_at
+    ):
+        existing = self.s.benchmark_targets.get((user_id, slug))
+        if existing is None:
+            raise NotFoundError(f"benchmark target {slug!r} not found")
+        rec = replace(
+            existing,
+            connection_status=connection_status,
+            status_detail=status_detail,
+            last_verified_at=last_verified_at or existing.last_verified_at,
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_targets[(user_id, slug)] = rec
+        return rec
+
+    async def get_target_by_slug(self, slug, *, user_id):
+        return self.s.benchmark_targets.get((user_id, slug))
+
+    async def list_targets(self, *, user_id):
+        return sorted(
+            (t for (uid, _), t in self.s.benchmark_targets.items() if uid == user_id),
+            key=lambda t: t.slug,
+        )
+
+    async def get_user_defaults(self, *, user_id):
+        return self.s.benchmark_user_defaults.get(user_id)
+
+    async def upsert_user_defaults(
+        self, *, user_id, default_target, mode, engine, provider, model, config
+    ):
+        rec = BenchmarkUserDefaultsRecord(
+            user_id=user_id,
+            default_target=default_target,
+            mode=mode,
+            engine=engine,
+            provider=provider,
+            model=model,
+            config=dict(config),
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_user_defaults[user_id] = rec
+        return rec
+
+    async def find_run_by_moodle_attempt(self, *, user_id, target_id, moodle_attempt_id):
+        candidates = [
+            r
+            for r in self.s.benchmark_runs.values()
+            if r.user_id == user_id and r.target_id == target_id
+        ]
+        candidates.sort(key=lambda r: r.created_at, reverse=True)
+        for run in candidates:
+            if run.config.get("requested_attempt_id") == moodle_attempt_id:
+                return run
+            for (rid, _), att in self.s.benchmark_attempts.items():
+                if rid == run.id and att.moodle_attempt_id == moodle_attempt_id:
+                    return run
+        return None
+
+    async def create_run(
+        self,
+        *,
+        user_id,
+        target_id,
+        target_slug,
+        quiz_id,
+        mode,
+        engine,
+        provider,
+        model,
+        config,
+        job_id=None,
+    ):
+        rec = BenchmarkRunRecord(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            job_id=job_id,
+            target_id=target_id,
+            target_slug=target_slug,
+            quiz_id=quiz_id,
+            mode=mode,
+            engine=engine,
+            provider=provider,
+            model=model,
+            config=dict(config),
+            execution_status=ExecutionStatus.PENDING,
+            evaluation_status=EvaluationStatus.PENDING,
+            progress={},
+            metrics={},
+            error_message=None,
+            started_at=None,
+            finished_at=None,
+            graded_at=None,
+            created_at=self.s.now,
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_runs[rec.id] = rec
+        return rec
+
+    async def attach_job(self, run_id, *, user_id, job_id):
+        rec = self.s.benchmark_runs.get(run_id)
+        if rec is None or rec.user_id != user_id:
+            raise NotFoundError
+        updated = replace(rec, job_id=job_id, updated_at=self.s.now)
+        self.s.benchmark_runs[run_id] = updated
+        return updated
+
+    async def get_run(self, run_id, *, user_id):
+        rec = self.s.benchmark_runs.get(run_id)
+        return rec if rec and rec.user_id == user_id else None
+
+    async def list_runs(
+        self,
+        *,
+        user_id,
+        target_slug=None,
+        quiz_id=None,
+        mode=None,
+        provider=None,
+        execution_status=None,
+        evaluation_status=None,
+        limit=50,
+    ):
+        items = [r for r in self.s.benchmark_runs.values() if r.user_id == user_id]
+        if target_slug:
+            items = [r for r in items if r.target_slug == target_slug]
+        if quiz_id:
+            items = [r for r in items if r.quiz_id == quiz_id]
+        if mode:
+            items = [r for r in items if r.mode is mode]
+        if provider:
+            items = [r for r in items if r.provider == provider]
+        if execution_status:
+            items = [r for r in items if r.execution_status is execution_status]
+        if evaluation_status:
+            items = [r for r in items if r.evaluation_status is evaluation_status]
+        items.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+        return items[:limit]
+
+    async def cancel_run(self, run_id, *, user_id, reason):
+        rec = await self.get_run(run_id, user_id=user_id)
+        if rec is None:
+            raise NotFoundError
+        if rec.execution_status in (ExecutionStatus.PENDING, ExecutionStatus.RUNNING):
+            rec = replace(
+                rec,
+                execution_status=ExecutionStatus.CANCELLED,
+                error_message=reason or rec.error_message,
+                finished_at=rec.finished_at or self.s.now,
+                updated_at=self.s.now,
+            )
+            self.s.benchmark_runs[run_id] = rec
+        return rec
+
+    async def list_attempts(self, run_id, *, user_id):
+        if await self.get_run(run_id, user_id=user_id) is None:
+            raise NotFoundError
+        return sorted(
+            (a for (rid, _), a in self.s.benchmark_attempts.items() if rid == run_id),
+            key=lambda a: a.attempt_number,
+        )
+
+    async def list_questions(self, run_id, *, user_id):
+        if await self.get_run(run_id, user_id=user_id) is None:
+            raise NotFoundError
+        return sorted(
+            (q for (rid, _), q in self.s.benchmark_questions.items() if rid == run_id),
+            key=lambda q: q.question_index,
+        )
+
+    async def list_results(self, run_id, *, user_id):
+        if await self.get_run(run_id, user_id=user_id) is None:
+            raise NotFoundError
+        return sorted(
+            (r for (rid, _), r in self.s.benchmark_results.items() if rid == run_id),
+            key=lambda r: r.question_index,
+        )
+
+    async def list_events(self, run_id, *, user_id, limit=200):
+        if await self.get_run(run_id, user_id=user_id) is None:
+            raise NotFoundError
+        rows = sorted(
+            (e for (rid, _), e in self.s.benchmark_events.items() if rid == run_id),
+            key=lambda e: (e.created_at, e.id),
+        )
+        return rows[:limit]
+
+    async def worker_sync(
+        self,
+        run_id,
+        *,
+        user_id,
+        attempt_number,
+        moodle_attempt_id,
+        execution_status,
+        evaluation_status,
+        progress,
+        metrics,
+        error_message,
+        questions,
+        results,
+        events,
+        raw_score,
+        max_score,
+    ):
+        rec = await self.get_run(run_id, user_id=user_id)
+        if rec is None:
+            raise NotFoundError
+        next_exec = execution_status or rec.execution_status
+        next_eval = evaluation_status or rec.evaluation_status
+        att_key = (run_id, attempt_number)
+        prev_att = self.s.benchmark_attempts.get(att_key)
+        att = BenchmarkAttemptRecord(
+            id=prev_att.id if prev_att else uuid.uuid4(),
+            run_id=run_id,
+            attempt_number=attempt_number,
+            moodle_attempt_id=moodle_attempt_id
+            or (prev_att.moodle_attempt_id if prev_att else None),
+            execution_status=next_exec,
+            evaluation_status=next_eval,
+            raw_score=raw_score
+            if raw_score is not None
+            else (prev_att.raw_score if prev_att else None),
+            max_score=max_score
+            if max_score is not None
+            else (prev_att.max_score if prev_att else None),
+            started_at=prev_att.started_at if prev_att else self.s.now,
+            finished_at=self.s.now
+            if next_exec
+            in (
+                ExecutionStatus.COMPLETED,
+                ExecutionStatus.PARTIALLY_COMPLETED,
+                ExecutionStatus.FAILED,
+                ExecutionStatus.CANCELLED,
+            )
+            else None,
+            graded_at=self.s.now
+            if next_eval in (EvaluationStatus.PARTIALLY_GRADED, EvaluationStatus.GRADED)
+            else None,
+            created_at=prev_att.created_at if prev_att else self.s.now,
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_attempts[att_key] = att
+        for q in questions:
+            prev_q = self.s.benchmark_questions.get((run_id, q.question_id))
+            self.s.benchmark_questions[(run_id, q.question_id)] = BenchmarkQuestionRow(
+                id=prev_q.id if prev_q else uuid.uuid4(),
+                run_id=run_id,
+                attempt_id=att.id,
+                question_id=q.question_id,
+                question_key=q.question_key,
+                question_index=q.question_index,
+                question_type=q.question_type,
+                content=[b.model_dump(mode="json") for b in q.content],
+                options=[o.model_dump(mode="json") for o in q.options],
+                has_images=q.has_images,
+                remaining_ms=q.remaining_ms,
+                metadata=dict(q.metadata),
+                created_at=prev_q.created_at if prev_q else self.s.now,
+            )
+        for r in results:
+            prev_r = self.s.benchmark_results.get((run_id, r.question_id))
+            self.s.benchmark_results[(run_id, r.question_id)] = BenchmarkResultRow(
+                id=prev_r.id if prev_r else uuid.uuid4(),
+                run_id=run_id,
+                attempt_id=att.id,
+                question_id=r.question_id,
+                question_key=r.question_key,
+                question_index=r.question_index,
+                question_type=r.question_type,
+                is_visual=r.is_visual,
+                provider=r.provider,
+                model=r.model,
+                raw_response=r.raw_response
+                if r.raw_response is not None
+                else (prev_r.raw_response if prev_r else None),
+                selected=list(r.selected),
+                selected_option_keys=list(r.selected_option_keys),
+                answer_text=r.answer_text
+                if r.answer_text is not None
+                else (prev_r.answer_text if prev_r else None),
+                answer_fields=dict(r.answer_fields),
+                extraction_ms=r.extraction_ms,
+                download_ms=r.download_ms,
+                processing_ms=r.processing_ms,
+                serialization_ms=r.serialization_ms,
+                prompt_build_ms=r.prompt_build_ms,
+                inference_ms=r.inference_ms,
+                validation_ms=r.validation_ms,
+                submission_ms=r.submission_ms,
+                total_ms=r.total_ms,
+                status=r.status,
+                error_code=r.error_code,
+                error_message=r.error_message,
+                input_tokens=r.input_tokens,
+                output_tokens=r.output_tokens,
+                image_tokens=r.image_tokens,
+                estimated_cost_usd=r.estimated_cost_usd,
+                cost_source=r.cost_source,
+                mcp_calls=r.mcp_calls,
+                image_count=r.image_count,
+                image_bytes=r.image_bytes,
+                cache_hits=r.cache_hits,
+                cache_misses=r.cache_misses,
+                correct=r.correct
+                if r.correct is not None
+                else (prev_r.correct if prev_r else None),
+                score=r.score if r.score is not None else (prev_r.score if prev_r else None),
+                max_score=r.max_score
+                if r.max_score is not None
+                else (prev_r.max_score if prev_r else None),
+                correct_answer=r.correct_answer
+                if r.correct_answer is not None
+                else (prev_r.correct_answer if prev_r else None),
+                grading_source=r.grading_source or (prev_r.grading_source if prev_r else None),
+                grading_note=r.grading_note
+                if r.grading_note is not None
+                else (prev_r.grading_note if prev_r else None),
+                graded_at=r.graded_at or (prev_r.graded_at if prev_r else None),
+                created_at=prev_r.created_at if prev_r else self.s.now,
+                updated_at=self.s.now,
+            )
+        e_count = 0
+        for ev in events:
+            key = (run_id, ev.event_uid)
+            if key not in self.s.benchmark_events:
+                self.s.benchmark_events[key] = BenchmarkEventRow(
+                    id=uuid.uuid4(),
+                    run_id=run_id,
+                    event_uid=ev.event_uid,
+                    event_type=ev.event_type,
+                    payload=dict(ev.payload),
+                    created_at=ev.occurred_at or self.s.now,
+                )
+                e_count += 1
+        updated = replace(
+            rec,
+            execution_status=next_exec,
+            evaluation_status=next_eval,
+            progress=progress if progress is not None else rec.progress,
+            metrics=metrics if metrics is not None else rec.metrics,
+            error_message=error_message if error_message is not None else rec.error_message,
+            started_at=rec.started_at
+            or (self.s.now if next_exec is ExecutionStatus.RUNNING else None),
+            finished_at=rec.finished_at
+            or (
+                self.s.now
+                if next_exec
+                in (
+                    ExecutionStatus.COMPLETED,
+                    ExecutionStatus.PARTIALLY_COMPLETED,
+                    ExecutionStatus.FAILED,
+                    ExecutionStatus.CANCELLED,
+                )
+                else None
+            ),
+            graded_at=self.s.now
+            if next_eval in (EvaluationStatus.PARTIALLY_GRADED, EvaluationStatus.GRADED)
+            else rec.graded_at,
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_runs[run_id] = updated
+        return updated, len(questions), len(results), e_count
+
+    async def apply_grades(self, run_id, *, user_id, updates, source, evaluation_status, metrics):
+        rec = await self.get_run(run_id, user_id=user_id)
+        if rec is None:
+            raise NotFoundError
+        for item in updates:
+            key = (run_id, item["question_id"])
+            existing = self.s.benchmark_results.get(key)
+            if existing is None:
+                continue
+            self.s.benchmark_results[key] = replace(
+                existing,
+                correct=item["correct"],
+                score=item["score"],
+                max_score=item.get("max_score")
+                if item.get("max_score") is not None
+                else existing.max_score,
+                correct_answer=item["correct_answer"]
+                if item.get("correct_answer") is not None
+                else existing.correct_answer,
+                grading_source=source,
+                grading_note=item.get("note")
+                if item.get("note") is not None
+                else existing.grading_note,
+                graded_at=self.s.now,
+                updated_at=self.s.now,
+            )
+        updated = replace(
+            rec,
+            evaluation_status=evaluation_status,
+            metrics=dict(metrics),
+            graded_at=self.s.now
+            if evaluation_status in (EvaluationStatus.PARTIALLY_GRADED, EvaluationStatus.GRADED)
+            else rec.graded_at,
+            updated_at=self.s.now,
+        )
+        self.s.benchmark_runs[run_id] = updated
+        return updated
+
+
 @dataclass
 class FakeRepositories:
     users: Any
@@ -436,6 +909,7 @@ class FakeRepositories:
     jobs: FakeJobs
     job_events: FakeEvents
     artifacts: FakeArtifacts
+    benchmarks: FakeBenchmarks
     health: FakeHealth
 
 
@@ -451,6 +925,7 @@ def fake_factory(store: FakeStore) -> Callable[[], Any]:
             jobs=FakeJobs(store),
             job_events=FakeEvents(store),
             artifacts=FakeArtifacts(store),
+            benchmarks=FakeBenchmarks(store),
             health=FakeHealth(store),
         )
 

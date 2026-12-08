@@ -313,9 +313,16 @@ class TelegramSender:
             raise TelegramError(f"Telegram refused {method}: {detail or 'unknown'}")
         return body.get("result")
 
-    async def send(self, text: str, *, silent: bool = False, html: bool = False) -> None:
+    async def send(
+        self,
+        text: str,
+        *,
+        silent: bool = False,
+        html: bool = False,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> None:
         chunks = split_html(text) if html else split(text)
-        for chunk in chunks:
+        for index, chunk in enumerate(chunks):
             payload: dict[str, Any] = {
                 "chat_id": self._config.chat_id,
                 "text": chunk,
@@ -324,14 +331,57 @@ class TelegramSender:
             }
             if html:
                 payload["parse_mode"] = "HTML"
+            if reply_markup is not None and index == len(chunks) - 1:
+                payload["reply_markup"] = reply_markup
             await self._call("sendMessage", payload)
+
+    async def answer_callback_query(
+        self, callback_query_id: str, *, text: str | None = None
+    ) -> None:
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text:
+            payload["text"] = text[:200]
+        await self._call("answerCallbackQuery", payload)
+
+    async def send_document(
+        self,
+        filename: str,
+        data: bytes,
+        *,
+        caption: str | None = None,
+        mime_type: str = "application/octet-stream",
+    ) -> None:
+        url = f"{API}/bot{self._config.token.get_secret_value()}/sendDocument"
+        form: dict[str, str] = {"chat_id": str(self._config.chat_id)}
+        if caption:
+            form["caption"] = caption[:1000]
+        async with httpx.AsyncClient(
+            transport=self._transport, timeout=30.0, follow_redirects=False
+        ) as client:
+            try:
+                response = await client.post(
+                    url,
+                    data=form,
+                    files={"document": (filename, data, mime_type)},
+                )
+                body = response.json()
+            except httpx.HTTPError as exc:
+                raise TelegramError(f"Telegram unreachable: {type(exc).__name__}") from None
+            except ValueError:
+                raise TelegramError(f"Telegram answered {response.status_code}") from None
+        if not isinstance(body, dict) or body.get("ok") is not True:
+            detail = body.get("description") if isinstance(body, dict) else None
+            raise TelegramError(f"Telegram refused sendDocument: {detail or 'unknown'}")
 
     async def typing(self) -> None:
         await self._call("sendChatAction", {"chat_id": self._config.chat_id, "action": "typing"})
 
-    async def updates(self, offset: int | None, *, wait: int = 50) -> list[dict[str, Any]]:
-        """Long polling. Only new messages: edits, channels and the rest are never requested."""
-        payload: dict[str, Any] = {"timeout": wait, "allowed_updates": ["message"]}
+    async def updates(
+        self, offset: int | None, *, wait: int = 50, include_callbacks: bool = False
+    ) -> list[dict[str, Any]]:
+        """Long polling. Edits, channels and the rest are never requested."""
+        allowed = ["message", "callback_query"] if include_callbacks else ["message"]
+        payload: dict[str, Any] = {"timeout": wait, "allowed_updates": allowed}
         if offset is not None:
             payload["offset"] = offset
         result = await self._call("getUpdates", payload, wait=wait)

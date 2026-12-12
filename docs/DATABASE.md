@@ -110,14 +110,14 @@ Eventos append-only para transiciones y auditoría. Escribirlos en la misma tran
 - Ambas son de solo inserción: triggers rechazan UPDATE, DELETE y TRUNCATE, y `ponki_app` solo recibe SELECT e INSERT.
 - `jobs.status` admite `WAITING_APPROVAL` (con resultado, sin reserva) y `REJECTED` (terminal). Finalizar e insertar artefactos ocurre en una sola sentencia.
 
-## Tablas de Moodle AI Benchmark Engine (ADR-0027, migración `0004`)
+## Tablas de Moodle AI Quiz Engine (ADR-0027, migraciones `0004` y `0005`)
 
-- Amplía los CHECK de `workers.capabilities` y `jobs.type` / `jobs.required_capabilities` con `benchmark_moodle`, `benchmark.moodle` y `benchmark.moodle.sync_grades`.
-- `benchmark_targets`: conexiones Moodle autorizadas por usuario (y opcionalmente `worker_id`), con modalidad (`credentials|persistent_session|api_token`), `account_label`, `is_default` para múltiples cuentas por dominio y estado (`connected|disconnected|session_expired|authentication_required|awaiting_manual_auth|access_denied|quiz_unavailable`), sin contraseñas, cookies ni tokens.
-- `benchmark_user_defaults`: configuración predeterminada por usuario (target, modalidad, motor, proveedor, modelo, timeouts y multimodal) usada al lanzar benchmarks desde enlaces o comandos breves.
-- `benchmark_runs`: ejecuciones ligadas a `jobs.id`, con `execution_status` (`pending|running|completed|partially_completed|failed|cancelled`) y `evaluation_status` (`pending|partially_graded|graded|unavailable`) independientes, progreso y métricas JSONB.
-- `benchmark_attempts`, `benchmark_questions` (con `question_key` y `option_key` SHA-256 estables frente a aleatorización), `benchmark_results` (campos `correct`, `score`, `max_score` nulos mientras no haya calificación) y `benchmark_events` (append-only mediante `reject_row_mutation()`, clave única `(run_id, event_uid)` para sincronización idempotente del outbox local).
-- Rol `ponki_app`: `SELECT, INSERT, UPDATE` en las 6 tablas mutables y solo `SELECT, INSERT` en `benchmark_events`.
+- Amplía los CHECK de `workers.capabilities` y `jobs.type` / `jobs.required_capabilities` con `quiz_moodle`, `quiz.moodle` y `quiz.moodle.sync_grades` (migración `0005` renombra las tablas/tipos originales `benchmark_*` de `0004` sin pérdida de datos).
+- `quiz_targets`: conexiones Moodle autorizadas por usuario (y opcionalmente `worker_id`), con modalidad (`credentials|persistent_session|api_token`), `account_label`, `is_default` para múltiples cuentas por dominio y estado (`connected|disconnected|session_expired|authentication_required|awaiting_manual_auth|access_denied|quiz_unavailable`), sin contraseñas, cookies ni tokens.
+- `quiz_user_defaults`: configuración predeterminada por usuario (target, modalidad, motor, proveedor, modelo, timeouts y multimodal) usada al lanzar cuestionarios desde enlaces o comandos breves.
+- `quiz_runs`: ejecuciones ligadas a `jobs.id`, con `execution_status` (`pending|running|completed|partially_completed|failed|cancelled`) y `evaluation_status` (`pending|partially_graded|graded|unavailable`) independientes, progreso y métricas JSONB.
+- `quiz_attempts`, `quiz_questions` (con `question_key` y `option_key` SHA-256 estables frente a aleatorización), `quiz_results` (campos `correct`, `score`, `max_score` nulos mientras no haya calificación) y `quiz_events` (append-only mediante `reject_row_mutation()`, clave única `(run_id, event_uid)` para sincronización idempotente del outbox local).
+- Rol `ponki_app`: `SELECT, INSERT, UPDATE` en las 6 tablas mutables y solo `SELECT, INSERT` en `quiz_events`.
 
 ## Índices iniciales propuestos
 

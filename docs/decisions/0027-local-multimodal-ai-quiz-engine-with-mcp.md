@@ -1,8 +1,8 @@
-# ADR-0027: Local Multimodal AI Benchmark Engine with MCP and Deferred Evaluation
+# ADR-0027: Local Multimodal AI Quiz Engine with MCP and Deferred Evaluation
 
 ## Estado
 
-**Proposed** (2026-12-06). Implementado con pruebas unitarias, de integración (PostgreSQL 18 real, MCP STDIO/IPC, Telegram, Dashboard Vitest) y migración Alembic `0004`; pendiente de validación contra una instancia Moodle de laboratorio real del propietario antes de desplegar.
+**Proposed** (2026-12-06). Implementado con pruebas unitarias, de integración (PostgreSQL 18 real, MCP STDIO/IPC, Telegram, Dashboard Vitest) y migraciones Alembic `0004` y `0005`; pendiente de validación contra una instancia Moodle de laboratorio real del propietario antes de desplegar.
 
 ## Contexto
 
@@ -23,8 +23,8 @@ Se incorporan y adaptan únicamente los módulos auditados del paquete canónico
 
 ### 2. Arquitectura y separación de responsabilidades
 
-- **Contratos compartidos (`packages/contracts`):** `benchmarks.py` y `benchmark_eval.py` (Python puro + Pydantic, compatible con Pyodide) definen modelos, estados independientes (`ExecutionStatus` y `EvaluationStatus`), rutas y lógica de calificación/métricas compartida.
-- **Plano de control (`apps/api` + migración `0004`):** reutiliza `jobs` (`benchmark.moodle` y `benchmark.moodle.sync_grades`, capacidad `benchmark_moodle`) para programación, reservas y cancelación, y añade `benchmark_targets`, `benchmark_runs`, `benchmark_attempts`, `benchmark_questions`, `benchmark_results` y `benchmark_events` (append-only por trigger).
+- **Contratos compartidos (`packages/contracts`):** `quizzes.py` y `quiz_eval.py` (Python puro + Pydantic, compatible con Pyodide) definen modelos, estados independientes (`ExecutionStatus` y `EvaluationStatus`), rutas y lógica de calificación/métricas compartida.
+- **Plano de control (`apps/api` + migraciones `0004` y `0005`):** reutiliza `jobs` (`quiz.moodle` y `quiz.moodle.sync_grades`, capacidad `quiz_moodle`) para programación, reservas y cancelación, y mantiene `quiz_targets`, `quiz_user_defaults`, `quiz_runs`, `quiz_attempts`, `quiz_questions`, `quiz_results` y `quiz_events` (append-only por trigger).
 - **Plano de ejecución (`workers/local`):** el ciclo de extracción DOM, procesamiento multimedia, inferencia, validación y envío corre íntegramente en local sin depender de una llamada a Vercel/Neon por pregunta.
 
 ### 3. Navegador persistente y Moodle Core
@@ -37,7 +37,7 @@ Se incorporan y adaptan únicamente los módulos auditados del paquete canónico
 
 - Implementado sobre el SDK oficial `mcp` (`FastMCP`) con 13 herramientas (`quiz_info`, `quiz_start`, `quiz_status`, `get_question`, `get_question_visual`, `get_remaining_time`, `get_image`, `submit_answer`, `answer_and_next`, `skip_question`, `quiz_finish`, `quiz_results`, `quiz_command`) y respuestas multimodales (`TextContent` + `ImageContent`).
 - Sin estado global: cada ejecución abre un `MoodleIpcServer` en un Unix Domain Socket privado (`0600`) autenticado por token efímero por intento. El proceso MCP nunca accede a credenciales de Moodle ni al resto del Worker.
-- Soporta STDIO (predeterminado) y Streamable HTTP; genera configuración programática para OpenCode (`opencode serve --hostname 127.0.0.1 --port <ephemeral>`, `OPENCODE_CONFIG_CONTENT`) y Codex (`-c mcp_servers.moodle_benchmark.*`), reutilizando los adaptadores existentes.
+- Soporta STDIO (predeterminado) y Streamable HTTP; genera configuración programática para OpenCode (`opencode serve --hostname 127.0.0.1 --port <ephemeral>`, `OPENCODE_CONFIG_CONTENT`) y Codex (`-c mcp_servers.moodle_quiz.*`), reutilizando los adaptadores existentes.
 
 ### 5. Procesamiento multimodal
 
@@ -56,24 +56,24 @@ Pipeline ordenado en 6 pasos (`multimodal/`): caché SHA-256 por intento → des
 - Estados independientes: `execution_status` (`pending|running|completed|partially_completed|failed|cancelled`) y `evaluation_status` (`pending|partially_graded|graded|unavailable`).
 - `correct`, `score` y `accuracy` admiten `NULL`; preguntas pendientes nunca se contabilizan como incorrectas.
 - Prohibido consultar respuestas correctas antes de cerrar el intento (`E_EARLY_RESULTS_FORBIDDEN`); nunca se mantiene el navegador ni el agente abiertos esperando notas.
-- Persistencia local durable en SQLite WAL (`benchmarks.db` + `outbox.db`, modo `0600`) con sincronización idempotente por lotes y reintentos independientes de la inferencia.
-- Sincronización posterior de notas Moodle mediante `benchmark.moodle.sync_grades` sin re-ejecutar el examen ni consumir tokens; importación de claves JSON y calificación manual desde el dashboard con soporte de crédito parcial y selección múltiple; exportación JSON, CSV, Excel (`.xlsx`) y ZIP con imágenes y manifiesto SHA-256.
+- Persistencia local durable en SQLite WAL (`quizzes.db` + `outbox.db`, modo `0600`) con sincronización idempotente por lotes y reintentos independientes de la inferencia.
+- Sincronización posterior de notas Moodle mediante `quiz.moodle.sync_grades` sin re-ejecutar el examen ni consumir tokens; importación de claves JSON y calificación manual desde el dashboard con soporte de crédito parcial y selección múltiple; exportación JSON, CSV, Excel (`.xlsx`) y ZIP con imágenes y manifiesto SHA-256.
 
 ### 8. Autenticación, gestión persistente de conexiones, Telegram y Dashboard
 
-- Gestor persistente de conexiones Moodle por usuario y Worker (`benchmark_targets` en PostgreSQL para metadatos/estado + `MoodleConnectionManager` / `MoodleTargetStore` en `~/.config/ponki/benchmarks/` modo `0600` y perfiles persistentes `0700` en local).
+- Gestor persistente de conexiones Moodle por usuario y Worker (`quiz_targets` en PostgreSQL para metadatos/estado + `MoodleConnectionManager` / `MoodleTargetStore` en `~/.config/ponki/quizzes/` modo `0600` y perfiles persistentes `0700` en local).
 - Tres modalidades de autenticación: `credentials` (usuario/contraseña locales con recuperación ante sesión expirada), `persistent_session` (perfil persistente Playwright `0700` para SSO/2FA mediante intervención manual autorizada) y `api_token` (reutilizando el flujo oficial `admin/tool/mobile/launch.php` de `academic/session.py` y validación POST contra `webservice/rest/server.php`). Soporta múltiples cuentas por dominio con cuenta predeterminada (`is_default`) o selección interactiva, y contraseñas adicionales de cuestionario guardadas localmente (`0600`).
 - Estados explícitos de conexión: `connected`, `disconnected`, `session_expired`, `authentication_required`, `awaiting_manual_auth`, `access_denied` y `quiz_unavailable`, con notificación por Telegram (`manual_auth_required`) cuando se requiera intervención manual (nunca se eluden SSO/2FA/CAPTCHA ni se envían secretos a Codex, OpenCode, MCP, Telegram o proveedores de IA).
-- Se extiende el `Bot` y `TelegramSender` existentes (`bot.py`, `telegram.py`) añadiendo comandos `/bench` (incluyendo `/bench conexiones`, `/bench defaults`), detección automática de enlaces Moodle (`/mod/quiz/view|attempt|summary|review|startattempt.php`) solos o con lenguaje natural, selector inline multi-cuenta, envío de documentos JSON/CSV y notificaciones independientes de progreso, **ejecución finalizada**, **evaluación completada** e **intervención manual requerida**.
+- Se extiende el `Bot` y `TelegramSender` existentes (`bot.py`, `telegram.py`) añadiendo comandos `/quiz` (incluyendo `/quiz conexiones`, `/quiz defaults`), detección automática de enlaces Moodle (`/mod/quiz/view|attempt|summary|review|startattempt.php`) solos o con lenguaje natural, selector inline multi-cuenta, envío de documentos JSON/CSV y notificaciones independientes de progreso, **ejecución finalizada**, **evaluación completada** e **intervención manual requerida**.
 - Todos los canales (Telegram, CLI, Dashboard y API) comparten `ponki_contracts.moodle_url` para validar identificadores, bloquear SSRF/credenciales embebidas/redirecciones entre dominios, emparejar múltiples instancias Moodle por host + prefijo de ruta y exigir registro previo del dominio autorizado.
 - `MoodleRestTransport` y `BrowserMoodleTransport` validan cada salto de redirección contra la lista de hosts permitidos y reglas SSRF, reutilizan cookies de sesión autenticada y permiten reanudar intentos existentes desde enlaces `attempt.php` o sincronizar notas desde `review.php`.
-- Se integra la ventana `b:benchmarks` en `apps/dashboard` siguiendo la identidad «terminal fósforo».
+- Se integra la ventana `q:quizzes` en `apps/dashboard` siguiendo la identidad «terminal fósforo».
 
 ## Alternativas consideradas
 
 - **Instalar `moodlesolver` desde PyPI:** descartado por riesgos de seguridad (keypool externo, servidor CDN abierto, estado global MCP) y falta de control sobre selectores ES/EN y evaluación diferida.
 - **Crear un bot de Telegram o dashboard separados:** descartado para evitar duplicación de credenciales, polling de Telegram y plano de control.
-- **Usar Redis/Celery para la cola de benchmarks:** descartado; la cola transaccional PostgreSQL (`FOR UPDATE SKIP LOCKED`) y el outbox SQLite local cubren todas las garantías sin servicios nuevos.
+- **Usar Redis/Celery para la cola de cuestionarios:** descartado; la cola transaccional PostgreSQL (`FOR UPDATE SKIP LOCKED`) y el outbox SQLite local cubren todas las garantías sin servicios nuevos.
 
 ## Consecuencias
 
@@ -82,7 +82,7 @@ Pipeline ordenado en 6 pasos (`multimodal/`): caché SHA-256 por intento → des
   - `ponki-worker` añade `mcp`, `pillow`, `beautifulsoup4` y `openpyxl` (y extra opcional `playwright`); `ponki-contracts` y `ponki-api` mantienen sus dependencias sin cambios.
   - Si un proveedor remoto (p. ej. API OpenAI) supera el timeout, la cancelación local aborta la espera pero el servidor remoto podría completar la generación internamente (registrado en `cancellation_note`).
   - La recepción nativa de `ImageContent` MCP en versiones futuras de Codex/OpenCode debe revalidarse al actualizar dichos binarios.
-  - Requiere aplicar la migración `0004` en Neon antes de desplegar la API actualizada.
+  - Requiere aplicar las migraciones `0004` y `0005` en Neon antes de desplegar la API actualizada.
 
 ## Estrategia de actualización
 
@@ -90,7 +90,7 @@ Seguir el procedimiento documentado en [`third_party/moodlesolver/UPSTREAM.md`](
 
 ## Validación
 
-- `packages/contracts`, `apps/api` (unitarias + matriz de autorización OpenAPI + 83 pruebas con PostgreSQL 18 real y `0004` upgrade→downgrade→upgrade), `workers/local` (parser 8 tipos ES/EN, SSRF/caché, Direct/MCP/Browser, outbox, exportadores JSON/CSV/XLSX/ZIP, Telegram, CLI) y `apps/dashboard` (Vitest + typecheck + build).
+- `packages/contracts`, `apps/api` (unitarias + matriz de autorización OpenAPI + 83 pruebas con PostgreSQL 18 real y `0004`–`0005` upgrade→downgrade→upgrade), `workers/local` (parser 8 tipos ES/EN, SSRF/caché, Direct/MCP/Browser, outbox, exportadores JSON/CSV/XLSX/ZIP, Telegram, CLI) y `apps/dashboard` (Vitest + typecheck + build).
 - **Pendiente de validar en uso real:** ejecución contra una instancia Moodle de laboratorio en vivo y prueba real con los binarios instalados de OpenCode/Codex (previo aviso por consumo de suscripción).
 
 ## Referencias

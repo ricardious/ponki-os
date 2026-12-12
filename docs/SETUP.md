@@ -93,9 +93,9 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión a
 2. Ejecuta `uv run ponki classes token` y pega el token en las opciones de la extensión.
 3. En cada clase ejecuta `uv run ponki classes live --title "CURSO"` y activa CC en Meet (ADR-0019).
 
-## 8. Moodle AI Benchmark Engine (laboratorio autorizado, ADR-0027)
+## 8. Moodle AI Quiz Engine (laboratorio autorizado, ADR-0027)
 
-Solo para instancias Moodle de laboratorio autorizadas con cuentas dedicadas de prueba. Las contraseñas, cookies y claves de proveedores permanecen localmente en `~/.config/ponki/benchmarks/` (`0600`) y nunca se envían a FastAPI ni por Telegram.
+Solo para instancias Moodle de laboratorio autorizadas con cuentas dedicadas de prueba. Las contraseñas, cookies y claves de proveedores permanecen localmente en `~/.config/ponki/quizzes/` (`0600`) y nunca se envían a FastAPI ni por Telegram.
 
 1. (Opcional para navegador Playwright) Instala el extra de navegador y Chromium:
 
@@ -107,35 +107,35 @@ uv run playwright install chromium
 2. Registra la conexión Moodle autorizada (`credentials`, `persistent_session` para SSO/2FA o `api_token` de servicios web) y verifica su estado:
 
 ```bash
-uv run ponki benchmark connections add \
+uv run ponki quiz connections add \
   --slug moodle-lab \
   --label "Moodle Lab Local" \
   --account-label "cuenta-lab-1" \
   --url https://moodle-lab.example.edu \
   --auth-mode credentials \
-  --username bench_student \
+  --username lab_student \
   --prompt-password \
   --default \
   --sync-api
 
-uv run ponki benchmark connections verify moodle-lab --sync-api
-uv run ponki benchmark connections login moodle-lab          # para SSO / 2FA (persistent_session o api_token)
-uv run ponki benchmark connections quiz-password moodle-lab 42  # opcional: contraseña adicional local (0600)
-uv run ponki benchmark doctor
+uv run ponki quiz connections verify moodle-lab --sync-api
+uv run ponki quiz connections login moodle-lab          # para SSO / 2FA (persistent_session o api_token)
+uv run ponki quiz connections quiz-password moodle-lab 42  # opcional: contraseña adicional local (0600)
+uv run ponki quiz doctor
 ```
 
 3. Configura el proveedor de IA (variable `PONKI_OPENAI_API_KEY`, Ollama local en `http://127.0.0.1:11434`, u OpenCode/Codex del paso 5) y habilita el worker:
 
 ```bash
-uv run ponki worker register --name mi-pc --benchmarks --force
-uv run ponki benchmark defaults set --mode mcp --provider openai --model gpt-4o-mini --sync-api
-uv run ponki benchmark create --url "https://moodle-lab.example.edu/mod/quiz/view.php?id=42"
-uv run ponki benchmark status
-uv run ponki benchmark sync-grades <RUN_ID>      # sincronización diferida sin re-ejecutar ni gastar tokens
-uv run ponki benchmark export <RUN_ID> --format zip --output evidencia.zip
+uv run ponki worker register --name mi-pc --quizzes --force
+uv run ponki quiz defaults set --mode mcp --provider openai --model gpt-4o-mini --sync-api
+uv run ponki quiz create --url "https://moodle-lab.example.edu/mod/quiz/view.php?id=42"
+uv run ponki quiz status
+uv run ponki quiz sync-grades <RUN_ID>      # sincronización diferida sin re-ejecutar ni gastar tokens
+uv run ponki quiz export <RUN_ID> --format zip --output evidencia.zip
 ```
 
-También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/bench` o mensaje normal) y en la ventana `b:benchmarks` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
+También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/quiz` o mensaje normal) y en la ventana `q:quizzes` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
 
 ## Actualizar
 

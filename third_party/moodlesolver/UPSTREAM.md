@@ -1,6 +1,6 @@
 # MoodleSolver — Procedencia y Auditoría (Upstream Provenance)
 
-Este documento registra la incorporación auditada del código fuente del proyecto **MoodleSolver** dentro del motor de evaluación **PonkiOS Moodle AI Benchmark Engine**, conservando su licencia MIT original sin depender de `pip install moodlesolver` en producción.
+Este documento registra la incorporación auditada del código fuente del proyecto **MoodleSolver** dentro del motor de evaluación **PonkiOS Moodle AI Quiz Engine**, conservando su licencia MIT original sin depender de `pip install moodlesolver` en producción.
 
 ## Metadatos de origen
 
@@ -26,7 +26,7 @@ El repositorio upstream contenía archivos duplicados más antiguos en la raíz 
 | `jsonapi.py` | `integrations/moodle/jsonapi.py` | Conserva el protocolo estructurado de comandos (`state`, `select`, `text`, `selects`, `confirm`, `resume`, `submit`) y el hashing de estado de pregunta, migrado de MD5 a SHA-256, sin URLs enmascaradas de CDN ni OCR implícito. |
 | `vision.py` | `integrations/moodle/vision.py`, `multimodal/` | Conserva únicamente el soporte opcional de Tesseract OCR (opt-in explícito, desactivado por defecto, con soporte `spa+eng`). Reemplaza el manejo inseguro de archivos (`/tmp/ocr_*`, `tempfile.mktemp`) por caché SHA-256 aislada por intento, HTTPX con protección SSRF y validación Pillow con límite anti-decompression-bomb. |
 | `mcp_server.py` | `integrations/moodle/mcp_server.py`, `integrations/moodle/ipc.py` | Reescrito sobre el SDK oficial `mcp` (`FastMCP`) delegando exclusivamente en `MoodleService` mediante puente IPC por Unix Domain Socket autenticado por ejecución. Elimina el estado global `_state = {}`, las herramientas peligrosas y añade respuestas multimodales (`TextContent` + `ImageContent`). |
-| `airunner.py` | `benchmark/runner.py`, `benchmark/direct_runner.py`, `benchmark/mcp_runner.py`, `benchmark/browser_runner.py` | Reemplaza el bucle monolítico por `BenchmarkRunner` integrado en el dispatcher de PonkiOS con relojes monotónicos (`Deadline`), validación estricta sin selección aleatoria silenciosa, separación ejecución/evaluación y outbox SQLite durable. |
+| `airunner.py` | `quizzes/runner.py`, `quizzes/direct_runner.py`, `quizzes/mcp_runner.py`, `quizzes/browser_runner.py` | Reemplaza el bucle monolítico por `QuizRunner` integrado en el dispatcher de PonkiOS con relojes monotónicos (`Deadline`), validación estricta sin selección aleatoria silenciosa, separación ejecución/evaluación y outbox SQLite durable. |
 
 ## Archivos upstream excluidos por auditoría de seguridad
 

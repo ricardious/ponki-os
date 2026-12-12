@@ -7,7 +7,7 @@ export type NavSection =
   | "overview"
   | "approvals"
   | "agents"
-  | "benchmarks"
+  | "quizzes"
   | "workers"
   | "activity"
   | "courses"
@@ -42,7 +42,7 @@ export const WINDOWS: WindowDef[] = [
 
 export const SECTION_LABEL: Record<NavSection, string> = {
   ...(Object.fromEntries(WINDOWS.map((w) => [w.id, w.label])) as Record<NavSection, string>),
-  benchmarks: "AI Benchmarks",
+  quizzes: "Cuestionarios",
   settings: "Ajustes",
 };
 
@@ -104,8 +104,8 @@ export function Shell({
         if (target) onSelect(target.id);
         return;
       }
-      if (event.key.toLowerCase() === "b") {
-        onSelect("benchmarks");
+      if (event.key.toLowerCase() === "q") {
+        onSelect("quizzes");
         return;
       }
       if (event.key === ",") onSelect("settings");
@@ -125,7 +125,7 @@ export function Shell({
       hint: String(index),
       run: () => onSelect(w.id),
     })),
-    { id: "go-benchmarks", label: "Ir a ai benchmarks", hint: "b", run: () => onSelect("benchmarks") },
+    { id: "go-quizzes", label: "Ir a cuestionarios", hint: "q", run: () => onSelect("quizzes") },
     { id: "go-settings", label: "Ir a ajustes", hint: ",", run: () => onSelect("settings") },
     {
       id: "bridge",
@@ -193,18 +193,18 @@ export function Shell({
           })}
           <button
             type="button"
-            onClick={() => onSelect("benchmarks")}
-            aria-label="AI Benchmarks"
-            aria-current={active === "benchmarks" ? "page" : undefined}
+            onClick={() => onSelect("quizzes")}
+            aria-label="Cuestionarios"
+            aria-current={active === "quizzes" ? "page" : undefined}
             className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-2.5 transition-colors ${
-              active === "benchmarks"
+              active === "quizzes"
                 ? "bg-raised text-accent"
                 : "text-muted hover:bg-raised/60 hover:text-fg"
             }`}
           >
-            <span className={active === "benchmarks" ? "text-accent" : "text-faint"}>b:</span>
-            <span>benchmarks</span>
-            {active === "benchmarks" && <span className="text-accent">*</span>}
+            <span className={active === "quizzes" ? "text-accent" : "text-faint"}>q:</span>
+            <span>quizzes</span>
+            {active === "quizzes" && <span className="text-accent">*</span>}
           </button>
         </nav>
 

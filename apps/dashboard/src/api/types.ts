@@ -3,14 +3,14 @@
  * Never invent fields that the API does not return.
  */
 
-export type Capability = "echo" | "agent_codex" | "agent_opencode" | "benchmark_moodle";
+export type Capability = "echo" | "agent_codex" | "agent_opencode" | "quiz_moodle";
 
 export type JobType =
   | "echo"
   | "agent_codex"
   | "agent_opencode"
-  | "benchmark.moodle"
-  | "benchmark.moodle.sync_grades";
+  | "quiz.moodle"
+  | "quiz.moodle.sync_grades";
 
 export type JobStatus =
   | "QUEUED"
@@ -135,7 +135,7 @@ export interface ApiErrorEnvelope {
   };
 }
 
-// ---------------------------------------------------------------- benchmarks
+// ---------------------------------------------------------------- quizzes
 
 export type ExecutionStatus =
   | "pending"
@@ -147,8 +147,8 @@ export type ExecutionStatus =
 
 export type EvaluationStatus = "pending" | "partially_graded" | "graded" | "unavailable";
 
-export type BenchmarkMode = "direct" | "mcp" | "browser";
-export type BenchmarkEngine = "persistent_browser" | "rest";
+export type QuizMode = "direct" | "mcp" | "browser";
+export type QuizEngine = "persistent_browser" | "rest";
 export type AIProviderName = "openai" | "ollama" | "opencode" | "codex";
 export type ContextMode = "independent" | "cumulative";
 export type TimeoutPolicy = "skip" | "fail" | "abort";
@@ -187,7 +187,7 @@ export interface QuestionOption {
   content: ContentBlock[];
 }
 
-export interface BenchmarkQuestionRecord {
+export interface QuizQuestionRecord {
   question_id: string;
   question_key: string;
   question_index: number;
@@ -199,7 +199,7 @@ export interface BenchmarkQuestionRecord {
   metadata: Record<string, unknown>;
 }
 
-export interface BenchmarkQuestionResultView {
+export interface QuizQuestionResultView {
   id: string;
   run_id: string;
   attempt_id: string | null;
@@ -210,7 +210,7 @@ export interface BenchmarkQuestionResultView {
   is_visual: boolean;
   provider: string;
   model: string;
-  question: BenchmarkQuestionRecord | null;
+  question: QuizQuestionRecord | null;
   raw_response: string | null;
   selected: number[];
   selected_option_keys: string[];
@@ -267,7 +267,7 @@ export interface ModalityMetrics {
   avg_total_ms: number | null;
 }
 
-export interface BenchmarkMetricsSummary {
+export interface QuizMetricsSummary {
   init_ms: number | null;
   auth_ms: number | null;
   exam_total_ms: number | null;
@@ -319,7 +319,7 @@ export interface BenchmarkMetricsSummary {
   connector_version: string | null;
 }
 
-export interface BenchmarkTargetCreateRequest {
+export interface QuizTargetCreateRequest {
   slug: string;
   label: string;
   base_url: string;
@@ -332,12 +332,12 @@ export interface BenchmarkTargetCreateRequest {
   notes?: string | null;
 }
 
-export interface BenchmarkTargetStatusUpdateRequest {
+export interface QuizTargetStatusUpdateRequest {
   connection_status: MoodleConnectionStatus;
   status_detail?: string | null;
 }
 
-export interface BenchmarkTargetView {
+export interface QuizTargetView {
   id: string;
   slug: string;
   label: string;
@@ -356,11 +356,11 @@ export interface BenchmarkTargetView {
   updated_at: string;
 }
 
-export interface BenchmarkTargetListResponse {
-  items: BenchmarkTargetView[];
+export interface QuizTargetListResponse {
+  items: QuizTargetView[];
 }
 
-export interface BenchmarkProgress {
+export interface QuizProgress {
   current_question: number;
   total_questions: number | null;
   answered: number;
@@ -372,21 +372,21 @@ export interface BenchmarkProgress {
   updated_at: string | null;
 }
 
-export interface BenchmarkRunView {
+export interface QuizRunView {
   id: string;
   job_id: string | null;
   target_id: string;
   target_slug: string;
   quiz_id: string;
-  mode: BenchmarkMode;
-  engine: BenchmarkEngine;
+  mode: QuizMode;
+  engine: QuizEngine;
   provider: string;
   model: string;
   config: Record<string, unknown>;
   execution_status: ExecutionStatus;
   evaluation_status: EvaluationStatus;
-  progress: BenchmarkProgress;
-  metrics: BenchmarkMetricsSummary;
+  progress: QuizProgress;
+  metrics: QuizMetricsSummary;
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -395,8 +395,8 @@ export interface BenchmarkRunView {
   updated_at: string;
 }
 
-export interface BenchmarkRunListResponse {
-  items: BenchmarkRunView[];
+export interface QuizRunListResponse {
+  items: QuizRunView[];
 }
 
 export interface ParsedMoodleQuizUrl {
@@ -412,21 +412,21 @@ export interface ParsedMoodleQuizUrl {
   page: number | null;
 }
 
-export interface BenchmarkResolveUrlResponse {
+export interface QuizResolveUrlResponse {
   parsed: ParsedMoodleQuizUrl;
   registered: boolean;
-  target: BenchmarkTargetView | null;
-  matching_targets: BenchmarkTargetView[];
+  target: QuizTargetView | null;
+  matching_targets: QuizTargetView[];
   requires_account_selection: boolean;
   recommended_action: "run" | "resume" | "sync_grades" | "select_account" | "register_target";
   existing_run_id: string | null;
   message: string;
 }
 
-export interface BenchmarkUserDefaults {
+export interface QuizUserDefaults {
   default_target: string | null;
-  mode: BenchmarkMode;
-  engine: BenchmarkEngine;
+  mode: QuizMode;
+  engine: QuizEngine;
   provider: AIProviderName;
   model: string;
   execution: {
@@ -449,15 +449,15 @@ export interface BenchmarkUserDefaults {
   updated_at?: string | null;
 }
 
-export type BenchmarkUserDefaultsUpdateRequest = Omit<BenchmarkUserDefaults, "updated_at">;
+export type QuizUserDefaultsUpdateRequest = Omit<QuizUserDefaults, "updated_at">;
 
-export interface BenchmarkCreateRequest {
+export interface QuizCreateRequest {
   target?: string;
   quiz_id?: string;
   moodle_url?: string;
   moodle_attempt_id?: string;
-  mode?: BenchmarkMode;
-  engine?: BenchmarkEngine;
+  mode?: QuizMode;
+  engine?: QuizEngine;
   provider?: AIProviderName;
   model?: string;
   execution?: {
@@ -479,7 +479,7 @@ export interface BenchmarkCreateRequest {
   };
 }
 
-export interface BenchmarkAttemptView {
+export interface QuizAttemptView {
   id: string;
   run_id: string;
   attempt_number: number;
@@ -493,18 +493,18 @@ export interface BenchmarkAttemptView {
   graded_at: string | null;
 }
 
-export interface BenchmarkResultsResponse {
-  run: BenchmarkRunView;
-  attempts: BenchmarkAttemptView[];
-  questions: BenchmarkQuestionRecord[];
-  results: BenchmarkQuestionResultView[];
+export interface QuizResultsResponse {
+  run: QuizRunView;
+  attempts: QuizAttemptView[];
+  questions: QuizQuestionRecord[];
+  results: QuizQuestionResultView[];
 }
 
-export interface BenchmarkComparisonRow {
+export interface QuizComparisonRow {
   run_id: string;
   target_slug: string;
   quiz_id: string;
-  mode: BenchmarkMode;
+  mode: QuizMode;
   provider: string;
   model: string;
   execution_status: ExecutionStatus;
@@ -524,11 +524,11 @@ export interface BenchmarkComparisonRow {
   created_at: string;
 }
 
-export interface BenchmarkCompareResponse {
-  items: BenchmarkComparisonRow[];
+export interface QuizCompareResponse {
+  items: QuizComparisonRow[];
 }
 
-export interface BenchmarkSyncGradesResponse {
+export interface QuizSyncGradesResponse {
   run_id: string;
   job_id: string;
   status: string;

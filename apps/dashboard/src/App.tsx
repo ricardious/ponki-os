@@ -14,7 +14,7 @@ import { type NavSection, Shell } from "./components/Shell";
 import { ActivityView } from "./views/ActivityView";
 import { AgentsView } from "./views/AgentsView";
 import { ApprovalsView } from "./views/ApprovalsView";
-import { BenchmarksView } from "./views/BenchmarksView";
+import { QuizzesView } from "./views/QuizzesView";
 import { CalendarView } from "./views/CalendarView";
 import { CoursesView } from "./views/CoursesView";
 import { IntegrationsView } from "./views/IntegrationsView";
@@ -272,7 +272,7 @@ function AuthenticatedDashboard({
         />
       )}
       {section === "agents" && <AgentsView client={client} jobs={jobs} />}
-      {section === "benchmarks" && <BenchmarksView client={client} workers={workers} />}
+      {section === "quizzes" && <QuizzesView client={client} workers={workers} />}
       {section === "workers" && <WorkersView client={client} workers={workers} />}
       {section === "activity" && <ActivityView jobs={jobs} />}
       {isLocalSection && renderLocalSection()}

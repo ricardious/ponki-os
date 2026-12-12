@@ -4,13 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PonkiApiClient } from "../api/client";
 import type {
   AIProviderName,
-  BenchmarkCreateRequest,
-  BenchmarkEngine,
-  BenchmarkMode,
-  BenchmarkQuestionResultView,
-  BenchmarkResolveUrlResponse,
-  BenchmarkResultsResponse,
-  BenchmarkRunView,
+  QuizCreateRequest,
+  QuizEngine,
+  QuizMode,
+  QuizQuestionResultView,
+  QuizResolveUrlResponse,
+  QuizResultsResponse,
+  QuizRunView,
   ContextMode,
   MoodleAuthMode,
   MultimodalMode,
@@ -20,7 +20,7 @@ import type {
 } from "../api/types";
 import { Pane } from "../components/Pane";
 
-interface BenchmarksViewProps {
+interface QuizzesViewProps {
   client: PonkiApiClient;
   workers: WorkerView[];
 }
@@ -70,7 +70,7 @@ function triggerDownload(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
-function resultsToCsv(data: BenchmarkResultsResponse): string {
+function resultsToCsv(data: QuizResultsResponse): string {
   const header = [
     "question_index",
     "question_id",
@@ -126,7 +126,7 @@ function resultsToCsv(data: BenchmarkResultsResponse): string {
   return [header.join(","), ...rows].join("\n");
 }
 
-export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
+export function QuizzesView({ client, workers }: QuizzesViewProps) {
   const queryClient = useQueryClient();
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -140,14 +140,14 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
   const [tAuthMode, setTAuthMode] = useState<MoodleAuthMode>("persistent_session");
   const [tIsDefault, setTIsDefault] = useState(false);
 
-  // Benchmark run creation state
+  // Quiz run creation state
   const [moodleUrl, setMoodleUrl] = useState("");
-  const [resolvedUrl, setResolvedUrl] = useState<BenchmarkResolveUrlResponse | null>(null);
+  const [resolvedUrl, setResolvedUrl] = useState<QuizResolveUrlResponse | null>(null);
   const [defaultsHydrated, setDefaultsHydrated] = useState(false);
   const [target, setTarget] = useState("");
   const [quizId, setQuizId] = useState("42");
-  const [mode, setMode] = useState<BenchmarkMode>("direct");
-  const [engine, setEngine] = useState<BenchmarkEngine>("persistent_browser");
+  const [mode, setMode] = useState<QuizMode>("direct");
+  const [engine, setEngine] = useState<QuizEngine>("persistent_browser");
   const [provider, setProvider] = useState<AIProviderName>("openai");
   const [model, setModel] = useState("gpt-4o-mini");
   const [questionTimeoutMs, setQuestionTimeoutMs] = useState(15000);
@@ -164,13 +164,13 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
   const [keysJson, setKeysJson] = useState("");
 
   const targetsQuery = useQuery({
-    queryKey: ["benchmarks", "targets", client.baseUrl],
-    queryFn: () => client.listBenchmarkTargets(),
+    queryKey: ["quizzes", "targets", client.baseUrl],
+    queryFn: () => client.listQuizTargets(),
   });
 
   const defaultsQuery = useQuery({
-    queryKey: ["benchmarks", "defaults", client.baseUrl],
-    queryFn: () => client.getBenchmarkDefaults(),
+    queryKey: ["quizzes", "defaults", client.baseUrl],
+    queryFn: () => client.getQuizDefaults(),
   });
 
   useEffect(() => {
@@ -194,14 +194,14 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
   }, [defaultsQuery.data, defaultsHydrated]);
 
   const runsQuery = useQuery({
-    queryKey: ["benchmarks", "runs", client.baseUrl],
-    queryFn: () => client.listBenchmarks(),
+    queryKey: ["quizzes", "runs", client.baseUrl],
+    queryFn: () => client.listQuizzes(),
     refetchInterval: 10_000,
   });
 
   const compareQuery = useQuery({
-    queryKey: ["benchmarks", "compare", client.baseUrl],
-    queryFn: () => client.compareBenchmarks(),
+    queryKey: ["quizzes", "compare", client.baseUrl],
+    queryFn: () => client.compareQuizzes(),
   });
 
   const targets = targetsQuery.data?.items ?? [];
@@ -209,18 +209,18 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
   const activeRunId = selectedRunId ?? runs[0]?.id ?? null;
 
   const resultsQuery = useQuery({
-    queryKey: ["benchmarks", "results", client.baseUrl, activeRunId],
-    queryFn: () => client.getBenchmarkResults(activeRunId!),
+    queryKey: ["quizzes", "results", client.baseUrl, activeRunId],
+    queryFn: () => client.getQuizResults(activeRunId!),
     enabled: Boolean(activeRunId),
   });
 
   const effectiveTarget = target || targets[0]?.slug || "";
-  const benchWorkers = workers.filter((w) => w.capabilities.includes("benchmark_moodle"));
-  const onlineBenchWorkers = benchWorkers.filter((w) => w.online);
+  const quizWorkers = workers.filter((w) => w.capabilities.includes("quiz_moodle"));
+  const onlineQuizWorkers = quizWorkers.filter((w) => w.online);
 
   const registerTargetMut = useMutation({
     mutationFn: () =>
-      client.registerBenchmarkTarget({
+      client.registerQuizTarget({
         slug: tSlug.trim(),
         label: tLabel.trim(),
         account_label: tAccountLabel.trim() || null,
@@ -232,24 +232,24 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       setErrMsg(null);
       setNotice(`Conexión Moodle "${created.slug}" registrada.`);
       setTarget(created.slug);
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks", "targets"] });
+      void queryClient.invalidateQueries({ queryKey: ["quizzes", "targets"] });
     },
     onError: (e: Error) => setErrMsg(e.message),
   });
 
   const createRunMut = useMutation({
-    mutationFn: (body: BenchmarkCreateRequest) => client.createBenchmark(body),
+    mutationFn: (body: QuizCreateRequest) => client.createQuizRun(body),
     onSuccess: (run) => {
       setErrMsg(null);
-      setNotice(`Benchmark ${run.id.slice(0, 8)} encolado para ejecución local.`);
+      setNotice(`Cuestionario ${run.id.slice(0, 8)} encolado para ejecución local.`);
       setSelectedRunId(run.id);
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
+      void queryClient.invalidateQueries({ queryKey: ["quizzes"] });
     },
     onError: (e: Error) => setErrMsg(e.message),
   });
 
   const resolveUrlMut = useMutation({
-    mutationFn: (url: string) => client.resolveBenchmarkUrl(url),
+    mutationFn: (url: string) => client.resolveQuizUrl(url),
     onSuccess: (res) => {
       setErrMsg(null);
       setResolvedUrl(res);
@@ -274,7 +274,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
 
   const saveDefaultsMut = useMutation({
     mutationFn: () =>
-      client.updateBenchmarkDefaults({
+      client.updateQuizDefaults({
         default_target: effectiveTarget || null,
         mode,
         engine,
@@ -300,29 +300,29 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
     onSuccess: () => {
       setErrMsg(null);
       setNotice("Configuración predeterminada guardada.");
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks", "defaults"] });
+      void queryClient.invalidateQueries({ queryKey: ["quizzes", "defaults"] });
     },
     onError: (e: Error) => setErrMsg(e.message),
   });
 
   const cancelRunMut = useMutation({
-    mutationFn: (id: string) => client.cancelBenchmark(id, "Cancelado desde dashboard"),
+    mutationFn: (id: string) => client.cancelQuizRun(id, "Cancelado desde dashboard"),
     onSuccess: (run) => {
       setErrMsg(null);
-      setNotice(`Benchmark ${run.id.slice(0, 8)} cancelado.`);
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
+      setNotice(`Cuestionario ${run.id.slice(0, 8)} cancelado.`);
+      void queryClient.invalidateQueries({ queryKey: ["quizzes"] });
     },
     onError: (e: Error) => setErrMsg(e.message),
   });
 
   const syncGradesMut = useMutation({
-    mutationFn: (id: string) => client.syncBenchmarkGrades(id),
+    mutationFn: (id: string) => client.syncQuizGrades(id),
     onSuccess: (resp) => {
       setErrMsg(null);
       setNotice(
         `Sincronización diferida de notas encolada (trabajo ${resp.job_id.slice(0, 8)}). Sin gastar tokens de IA.`,
       );
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
+      void queryClient.invalidateQueries({ queryKey: ["quizzes"] });
     },
     onError: (e: Error) => setErrMsg(e.message),
   });
@@ -343,7 +343,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       maxScore: number | null;
       note?: string;
     }) =>
-      client.manualGradeBenchmark(runId, {
+      client.manualGradeQuiz(runId, {
         grades: [
           {
             question_id: questionId,
@@ -358,7 +358,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
     onSuccess: () => {
       setErrMsg(null);
       setNotice("Calificación manual guardada y métricas recalculadas.");
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
+      void queryClient.invalidateQueries({ queryKey: ["quizzes"] });
     },
     onError: (e: Error) => setErrMsg(e.message),
   });
@@ -369,7 +369,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       const entries = Array.isArray(parsed)
         ? parsed
         : ((parsed as { entries?: unknown[] }).entries ?? []);
-      return client.importBenchmarkAnswerKeys(runId, {
+      return client.importQuizAnswerKeys(runId, {
         entries: entries as Array<Record<string, unknown>>,
         source: "key_import",
       });
@@ -380,7 +380,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       setNotice(
         `Respuestas correctas importadas. Estado: ${res.run.evaluation_status} · Precisión: ${fmtPct(res.run.metrics.accuracy)}`,
       );
-      void queryClient.invalidateQueries({ queryKey: ["benchmarks"] });
+      void queryClient.invalidateQueries({ queryKey: ["quizzes"] });
     },
     onError: (e: Error) => setErrMsg(`Error importando claves JSON: ${e.message}`),
   });
@@ -392,7 +392,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       setErrMsg("Pega un enlace Moodle autorizado o registra/selecciona un target primero.");
       return;
     }
-    const payload: BenchmarkCreateRequest = {
+    const payload: QuizCreateRequest = {
       ...(cleanedUrl
         ? {
             moodle_url: cleanedUrl,
@@ -430,9 +430,9 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       {/* Worker status & notices */}
       <div className="flex flex-wrap items-center justify-between gap-3 border border-line bg-sunken px-3 py-2 text-[12px]">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-muted">Workers benchmark:</span>
-          <span className={onlineBenchWorkers.length > 0 ? "text-live" : "text-amber-300"}>
-            {onlineBenchWorkers.length} en línea / {benchWorkers.length} registrados
+          <span className="text-muted">Workers cuestionarios:</span>
+          <span className={onlineQuizWorkers.length > 0 ? "text-live" : "text-amber-300"}>
+            {onlineQuizWorkers.length} en línea / {quizWorkers.length} registrados
           </span>
           <span className="text-faint">|</span>
           <span className="text-muted">Targets autorizados:</span>
@@ -454,7 +454,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
         </div>
       )}
 
-      {/* Top grid: Authorized targets + Create benchmark */}
+      {/* Top grid: Authorized targets + Create quiz run */}
       <div className="grid gap-6 lg:grid-cols-12">
         <Pane
           title="targets autorizados"
@@ -591,7 +591,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
         </Pane>
 
         <Pane
-          title="nuevo benchmark"
+          title="nuevo cuestionario"
           tone="accent"
           className="lg:col-span-7"
           bodyClassName="p-3"
@@ -707,7 +707,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
                 <span className="text-[11px] text-muted">Modalidad</span>
                 <select
                   value={mode}
-                  onChange={(e) => setMode(e.target.value as BenchmarkMode)}
+                  onChange={(e) => setMode(e.target.value as QuizMode)}
                   aria-label="Modalidad"
                   className="w-full border border-line-strong bg-sunken px-2 py-1 text-fg"
                 >
@@ -747,7 +747,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
                 <span className="text-[11px] text-muted">Motor</span>
                 <select
                   value={engine}
-                  onChange={(e) => setEngine(e.target.value as BenchmarkEngine)}
+                  onChange={(e) => setEngine(e.target.value as QuizEngine)}
                   className="w-full border border-line-strong bg-sunken px-2 py-1 text-fg"
                 >
                   <option value="persistent_browser">persistent_browser</option>
@@ -876,7 +876,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
                 disabled={createRunMut.isPending}
                 className="bg-accent px-4 py-1.5 text-[12px] font-semibold text-ink hover:bg-accent-strong disabled:opacity-50"
               >
-                {createRunMut.isPending ? "Encolando..." : "Iniciar benchmark"}
+                {createRunMut.isPending ? "Encolando..." : "Iniciar cuestionario"}
               </button>
             </div>
           </form>
@@ -884,9 +884,9 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
       </div>
 
       {/* Runs list */}
-      <Pane title="ejecuciones de benchmark" meta={`${runs.length} runs`} bodyClassName="p-3">
+      <Pane title="ejecuciones de cuestionarios" meta={`${runs.length} runs`} bodyClassName="p-3">
         {runs.length === 0 ? (
-          <p className="text-[12px] text-muted">No hay ejecuciones de benchmark todavía.</p>
+          <p className="text-[12px] text-muted">No hay ejecuciones de cuestionarios todavía.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-[12px]">
@@ -904,7 +904,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
                 </tr>
               </thead>
               <tbody>
-                {runs.map((run: BenchmarkRunView) => {
+                {runs.map((run: QuizRunView) => {
                   const isSel = run.id === activeRunId;
                   const canCancel =
                     run.execution_status === "pending" || run.execution_status === "running";
@@ -1017,7 +1017,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
                 type="button"
                 onClick={() =>
                   triggerDownload(
-                    `benchmark_${detail.run.id.slice(0, 8)}.json`,
+                    `quiz_${detail.run.id.slice(0, 8)}.json`,
                     JSON.stringify(detail, null, 2),
                     "application/json",
                   )
@@ -1030,7 +1030,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
                 type="button"
                 onClick={() =>
                   triggerDownload(
-                    `benchmark_${detail.run.id.slice(0, 8)}.csv`,
+                    `quiz_${detail.run.id.slice(0, 8)}.csv`,
                     resultsToCsv(detail),
                     "text/csv;charset=utf-8",
                   )
@@ -1083,7 +1083,7 @@ export function BenchmarksView({ client, workers }: BenchmarksViewProps) {
             <div className="text-[11px] uppercase tracking-wider text-muted">
               Evidencias por pregunta y calificación manual (sin contar pendientes como erróneas)
             </div>
-            {detail.results.map((res: BenchmarkQuestionResultView) => (
+            {detail.results.map((res: QuizQuestionResultView) => (
               <QuestionGradeCard
                 key={res.id}
                 result={res}
@@ -1179,7 +1179,7 @@ function QuestionGradeCard({
   saving,
   onSaveGrade,
 }: {
-  result: BenchmarkQuestionResultView;
+  result: QuizQuestionResultView;
   saving: boolean;
   onSaveGrade: (
     correct: boolean | null,

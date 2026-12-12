@@ -5,12 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "../api/client";
 import type {
-  BenchmarkResultsResponse,
-  BenchmarkRunView,
-  BenchmarkTargetView,
+  QuizResultsResponse,
+  QuizRunView,
+  QuizTargetView,
   WorkerView,
 } from "../api/types";
-import { BenchmarksView } from "../views/BenchmarksView";
+import { QuizzesView } from "../views/QuizzesView";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -19,10 +19,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("BenchmarksView", () => {
-  it("registers a target, launches a benchmark, and supports deferred + manual grading", async () => {
+describe("QuizzesView", () => {
+  it("registers a target, launches a quiz run, and supports deferred + manual grading", async () => {
     const now = "2026-12-06T20:00:00Z";
-    const targets: BenchmarkTargetView[] = [
+    const targets: QuizTargetView[] = [
       {
         id: "t-1",
         slug: "moodle-lab",
@@ -42,7 +42,7 @@ describe("BenchmarksView", () => {
         updated_at: now,
       },
     ];
-    let currentRun: BenchmarkRunView = {
+    let currentRun: QuizRunView = {
       id: "11111111-1111-4111-8111-111111111111",
       job_id: "22222222-2222-4222-8222-222222222222",
       target_id: "t-1",
@@ -159,7 +159,7 @@ describe("BenchmarksView", () => {
       updated_at: now,
     };
 
-    let currentResults: BenchmarkResultsResponse = {
+    let currentResults: QuizResultsResponse = {
       run: currentRun,
       attempts: [],
       questions: [
@@ -249,10 +249,10 @@ describe("BenchmarksView", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         const method = init?.method ?? "GET";
-        if (url.endsWith("/api/v1/benchmarks/targets") && method === "GET") {
+        if (url.endsWith("/api/v1/quizzes/targets") && method === "GET") {
           return jsonResponse({ items: targets });
         }
-        if (url.endsWith("/api/v1/benchmarks/defaults") && method === "GET") {
+        if (url.endsWith("/api/v1/quizzes/defaults") && method === "GET") {
           return jsonResponse({
             default_target: "moodle-lab",
             mode: "mcp",
@@ -277,12 +277,12 @@ describe("BenchmarksView", () => {
             },
           });
         }
-        if (url.endsWith("/api/v1/benchmarks/defaults") && method === "PUT") {
+        if (url.endsWith("/api/v1/quizzes/defaults") && method === "PUT") {
           const body = JSON.parse(String(init?.body ?? "{}"));
           defaultsSpy(body);
           return jsonResponse(body);
         }
-        if (url.endsWith("/api/v1/benchmarks/resolve-url") && method === "POST") {
+        if (url.endsWith("/api/v1/quizzes/resolve-url") && method === "POST") {
           const body = JSON.parse(String(init?.body ?? "{}")) as { url: string };
           resolveSpy(body.url);
           return jsonResponse({
@@ -307,15 +307,15 @@ describe("BenchmarksView", () => {
             message: "Enlace de cuestionario 42 reconocido en 'moodle-lab'.",
           });
         }
-        if (url.endsWith("/api/v1/benchmarks") && method === "POST") {
+        if (url.endsWith("/api/v1/quizzes") && method === "POST") {
           const body = JSON.parse(String(init?.body ?? "{}"));
           createSpy(body);
           return jsonResponse(currentRun, 201);
         }
-        if (url.endsWith("/api/v1/benchmarks") && method === "GET") {
+        if (url.endsWith("/api/v1/quizzes") && method === "GET") {
           return jsonResponse({ items: [currentRun] });
         }
-        if (url.endsWith("/api/v1/benchmarks/compare") && method === "GET") {
+        if (url.endsWith("/api/v1/quizzes/compare") && method === "GET") {
           return jsonResponse({
             items: [
               {
@@ -385,7 +385,7 @@ describe("BenchmarksView", () => {
       {
         id: "w-1",
         name: "mi-pc",
-        capabilities: ["echo", "benchmark_moodle"],
+        capabilities: ["echo", "quiz_moodle"],
         enabled: true,
         online: true,
         last_heartbeat: now,
@@ -396,7 +396,7 @@ describe("BenchmarksView", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <BenchmarksView client={createApiClient("https://api.test", "pka_test")} workers={workers} />
+        <QuizzesView client={createApiClient("https://api.test", "pka_test")} workers={workers} />
       </QueryClientProvider>,
     );
 
@@ -422,7 +422,7 @@ describe("BenchmarksView", () => {
     await user.click(screen.getByRole("button", { name: "Guardar predeterminados" }));
     await waitFor(() => expect(defaultsSpy).toHaveBeenCalledTimes(1));
 
-    await user.click(screen.getByRole("button", { name: "Iniciar benchmark" }));
+    await user.click(screen.getByRole("button", { name: "Iniciar cuestionario" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(createSpy.mock.calls[0][0].moodle_url).toBe(
       "https://lab.example.edu/mod/quiz/view.php?id=42",

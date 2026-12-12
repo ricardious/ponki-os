@@ -1,24 +1,8 @@
-"""Tests for Moodle AI Benchmark contracts and deferred evaluation scoring."""
+"""Tests for Moodle AI Quiz contracts and deferred evaluation scoring."""
 
 import pytest
 from pydantic import ValidationError
 
-from ponki_contracts.benchmark_eval import (
-    compute_metrics,
-    derive_evaluation_status,
-    grade_result_with_key,
-)
-from ponki_contracts.benchmarks import (
-    AnswerKeyEntry,
-    BenchmarkCreateRequest,
-    BenchmarkExecutionConfig,
-    BenchmarkJobPayload,
-    BenchmarkQuestionResultIn,
-    BenchmarkTargetCreateRequest,
-    EvaluationStatus,
-    QuestionStatus,
-    QuestionType,
-)
 from ponki_contracts.moodle_url import (
     MoodleQuizPageKind,
     MoodleUrlError,
@@ -26,9 +10,25 @@ from ponki_contracts.moodle_url import (
     match_registered_target,
     parse_moodle_quiz_url,
 )
+from ponki_contracts.quiz_eval import (
+    compute_metrics,
+    derive_evaluation_status,
+    grade_result_with_key,
+)
+from ponki_contracts.quizzes import (
+    AnswerKeyEntry,
+    EvaluationStatus,
+    QuestionStatus,
+    QuestionType,
+    QuizCreateRequest,
+    QuizExecutionConfig,
+    QuizJobPayload,
+    QuizQuestionResultIn,
+    QuizTargetCreateRequest,
+)
 
 
-def _make_result(**overrides) -> BenchmarkQuestionResultIn:
+def _make_result(**overrides) -> QuizQuestionResultIn:
     defaults = {
         "question_id": "att1:q1",
         "question_key": "qkey_12345678",
@@ -46,25 +46,23 @@ def _make_result(**overrides) -> BenchmarkQuestionResultIn:
         "status": QuestionStatus.ANSWERED,
     }
     defaults.update(overrides)
-    return BenchmarkQuestionResultIn(**defaults)
+    return QuizQuestionResultIn(**defaults)
 
 
 def test_target_url_validation_rejects_non_local_http():
-    BenchmarkTargetCreateRequest(
-        slug="moodle-lab", label="Lab", base_url="https://lab.example.edu/"
-    )
-    BenchmarkTargetCreateRequest(slug="local-lab", label="Local", base_url="http://127.0.0.1:8080")
+    QuizTargetCreateRequest(slug="moodle-lab", label="Lab", base_url="https://lab.example.edu/")
+    QuizTargetCreateRequest(slug="local-lab", label="Local", base_url="http://127.0.0.1:8080")
     with pytest.raises(ValidationError):
-        BenchmarkTargetCreateRequest(slug="bad", label="Bad", base_url="http://moodle.external.edu")
+        QuizTargetCreateRequest(slug="bad", label="Bad", base_url="http://moodle.external.edu")
 
 
 def test_execution_config_rejects_reserve_gte_exam_timeout():
     with pytest.raises(ValidationError):
-        BenchmarkExecutionConfig(exam_timeout_ms=1000, submission_reserve_ms=1000)
+        QuizExecutionConfig(exam_timeout_ms=1000, submission_reserve_ms=1000)
 
 
-def test_benchmark_job_payload_defaults_and_validation():
-    payload = BenchmarkJobPayload(target="moodle-lab", quiz_id="42", model="gpt-4o-mini")
+def test_quiz_job_payload_defaults_and_validation():
+    payload = QuizJobPayload(target="moodle-lab", quiz_id="42", model="gpt-4o-mini")
     assert payload.execution.max_retries == 0
     assert payload.multimodal.ocr_enabled is False
 
@@ -260,9 +258,9 @@ def test_moodle_url_detection_parsing_ssrf_and_multi_instance_matching():
     unreg = parse_moodle_quiz_url("https://unknown.example.edu/mod/quiz/view.php?id=5")
     assert match_registered_target(unreg, [t_root, t_sub]) == (None, None)
 
-    # BenchmarkCreateRequest accepts moodle_url alone without manual target or quiz_id
-    req = BenchmarkCreateRequest(moodle_url="https://campus.example.edu/mod/quiz/view.php?id=42")
+    # QuizCreateRequest accepts moodle_url alone without manual target or quiz_id
+    req = QuizCreateRequest(moodle_url="https://campus.example.edu/mod/quiz/view.php?id=42")
     assert req.target is None
     assert req.quiz_id is None
     with pytest.raises(ValidationError):
-        BenchmarkCreateRequest()
+        QuizCreateRequest()

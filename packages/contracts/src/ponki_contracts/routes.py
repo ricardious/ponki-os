@@ -9,7 +9,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
-from ponki_contracts import benchmarks, jobs, workers
+from ponki_contracts import jobs, quizzes, workers
 from ponki_contracts.common import API_PREFIX
 
 
@@ -133,162 +133,162 @@ JOB_REJECT = Route(
     jobs.JobView,
 )
 
-# ---------------------------------------------------------------- benchmarks
+# ---------------------------------------------------------------- quizzes
 
-BENCHMARK_TARGET_CREATE = Route(
-    "benchmark_target_create",
+QUIZ_TARGET_CREATE = Route(
+    "quiz_target_create",
     "POST",
-    f"{API_PREFIX}/benchmarks/targets",
+    f"{API_PREFIX}/quizzes/targets",
     Access.ADMIN,
-    benchmarks.BenchmarkTargetCreateRequest,
-    benchmarks.BenchmarkTargetView,
+    quizzes.QuizTargetCreateRequest,
+    quizzes.QuizTargetView,
     201,
 )
-BENCHMARK_TARGET_LIST = Route(
-    "benchmark_target_list",
+QUIZ_TARGET_LIST = Route(
+    "quiz_target_list",
     "GET",
-    f"{API_PREFIX}/benchmarks/targets",
+    f"{API_PREFIX}/quizzes/targets",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkTargetListResponse,
+    quizzes.QuizTargetListResponse,
 )
-BENCHMARK_TARGET_STATUS = Route(
-    "benchmark_target_status",
+QUIZ_TARGET_STATUS = Route(
+    "quiz_target_status",
     "POST",
-    f"{API_PREFIX}/benchmarks/targets/{{slug}}/status",
+    f"{API_PREFIX}/quizzes/targets/{{slug}}/status",
     Access.ADMIN,
-    benchmarks.BenchmarkTargetStatusUpdateRequest,
-    benchmarks.BenchmarkTargetView,
+    quizzes.QuizTargetStatusUpdateRequest,
+    quizzes.QuizTargetView,
 )
-BENCHMARK_TARGET_WORKER_STATUS = Route(
-    "benchmark_target_worker_status",
+QUIZ_TARGET_WORKER_STATUS = Route(
+    "quiz_target_worker_status",
     "POST",
-    f"{API_PREFIX}/benchmarks/targets/{{slug}}/worker-status",
+    f"{API_PREFIX}/quizzes/targets/{{slug}}/worker-status",
     Access.WORKER,
-    benchmarks.BenchmarkTargetStatusUpdateRequest,
-    benchmarks.BenchmarkTargetView,
+    quizzes.QuizTargetStatusUpdateRequest,
+    quizzes.QuizTargetView,
 )
-BENCHMARK_DEFAULTS_GET = Route(
-    "benchmark_defaults_get",
+QUIZ_DEFAULTS_GET = Route(
+    "quiz_defaults_get",
     "GET",
-    f"{API_PREFIX}/benchmarks/defaults",
+    f"{API_PREFIX}/quizzes/defaults",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkUserDefaults,
+    quizzes.QuizUserDefaults,
 )
-BENCHMARK_DEFAULTS_PUT = Route(
-    "benchmark_defaults_put",
+QUIZ_DEFAULTS_PUT = Route(
+    "quiz_defaults_put",
     "PUT",
-    f"{API_PREFIX}/benchmarks/defaults",
+    f"{API_PREFIX}/quizzes/defaults",
     Access.ADMIN,
-    benchmarks.BenchmarkUserDefaultsUpdateRequest,
-    benchmarks.BenchmarkUserDefaults,
+    quizzes.QuizUserDefaultsUpdateRequest,
+    quizzes.QuizUserDefaults,
 )
-BENCHMARK_RESOLVE_URL = Route(
-    "benchmark_resolve_url",
+QUIZ_RESOLVE_URL = Route(
+    "quiz_resolve_url",
     "POST",
-    f"{API_PREFIX}/benchmarks/resolve-url",
+    f"{API_PREFIX}/quizzes/resolve-url",
     Access.ADMIN,
-    benchmarks.BenchmarkResolveUrlRequest,
-    benchmarks.BenchmarkResolveUrlResponse,
+    quizzes.QuizResolveUrlRequest,
+    quizzes.QuizResolveUrlResponse,
 )
-BENCHMARK_COMPARE = Route(
-    "benchmark_compare",
+QUIZ_COMPARE = Route(
+    "quiz_compare",
     "GET",
-    f"{API_PREFIX}/benchmarks/compare",
+    f"{API_PREFIX}/quizzes/compare",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkCompareResponse,
+    quizzes.QuizCompareResponse,
 )
-BENCHMARK_CREATE = Route(
-    "benchmark_create",
+QUIZ_CREATE = Route(
+    "quiz_create",
     "POST",
-    f"{API_PREFIX}/benchmarks",
+    f"{API_PREFIX}/quizzes",
     Access.ADMIN,
-    benchmarks.BenchmarkCreateRequest,
-    benchmarks.BenchmarkRunView,
+    quizzes.QuizCreateRequest,
+    quizzes.QuizRunView,
     201,
 )
-BENCHMARK_LIST = Route(
-    "benchmark_list",
+QUIZ_LIST = Route(
+    "quiz_list",
     "GET",
-    f"{API_PREFIX}/benchmarks",
+    f"{API_PREFIX}/quizzes",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkRunListResponse,
+    quizzes.QuizRunListResponse,
 )
-BENCHMARK_GET = Route(
-    "benchmark_get",
+QUIZ_GET = Route(
+    "quiz_get",
     "GET",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}",
+    f"{API_PREFIX}/quizzes/{{run_id}}",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkRunView,
+    quizzes.QuizRunView,
 )
-BENCHMARK_CANCEL = Route(
-    "benchmark_cancel",
+QUIZ_CANCEL = Route(
+    "quiz_cancel",
     "POST",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/cancel",
+    f"{API_PREFIX}/quizzes/{{run_id}}/cancel",
     Access.ADMIN,
-    benchmarks.BenchmarkCancelRequest,
-    benchmarks.BenchmarkRunView,
+    quizzes.QuizCancelRequest,
+    quizzes.QuizRunView,
 )
-BENCHMARK_RESULTS = Route(
-    "benchmark_results",
+QUIZ_RESULTS = Route(
+    "quiz_results",
     "GET",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/results",
+    f"{API_PREFIX}/quizzes/{{run_id}}/results",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkResultsResponse,
+    quizzes.QuizResultsResponse,
 )
-BENCHMARK_EVENTS = Route(
-    "benchmark_events",
+QUIZ_EVENTS = Route(
+    "quiz_events",
     "GET",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/events",
+    f"{API_PREFIX}/quizzes/{{run_id}}/events",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkEventListResponse,
+    quizzes.QuizEventListResponse,
 )
-BENCHMARK_METRICS = Route(
-    "benchmark_metrics",
+QUIZ_METRICS = Route(
+    "quiz_metrics",
     "GET",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/metrics",
+    f"{API_PREFIX}/quizzes/{{run_id}}/metrics",
     Access.ADMIN,
     None,
-    benchmarks.BenchmarkMetricsSummary,
+    quizzes.QuizMetricsSummary,
 )
-BENCHMARK_SYNC_GRADES = Route(
-    "benchmark_sync_grades",
+QUIZ_SYNC_GRADES = Route(
+    "quiz_sync_grades",
     "POST",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/sync-grades",
+    f"{API_PREFIX}/quizzes/{{run_id}}/sync-grades",
     Access.ADMIN,
-    benchmarks.BenchmarkSyncGradesRequest,
-    benchmarks.BenchmarkSyncGradesResponse,
+    quizzes.QuizSyncGradesRequest,
+    quizzes.QuizSyncGradesResponse,
     202,
 )
-BENCHMARK_IMPORT_KEYS = Route(
-    "benchmark_import_keys",
+QUIZ_IMPORT_KEYS = Route(
+    "quiz_import_keys",
     "POST",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/answer-keys",
+    f"{API_PREFIX}/quizzes/{{run_id}}/answer-keys",
     Access.ADMIN,
-    benchmarks.ManualAnswerKeyImportRequest,
-    benchmarks.BenchmarkResultsResponse,
+    quizzes.ManualAnswerKeyImportRequest,
+    quizzes.QuizResultsResponse,
 )
-BENCHMARK_MANUAL_GRADE = Route(
-    "benchmark_manual_grade",
+QUIZ_MANUAL_GRADE = Route(
+    "quiz_manual_grade",
     "POST",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/grade",
+    f"{API_PREFIX}/quizzes/{{run_id}}/grade",
     Access.ADMIN,
-    benchmarks.ManualGradeUpdateRequest,
-    benchmarks.BenchmarkResultsResponse,
+    quizzes.ManualGradeUpdateRequest,
+    quizzes.QuizResultsResponse,
 )
-BENCHMARK_WORKER_SYNC = Route(
-    "benchmark_worker_sync",
+QUIZ_WORKER_SYNC = Route(
+    "quiz_worker_sync",
     "POST",
-    f"{API_PREFIX}/benchmarks/{{benchmark_id}}/worker-sync",
+    f"{API_PREFIX}/quizzes/{{run_id}}/worker-sync",
     Access.WORKER,
-    benchmarks.BenchmarkWorkerSyncRequest,
-    benchmarks.BenchmarkWorkerSyncAck,
+    quizzes.QuizWorkerSyncRequest,
+    quizzes.QuizWorkerSyncAck,
 )
 
 ROUTES: tuple[Route, ...] = (
@@ -308,23 +308,23 @@ ROUTES: tuple[Route, ...] = (
     JOB_ARTIFACTS,
     JOB_APPROVE,
     JOB_REJECT,
-    BENCHMARK_TARGET_CREATE,
-    BENCHMARK_TARGET_LIST,
-    BENCHMARK_TARGET_STATUS,
-    BENCHMARK_TARGET_WORKER_STATUS,
-    BENCHMARK_DEFAULTS_GET,
-    BENCHMARK_DEFAULTS_PUT,
-    BENCHMARK_RESOLVE_URL,
-    BENCHMARK_COMPARE,
-    BENCHMARK_CREATE,
-    BENCHMARK_LIST,
-    BENCHMARK_GET,
-    BENCHMARK_CANCEL,
-    BENCHMARK_RESULTS,
-    BENCHMARK_EVENTS,
-    BENCHMARK_METRICS,
-    BENCHMARK_SYNC_GRADES,
-    BENCHMARK_IMPORT_KEYS,
-    BENCHMARK_MANUAL_GRADE,
-    BENCHMARK_WORKER_SYNC,
+    QUIZ_TARGET_CREATE,
+    QUIZ_TARGET_LIST,
+    QUIZ_TARGET_STATUS,
+    QUIZ_TARGET_WORKER_STATUS,
+    QUIZ_DEFAULTS_GET,
+    QUIZ_DEFAULTS_PUT,
+    QUIZ_RESOLVE_URL,
+    QUIZ_COMPARE,
+    QUIZ_CREATE,
+    QUIZ_LIST,
+    QUIZ_GET,
+    QUIZ_CANCEL,
+    QUIZ_RESULTS,
+    QUIZ_EVENTS,
+    QUIZ_METRICS,
+    QUIZ_SYNC_GRADES,
+    QUIZ_IMPORT_KEYS,
+    QUIZ_MANUAL_GRADE,
+    QUIZ_WORKER_SYNC,
 )

@@ -1,25 +1,25 @@
 """Pure-Python deferred evaluation, partial-credit scoring and metric aggregation.
 
 Shared between ``ponki-api`` (manual grading, answer-key import, worker sync) and
-``ponki-worker`` (local benchmark execution and deferred Moodle grade sync).
+``ponki-worker`` (local quiz execution and deferred Moodle grade sync).
 Zero external dependencies beyond Pydantic (Pyodide-safe).
 """
 
 from collections.abc import Sequence
 from typing import Any
 
-from ponki_contracts.benchmarks import (
+from ponki_contracts.quizzes import (
     AnswerKeyEntry,
-    BenchmarkMetricsSummary,
-    BenchmarkQuestionResultIn,
-    BenchmarkQuestionResultView,
     EvaluationStatus,
     ModalityMetrics,
     QuestionStatus,
     QuestionType,
+    QuizMetricsSummary,
+    QuizQuestionResultIn,
+    QuizQuestionResultView,
 )
 
-ResultLike = BenchmarkQuestionResultIn | BenchmarkQuestionResultView
+ResultLike = QuizQuestionResultIn | QuizQuestionResultView
 
 
 def _norm_text(value: str) -> str:
@@ -240,8 +240,8 @@ def compute_metrics(
     results: Sequence[ResultLike],
     *,
     base: dict[str, Any] | None = None,
-) -> BenchmarkMetricsSummary:
-    """Aggregate execution + deferred evaluation metrics for a benchmark run."""
+) -> QuizMetricsSummary:
+    """Aggregate execution + deferred evaluation metrics for a quiz run."""
     base_data = dict(base or {})
     totals_sorted = sorted(r.total_ms for r in results)
 
@@ -259,7 +259,7 @@ def compute_metrics(
     if overall.score is not None and overall.max_score is not None and overall.max_score > 0:
         score_pct = round(overall.score / overall.max_score, 6)
 
-    return BenchmarkMetricsSummary(
+    return QuizMetricsSummary(
         init_ms=base_data.get("init_ms"),
         auth_ms=base_data.get("auth_ms"),
         exam_total_ms=base_data.get("exam_total_ms"),

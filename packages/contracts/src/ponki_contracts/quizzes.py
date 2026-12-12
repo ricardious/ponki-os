@@ -1,4 +1,4 @@
-"""Moodle AI Benchmark Engine contracts (API <-> local worker <-> dashboard).
+"""Moodle AI Quiz Engine contracts (API <-> local worker <-> dashboard).
 
 Pure Python + Pydantic only (Pyodide-safe). Separates execution lifecycle from
 deferred evaluation so ungraded runs remain valid and pending answers are never
@@ -39,13 +39,13 @@ class EvaluationStatus(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
-class BenchmarkMode(StrEnum):
+class QuizMode(StrEnum):
     DIRECT = "direct"
     MCP = "mcp"
     BROWSER = "browser"
 
 
-class BenchmarkEngine(StrEnum):
+class QuizEngine(StrEnum):
     PERSISTENT_BROWSER = "persistent_browser"
     REST = "rest"
 
@@ -152,7 +152,7 @@ class MoodleConnectionStatus(StrEnum):
 # ---------------------------------------------------------------- configuration
 
 
-class BenchmarkExecutionConfig(RequestModel):
+class QuizExecutionConfig(RequestModel):
     question_timeout_ms: int = Field(default=15_000, ge=250, le=3_600_000)
     exam_timeout_ms: int = Field(default=600_000, ge=1_000, le=14_400_000)
     submission_reserve_ms: int = Field(default=500, ge=50, le=60_000)
@@ -171,7 +171,7 @@ class BenchmarkExecutionConfig(RequestModel):
         return self
 
 
-class BenchmarkMultimodalConfig(RequestModel):
+class QuizMultimodalConfig(RequestModel):
     enabled: bool = True
     mode: MultimodalMode = MultimodalMode.NATIVE
     preserve_original: bool = True
@@ -182,7 +182,7 @@ class BenchmarkMultimodalConfig(RequestModel):
     unsupported_policy: UnsupportedMultimodalPolicy = UnsupportedMultimodalPolicy.SKIP
 
 
-class BenchmarkMetricsConfig(RequestModel):
+class QuizMetricsConfig(RequestModel):
     accuracy: bool = True
     latency: bool = True
     tokens: bool = True
@@ -191,41 +191,41 @@ class BenchmarkMetricsConfig(RequestModel):
     mcp_calls: bool = True
 
 
-class BenchmarkJobPayload(RequestModel):
-    """Payload for ``benchmark.moodle`` jobs.
+class QuizJobPayload(RequestModel):
+    """Payload for ``quiz.moodle`` jobs.
 
     Targets must refer to a registered authorized lab instance slug; arbitrary URLs
     or raw Moodle credentials are never accepted in job payloads.
     """
 
-    benchmark_run_id: UUID | None = None
+    quiz_run_id: UUID | None = None
     target: Slug
     quiz_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._\-]+$")
     source_url: str | None = Field(default=None, max_length=1000)
     moodle_attempt_id: str | None = Field(default=None, max_length=64, pattern=r"^[0-9]+$")
     start_page: int | None = Field(default=None, ge=0, le=10_000)
-    mode: BenchmarkMode = BenchmarkMode.DIRECT
-    engine: BenchmarkEngine = BenchmarkEngine.PERSISTENT_BROWSER
+    mode: QuizMode = QuizMode.DIRECT
+    engine: QuizEngine = QuizEngine.PERSISTENT_BROWSER
     provider: AIProviderName = AIProviderName.OPENAI
     model: str = Field(min_length=1, max_length=160)
-    execution: BenchmarkExecutionConfig = Field(default_factory=BenchmarkExecutionConfig)
-    multimodal: BenchmarkMultimodalConfig = Field(default_factory=BenchmarkMultimodalConfig)
-    metrics: BenchmarkMetricsConfig = Field(default_factory=BenchmarkMetricsConfig)
+    execution: QuizExecutionConfig = Field(default_factory=QuizExecutionConfig)
+    multimodal: QuizMultimodalConfig = Field(default_factory=QuizMultimodalConfig)
+    metrics: QuizMetricsConfig = Field(default_factory=QuizMetricsConfig)
 
 
-class BenchmarkSyncGradesPayload(RequestModel):
-    """Payload for ``benchmark.moodle.sync_grades`` jobs (deferred grade fetch only)."""
+class QuizSyncGradesPayload(RequestModel):
+    """Payload for ``quiz.moodle.sync_grades`` jobs (deferred grade fetch only)."""
 
-    benchmark_run_id: UUID
+    quiz_run_id: UUID
     target: Slug
     quiz_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._\-]+$")
     moodle_attempt_id: str | None = Field(default=None, max_length=64)
 
 
-class BenchmarkJobResult(RequestModel):
-    """Compact summary stored in ``jobs.result`` (full details live in benchmark tables)."""
+class QuizJobResult(RequestModel):
+    """Compact summary stored in ``jobs.result`` (full details live in quiz tables)."""
 
-    benchmark_run_id: UUID | None = None
+    quiz_run_id: UUID | None = None
     execution_status: ExecutionStatus
     evaluation_status: EvaluationStatus
     questions_total: int = Field(ge=0)
@@ -257,7 +257,7 @@ class QuestionOption(RequestModel):
     content: list[ContentBlock] = Field(default_factory=list)
 
 
-class BenchmarkQuestionRecord(RequestModel):
+class QuizQuestionRecord(RequestModel):
     question_id: str = Field(min_length=1, max_length=128)
     question_key: str = Field(min_length=8, max_length=64)
     question_index: int = Field(ge=0)
@@ -269,7 +269,7 @@ class BenchmarkQuestionRecord(RequestModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class BenchmarkQuestionResultIn(RequestModel):
+class QuizQuestionResultIn(RequestModel):
     question_id: str = Field(min_length=1, max_length=128)
     question_key: str = Field(min_length=8, max_length=64)
     question_index: int = Field(ge=0)
@@ -314,7 +314,7 @@ class BenchmarkQuestionResultIn(RequestModel):
     graded_at: UtcDateTime | None = None
 
 
-class BenchmarkQuestionResultView(ResponseModel):
+class QuizQuestionResultView(ResponseModel):
     id: UUID
     run_id: UUID
     attempt_id: UUID | None = None
@@ -325,7 +325,7 @@ class BenchmarkQuestionResultView(ResponseModel):
     is_visual: bool
     provider: str
     model: str
-    question: BenchmarkQuestionRecord | None = None
+    question: QuizQuestionRecord | None = None
     raw_response: str | None = None
     selected: list[int] = Field(default_factory=list)
     selected_option_keys: list[str] = Field(default_factory=list)
@@ -385,7 +385,7 @@ class ModalityMetrics(ResponseModel):
     avg_total_ms: float | None = None
 
 
-class BenchmarkMetricsSummary(ResponseModel):
+class QuizMetricsSummary(ResponseModel):
     init_ms: float | None = None
     auth_ms: float | None = None
     exam_total_ms: float | None = None
@@ -440,7 +440,7 @@ class BenchmarkMetricsSummary(ResponseModel):
 # ---------------------------------------------------------------- targets
 
 
-class BenchmarkTargetCreateRequest(RequestModel):
+class QuizTargetCreateRequest(RequestModel):
     """Register an authorized Moodle connection. Never accepts passwords, cookies, or tokens."""
 
     slug: Slug
@@ -474,7 +474,7 @@ class BenchmarkTargetCreateRequest(RequestModel):
         return value.rstrip("/")
 
 
-class BenchmarkTargetStatusUpdateRequest(RequestModel):
+class QuizTargetStatusUpdateRequest(RequestModel):
     """Update connection health/status without transmitting any credentials or cookies."""
 
     connection_status: MoodleConnectionStatus
@@ -482,7 +482,7 @@ class BenchmarkTargetStatusUpdateRequest(RequestModel):
     last_verified_at: UtcDateTime | None = None
 
 
-class BenchmarkTargetView(ResponseModel):
+class QuizTargetView(ResponseModel):
     id: UUID
     slug: str
     label: str
@@ -501,61 +501,61 @@ class BenchmarkTargetView(ResponseModel):
     updated_at: UtcDateTime
 
 
-class BenchmarkTargetListResponse(ResponseModel):
-    items: list[BenchmarkTargetView]
+class QuizTargetListResponse(ResponseModel):
+    items: list[QuizTargetView]
 
 
-class BenchmarkUserDefaults(ResponseModel):
-    """Per-user default benchmark configuration used when launching via URL or minimal commands."""
+class QuizUserDefaults(ResponseModel):
+    """Per-user default quiz configuration used when launching via URL or minimal commands."""
 
     default_target: Slug | None = None
-    mode: BenchmarkMode = BenchmarkMode.DIRECT
-    engine: BenchmarkEngine = BenchmarkEngine.PERSISTENT_BROWSER
+    mode: QuizMode = QuizMode.DIRECT
+    engine: QuizEngine = QuizEngine.PERSISTENT_BROWSER
     provider: AIProviderName = AIProviderName.OPENAI
     model: str = Field(default="gpt-4o-mini", min_length=1, max_length=160)
-    execution: BenchmarkExecutionConfig = Field(default_factory=BenchmarkExecutionConfig)
-    multimodal: BenchmarkMultimodalConfig = Field(default_factory=BenchmarkMultimodalConfig)
-    metrics: BenchmarkMetricsConfig = Field(default_factory=BenchmarkMetricsConfig)
+    execution: QuizExecutionConfig = Field(default_factory=QuizExecutionConfig)
+    multimodal: QuizMultimodalConfig = Field(default_factory=QuizMultimodalConfig)
+    metrics: QuizMetricsConfig = Field(default_factory=QuizMetricsConfig)
     updated_at: UtcDateTime | None = None
 
 
-class BenchmarkUserDefaultsUpdateRequest(RequestModel):
-    """``PUT /api/v1/benchmarks/defaults`` (admin)."""
+class QuizUserDefaultsUpdateRequest(RequestModel):
+    """``PUT /api/v1/quizzes/defaults`` (admin)."""
 
     default_target: Slug | None = None
-    mode: BenchmarkMode = BenchmarkMode.DIRECT
-    engine: BenchmarkEngine = BenchmarkEngine.PERSISTENT_BROWSER
+    mode: QuizMode = QuizMode.DIRECT
+    engine: QuizEngine = QuizEngine.PERSISTENT_BROWSER
     provider: AIProviderName = AIProviderName.OPENAI
     model: str = Field(default="gpt-4o-mini", min_length=1, max_length=160)
-    execution: BenchmarkExecutionConfig = Field(default_factory=BenchmarkExecutionConfig)
-    multimodal: BenchmarkMultimodalConfig = Field(default_factory=BenchmarkMultimodalConfig)
-    metrics: BenchmarkMetricsConfig = Field(default_factory=BenchmarkMetricsConfig)
+    execution: QuizExecutionConfig = Field(default_factory=QuizExecutionConfig)
+    multimodal: QuizMultimodalConfig = Field(default_factory=QuizMultimodalConfig)
+    metrics: QuizMetricsConfig = Field(default_factory=QuizMetricsConfig)
 
 
-class BenchmarkResolveUrlRequest(RequestModel):
-    """``POST /api/v1/benchmarks/resolve-url`` (admin)."""
+class QuizResolveUrlRequest(RequestModel):
+    """``POST /api/v1/quizzes/resolve-url`` (admin)."""
 
     url: str = Field(min_length=10, max_length=1000)
 
 
-class BenchmarkResolveUrlResponse(ResponseModel):
+class QuizResolveUrlResponse(ResponseModel):
     """Result of parsing a Moodle link and checking registered authorized connections."""
 
     parsed: ParsedMoodleQuizUrl
     registered: bool
-    target: BenchmarkTargetView | None = None
-    matching_targets: list[BenchmarkTargetView] = Field(default_factory=list)
+    target: QuizTargetView | None = None
+    matching_targets: list[QuizTargetView] = Field(default_factory=list)
     requires_account_selection: bool = False
     recommended_action: Literal["run", "resume", "sync_grades", "select_account", "register_target"]
     existing_run_id: UUID | None = None
     message: str
 
 
-# ---------------------------------------------------------------- benchmark runs & API
+# ---------------------------------------------------------------- quiz runs & API
 
 
-class BenchmarkCreateRequest(RequestModel):
-    """``POST /api/v1/benchmarks`` (admin). Creates a benchmark run + queues a worker job.
+class QuizCreateRequest(RequestModel):
+    """``POST /api/v1/quizzes`` (admin). Creates a quiz run + queues a worker job.
 
     Accepts either explicit ``target`` + ``quiz_id`` or a direct authorized ``moodle_url``.
     Any omitted execution/provider fields inherit the user's saved defaults.
@@ -567,13 +567,13 @@ class BenchmarkCreateRequest(RequestModel):
     )
     moodle_url: str | None = Field(default=None, min_length=10, max_length=1000)
     moodle_attempt_id: str | None = Field(default=None, max_length=64, pattern=r"^[0-9]+$")
-    mode: BenchmarkMode | None = None
-    engine: BenchmarkEngine | None = None
+    mode: QuizMode | None = None
+    engine: QuizEngine | None = None
     provider: AIProviderName | None = None
     model: str | None = Field(default=None, min_length=1, max_length=160)
-    execution: BenchmarkExecutionConfig | None = None
-    multimodal: BenchmarkMultimodalConfig | None = None
-    metrics: BenchmarkMetricsConfig | None = None
+    execution: QuizExecutionConfig | None = None
+    multimodal: QuizMultimodalConfig | None = None
+    metrics: QuizMetricsConfig | None = None
     priority: int = Field(default=50, ge=0, le=100)
     idempotency_key: IdempotencyKey | None = None
 
@@ -584,7 +584,7 @@ class BenchmarkCreateRequest(RequestModel):
         return self
 
 
-class BenchmarkProgress(ResponseModel):
+class QuizProgress(ResponseModel):
     current_question: int = 0
     total_questions: int | None = None
     answered: int = 0
@@ -596,7 +596,7 @@ class BenchmarkProgress(ResponseModel):
     updated_at: UtcDateTime | None = None
 
 
-class BenchmarkAttemptView(ResponseModel):
+class QuizAttemptView(ResponseModel):
     id: UUID
     run_id: UUID
     attempt_number: int
@@ -610,21 +610,21 @@ class BenchmarkAttemptView(ResponseModel):
     graded_at: UtcDateTime | None = None
 
 
-class BenchmarkRunView(ResponseModel):
+class QuizRunView(ResponseModel):
     id: UUID
     job_id: UUID | None = None
     target_id: UUID
     target_slug: str
     quiz_id: str
-    mode: BenchmarkMode
-    engine: BenchmarkEngine
+    mode: QuizMode
+    engine: QuizEngine
     provider: str
     model: str
     config: dict[str, Any]
     execution_status: ExecutionStatus
     evaluation_status: EvaluationStatus
-    progress: BenchmarkProgress = Field(default_factory=BenchmarkProgress)
-    metrics: BenchmarkMetricsSummary = Field(default_factory=BenchmarkMetricsSummary)
+    progress: QuizProgress = Field(default_factory=QuizProgress)
+    metrics: QuizMetricsSummary = Field(default_factory=QuizMetricsSummary)
     error_message: str | None = None
     started_at: UtcDateTime | None = None
     finished_at: UtcDateTime | None = None
@@ -633,25 +633,25 @@ class BenchmarkRunView(ResponseModel):
     updated_at: UtcDateTime
 
 
-class BenchmarkRunListResponse(ResponseModel):
-    items: list[BenchmarkRunView]
+class QuizRunListResponse(ResponseModel):
+    items: list[QuizRunView]
 
 
-class BenchmarkResultsResponse(ResponseModel):
-    run: BenchmarkRunView
-    attempts: list[BenchmarkAttemptView] = Field(default_factory=list)
-    questions: list[BenchmarkQuestionRecord] = Field(default_factory=list)
-    results: list[BenchmarkQuestionResultView] = Field(default_factory=list)
+class QuizResultsResponse(ResponseModel):
+    run: QuizRunView
+    attempts: list[QuizAttemptView] = Field(default_factory=list)
+    questions: list[QuizQuestionRecord] = Field(default_factory=list)
+    results: list[QuizQuestionResultView] = Field(default_factory=list)
 
 
-class BenchmarkEventIn(RequestModel):
+class QuizEventIn(RequestModel):
     event_uid: str = Field(min_length=8, max_length=128)
     event_type: Slug
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: UtcDateTime | None = None
 
 
-class BenchmarkEventView(ResponseModel):
+class QuizEventView(ResponseModel):
     id: UUID
     run_id: UUID
     event_uid: str
@@ -660,21 +660,21 @@ class BenchmarkEventView(ResponseModel):
     created_at: UtcDateTime
 
 
-class BenchmarkEventListResponse(ResponseModel):
-    items: list[BenchmarkEventView]
+class QuizEventListResponse(ResponseModel):
+    items: list[QuizEventView]
 
 
-class BenchmarkCancelRequest(RequestModel):
+class QuizCancelRequest(RequestModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
-class BenchmarkSyncGradesRequest(RequestModel):
+class QuizSyncGradesRequest(RequestModel):
     """Triggers a deferred Moodle grade sync job without re-running the exam."""
 
     moodle_attempt_id: str | None = Field(default=None, max_length=64)
 
 
-class BenchmarkSyncGradesResponse(ResponseModel):
+class QuizSyncGradesResponse(ResponseModel):
     run_id: UUID
     job_id: UUID
     status: str
@@ -683,7 +683,7 @@ class BenchmarkSyncGradesResponse(ResponseModel):
 # ---------------------------------------------------------------- worker sync (outbox)
 
 
-class BenchmarkWorkerSyncRequest(RequestModel):
+class QuizWorkerSyncRequest(RequestModel):
     """Idempotent batch sync from local worker outbox to FastAPI."""
 
     attempt_number: int = Field(default=1, ge=1)
@@ -693,14 +693,14 @@ class BenchmarkWorkerSyncRequest(RequestModel):
     progress: dict[str, Any] | None = None
     metrics: dict[str, Any] | None = None
     error_message: str | None = Field(default=None, max_length=2000)
-    questions: list[BenchmarkQuestionRecord] = Field(default_factory=list, max_length=100)
-    results: list[BenchmarkQuestionResultIn] = Field(default_factory=list, max_length=100)
-    events: list[BenchmarkEventIn] = Field(default_factory=list, max_length=200)
+    questions: list[QuizQuestionRecord] = Field(default_factory=list, max_length=100)
+    results: list[QuizQuestionResultIn] = Field(default_factory=list, max_length=100)
+    events: list[QuizEventIn] = Field(default_factory=list, max_length=200)
     raw_score: float | None = None
     max_score: float | None = None
 
 
-class BenchmarkWorkerSyncAck(ResponseModel):
+class QuizWorkerSyncAck(ResponseModel):
     run_id: UUID
     execution_status: ExecutionStatus
     evaluation_status: EvaluationStatus
@@ -756,11 +756,11 @@ class ManualGradeUpdateRequest(RequestModel):
     source: GradingSource = GradingSource.MANUAL
 
 
-class BenchmarkComparisonRow(ResponseModel):
+class QuizComparisonRow(ResponseModel):
     run_id: UUID
     target_slug: str
     quiz_id: str
-    mode: BenchmarkMode
+    mode: QuizMode
     provider: str
     model: str
     execution_status: ExecutionStatus
@@ -780,5 +780,5 @@ class BenchmarkComparisonRow(ResponseModel):
     created_at: UtcDateTime
 
 
-class BenchmarkCompareResponse(ResponseModel):
-    items: list[BenchmarkComparisonRow]
+class QuizCompareResponse(ResponseModel):
+    items: list[QuizComparisonRow]

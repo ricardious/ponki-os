@@ -24,6 +24,7 @@ from ponki_worker.academic.alerts import (
     unmatched_notices,
     utcnow,
 )
+from ponki_worker.academic.autosubmit import AutoSubmitTelegramController
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput
@@ -67,6 +68,10 @@ def format_help(*, html: bool = False) -> str:
             f"{fmt.b('Aprobaciones')}\n"
             "• /pendientes — resultados de agentes por aprobar\n"
             f"• {fmt.code('/aprobar CÓDIGO')} · {fmt.code('/rechazar CÓDIGO')}",
+            f"{fmt.b('Borradores y respaldo de entregas')}\n"
+            "• /borradores — borradores listos y recientes\n"
+            f"• {fmt.code('/entregar CÓDIGO')} · {fmt.code('/cancelar CÓDIGO')} · "
+            f"{fmt.code('/repasar CÓDIGO')}",
             f"{fmt.b('Cuestionarios IA (Moodle Lab)')}\n"
             "• /quiz — menú interactivo con botones inline\n"
             f"• {fmt.code('/quiz crear <target> <quiz_id> [modo] [proveedor] [modelo]')}\n"
@@ -74,8 +79,8 @@ def format_help(*, html: bool = False) -> str:
             f"• {fmt.code('/quiz resultados <id>')} · {fmt.code('/quiz comparar [quiz_id]')}\n"
             f"• {fmt.code('/quiz exportar <id> json|csv')} · {fmt.code('/quiz calificar <id>')}",
             fmt.i(
-                "No entrego tareas ni cambio nada en UEDi. "
-                "Aprobar un resultado solo lo acepta; no ejecuta nada."
+                "El chat con IA nunca entrega tareas ni cambia nada en UEDi. "
+                "Solo /entregar o el respaldo preautorizado en tu PC (ADR-0028) entregan."
             ),
         ]
     )
@@ -296,6 +301,7 @@ class Bot:
         notices: Callable[[], list[Notice]] = list,
         notes: NotesStore | None = None,
         quizzes: QuizTelegramController | None = None,
+        autosubmit: AutoSubmitTelegramController | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self.sender, self.store, self.snapshots = sender, store, snapshots
@@ -303,6 +309,7 @@ class Bot:
         self.ask, self.live, self.now = ask, live, now
         self.approver, self.inbox = approver, inbox
         self.quizzes = quizzes
+        self.autosubmit = autosubmit
         self.state = store.load()
 
     async def _deliver_reply(self, reply: TelegramReply) -> None:
@@ -417,6 +424,13 @@ class Bot:
                 return await self._waiting(html=html)
             argument = text.split()[1] if len(text.split()) > 1 else ""
             return await self._decide(argument, approve=command == "/aprobar", html=html)
+        if command in ("/borradores", "/entregar", "/cancelar", "/repasar"):
+            if self.autosubmit is None:
+                return (
+                    "El flujo de borradores y entregas automáticas no está activado en la PC "
+                    f"{fmt.i('(ADR-0028)')}."
+                )
+            return await self.autosubmit.handle_command(text, html=html)
         if command in ("/quiz", "/quizzes"):
             if self.quizzes is None:
                 return "Los controles de cuestionarios por Telegram no están activados en la PC."
@@ -446,7 +460,9 @@ class Bot:
         return code(result_sha256)
 
     async def announce(self) -> None:
-        """Tell the owner about jobs the worker left waiting and quiz notifications."""
+        """Tell the owner about jobs the worker left waiting, auto-drafts and quiz events."""
+        if self.autosubmit is not None:
+            await self.autosubmit.flush_notifications(self.sender)
         if self.quizzes is not None:
             await self.quizzes.flush_notifications(self.sender)
         if self.approver is None or self.inbox is None:

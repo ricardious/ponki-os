@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-03), al pedir que se completara la Fase 4. Implementado. Todavía no se ha aprobado ningún trabajo real por Telegram.
+**Accepted** por el propietario (2026-12-03), al pedir que se completara la Fase 4. Implementado. Todavía no se ha aprobado ningún trabajo real por Telegram. Ampliada por [ADR-0028](0028-auto-draft-and-deadline-fallback-submission.md) (2026-12-12) para permitir `/entregar` y `/cancelar` de borradores locales preautorizados.
 
 ## Contexto
 

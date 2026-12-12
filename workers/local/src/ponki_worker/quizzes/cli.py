@@ -1,4 +1,4 @@
-"""Typer + Rich CLI commands for ``ponki benchmark ...`` (ADR-0027)."""
+"""Typer + Rich CLI commands for ``ponki quiz ...`` (ADR-0027)."""
 
 import asyncio
 import importlib.util
@@ -15,53 +15,53 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from ponki_contracts.benchmarks import (
+from ponki_contracts.moodle_url import MoodleUrlError, parse_moodle_quiz_url
+from ponki_contracts.quizzes import (
     AIProviderName,
-    BenchmarkCreateRequest,
-    BenchmarkEngine,
-    BenchmarkExecutionConfig,
-    BenchmarkJobPayload,
-    BenchmarkMode,
-    BenchmarkMultimodalConfig,
-    BenchmarkTargetCreateRequest,
-    BenchmarkTargetStatusUpdateRequest,
-    BenchmarkUserDefaults,
-    BenchmarkUserDefaultsUpdateRequest,
     ContextMode,
     ManualAnswerKeyImportRequest,
     MoodleAuthMode,
     MultimodalMode,
+    QuizCreateRequest,
+    QuizEngine,
+    QuizExecutionConfig,
+    QuizJobPayload,
+    QuizMode,
+    QuizMultimodalConfig,
+    QuizTargetCreateRequest,
+    QuizTargetStatusUpdateRequest,
+    QuizUserDefaults,
+    QuizUserDefaultsUpdateRequest,
     ResponseMode,
     TimeoutPolicy,
 )
-from ponki_contracts.moodle_url import MoodleUrlError, parse_moodle_quiz_url
 from ponki_worker.agents import agent_problems
-from ponki_worker.benchmark.exporter import (
-    export_csv_bytes,
-    export_excel_bytes,
-    export_json_bytes,
-    export_zip_bundle_bytes,
-)
-from ponki_worker.benchmark.runner import BenchmarkRunner
-from ponki_worker.benchmark.storage import LocalBenchmarkStore
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.integrations.moodle.browser import PersistentBrowserService
 from ponki_worker.integrations.moodle.connections import MoodleConnectionManager
 from ponki_worker.integrations.moodle.errors import MoodleTargetError
 from ponki_worker.integrations.moodle.session import (
-    LocalBenchmarkDefaultsStore,
+    LocalQuizDefaultsStore,
     MoodleLabTarget,
     MoodleTargetStore,
 )
 from ponki_worker.integrations.moodle.vision import tesseract_available
 from ponki_worker.providers.base import ProviderConfigStore
+from ponki_worker.quizzes.exporter import (
+    export_csv_bytes,
+    export_excel_bytes,
+    export_json_bytes,
+    export_zip_bundle_bytes,
+)
+from ponki_worker.quizzes.runner import QuizRunner
+from ponki_worker.quizzes.storage import LocalQuizStore
 from ponki_worker.settings import ADMIN_TOKEN_ENV, admin_token_from_env, parse_admin_token
 
 console = Console()
 err_console = Console(stderr=True)
 
-benchmark_app = typer.Typer(
-    help="Moodle AI Benchmark Engine (Direct, MCP, Browser + Multimodal + Deferred Grading).",
+quiz_app = typer.Typer(
+    help="Moodle AI Quiz Engine (Direct, MCP, Browser + Multimodal + Deferred Grading).",
     no_args_is_help=True,
 )
 targets_app = typer.Typer(
@@ -69,12 +69,12 @@ targets_app = typer.Typer(
     no_args_is_help=True,
 )
 defaults_app = typer.Typer(
-    help="Manage per-user default benchmark settings (mode, provider, model, timeouts).",
+    help="Manage per-user default quiz settings (mode, provider, model, timeouts).",
     no_args_is_help=True,
 )
-benchmark_app.add_typer(targets_app, name="targets")
-benchmark_app.add_typer(targets_app, name="connections")
-benchmark_app.add_typer(defaults_app, name="defaults")
+quiz_app.add_typer(targets_app, name="targets")
+quiz_app.add_typer(targets_app, name="connections")
+quiz_app.add_typer(defaults_app, name="defaults")
 
 
 def _abort(message: str, code: int = 1) -> typer.Exit:
@@ -181,7 +181,7 @@ def targets_add(
 
     if sync_api:
         admin = _admin_token()
-        req = BenchmarkTargetCreateRequest(
+        req = QuizTargetCreateRequest(
             slug=target.slug,
             label=target.label,
             account_label=target.account_label,
@@ -194,7 +194,7 @@ def targets_add(
 
         async def go() -> Any:
             async with state.client(admin) as client:
-                return await client.register_benchmark_target(req)
+                return await client.register_quiz_target(req)
 
         view = _run_coro(go())
         console.print(f"[green]✓[/] Synced connection metadata to API ({view.id}).")
@@ -277,9 +277,9 @@ def targets_verify(
 
         async def go() -> Any:
             async with state.client(admin) as client:
-                return await client.update_benchmark_target_status(
+                return await client.update_quiz_target_status(
                     slug,
-                    BenchmarkTargetStatusUpdateRequest(
+                    QuizTargetStatusUpdateRequest(
                         connection_status=res.status, status_detail=res.detail
                     ),
                 )
@@ -309,7 +309,7 @@ def targets_login(
     console.print(
         f"Persistent browser profile prepared at [bold]{pdir}[/] (mode 0700).\n"
         f"Complete SSO / 2FA login at {login_page}, then run "
-        f"`ponki benchmark targets verify {slug}`."
+        f"`ponki quiz targets verify {slug}`."
     )
 
 
@@ -318,16 +318,16 @@ def defaults_show(
     ctx: typer.Context,
     local_only: Annotated[bool, typer.Option("--local/--api")] = True,
 ) -> None:
-    """Show per-user default benchmark configuration."""
+    """Show per-user default quiz configuration."""
     state = _root_state(ctx)
     if local_only:
-        d = LocalBenchmarkDefaultsStore(state.agent_paths().config_dir).load()
+        d = LocalQuizDefaultsStore(state.agent_paths().config_dir).load()
     else:
         admin = _admin_token()
 
-        async def go() -> BenchmarkUserDefaults:
+        async def go() -> QuizUserDefaults:
             async with state.client(admin) as client:
-                return await client.get_benchmark_defaults()
+                return await client.get_quiz_defaults()
 
         d = _run_coro(go())
     console.print_json(d.model_dump_json())
@@ -337,8 +337,8 @@ def defaults_show(
 def defaults_set(
     ctx: typer.Context,
     default_target: Annotated[str | None, typer.Option("--target", "-t")] = None,
-    mode: Annotated[BenchmarkMode | None, typer.Option("--mode")] = None,
-    engine: Annotated[BenchmarkEngine | None, typer.Option("--engine")] = None,
+    mode: Annotated[QuizMode | None, typer.Option("--mode")] = None,
+    engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
     provider: Annotated[AIProviderName | None, typer.Option("--provider")] = None,
     model: Annotated[str | None, typer.Option("--model")] = None,
     question_timeout_ms: Annotated[int | None, typer.Option("--question-timeout-ms")] = None,
@@ -346,9 +346,9 @@ def defaults_set(
     multimodal: Annotated[bool | None, typer.Option("--multimodal/--no-multimodal")] = None,
     sync_api: Annotated[bool, typer.Option("--sync-api/--local-only")] = False,
 ) -> None:
-    """Save per-user default benchmark configuration locally (and optionally to the API)."""
+    """Save per-user default quiz configuration locally (and optionally to the API)."""
     state = _root_state(ctx)
-    store = LocalBenchmarkDefaultsStore(state.agent_paths().config_dir)
+    store = LocalQuizDefaultsStore(state.agent_paths().config_dir)
     cur = store.load()
     exec_cfg = cur.execution.model_copy(
         update={
@@ -370,7 +370,7 @@ def defaults_set(
         if multimodal is not None
         else cur.multimodal
     )
-    updated = BenchmarkUserDefaults(
+    updated = QuizUserDefaults(
         default_target=default_target if default_target is not None else cur.default_target,
         mode=mode or cur.mode,
         engine=engine or cur.engine,
@@ -381,11 +381,11 @@ def defaults_set(
         metrics=cur.metrics,
     )
     store.save(updated)
-    console.print("[green]✓[/] Saved local benchmark defaults.")
+    console.print("[green]✓[/] Saved local quiz defaults.")
 
     if sync_api:
         admin = _admin_token()
-        req = BenchmarkUserDefaultsUpdateRequest(
+        req = QuizUserDefaultsUpdateRequest(
             default_target=updated.default_target,
             mode=updated.mode,
             engine=updated.engine,
@@ -396,16 +396,16 @@ def defaults_set(
             metrics=updated.metrics,
         )
 
-        async def go() -> BenchmarkUserDefaults:
+        async def go() -> QuizUserDefaults:
             async with state.client(admin) as client:
-                return await client.update_benchmark_defaults(req)
+                return await client.update_quiz_defaults(req)
 
         _run_coro(go())
-        console.print("[green]✓[/] Synced benchmark defaults to PonkiOS API.")
+        console.print("[green]✓[/] Synced quiz defaults to PonkiOS API.")
 
 
-@benchmark_app.command("resolve")
-def benchmark_resolve_url(
+@quiz_app.command("resolve")
+def quiz_resolve_url(
     ctx: typer.Context,
     url: Annotated[str, typer.Argument(help="Moodle quiz URL to validate and match.")],
     local_only: Annotated[bool, typer.Option("--local/--api")] = True,
@@ -429,14 +429,14 @@ def benchmark_resolve_url(
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.resolve_benchmark_url(url)
+            return await client.resolve_quiz_url(url)
 
     resp = _run_coro(go())
     console.print_json(resp.model_dump_json())
 
 
-@benchmark_app.command("create")
-def benchmark_create(
+@quiz_app.command("create")
+def quiz_create(
     ctx: typer.Context,
     url: Annotated[
         str | None, typer.Option("--url", "-u", help="Direct authorized Moodle quiz URL.")
@@ -447,8 +447,8 @@ def benchmark_create(
     quiz_id: Annotated[
         str | None, typer.Option("--quiz", "-q", help="Moodle lab quiz cmid/id.")
     ] = None,
-    mode: Annotated[BenchmarkMode | None, typer.Option("--mode")] = None,
-    engine: Annotated[BenchmarkEngine | None, typer.Option("--engine")] = None,
+    mode: Annotated[QuizMode | None, typer.Option("--mode")] = None,
+    engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
     provider: Annotated[AIProviderName | None, typer.Option("--provider")] = None,
     model: Annotated[str | None, typer.Option("--model")] = None,
     question_timeout_ms: Annotated[int | None, typer.Option("--question-timeout-ms")] = None,
@@ -460,7 +460,7 @@ def benchmark_create(
     ocr: Annotated[bool, typer.Option("--ocr/--no-ocr")] = False,
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Create a benchmark run via the PonkiOS API (by --url or --target/--quiz)."""
+    """Create a quiz run via the PonkiOS API (by --url or --target/--quiz)."""
     state = _root_state(ctx)
     if url is None and (target is None or quiz_id is None):
         raise _abort("provide either --url or both --target and --quiz")
@@ -470,22 +470,22 @@ def benchmark_create(
         except MoodleUrlError as exc:
             raise _abort(f"invalid Moodle URL: {exc}") from None
 
-    exec_cfg: BenchmarkExecutionConfig | None = None
+    exec_cfg: QuizExecutionConfig | None = None
     if any(
         v is not None
         for v in (question_timeout_ms, exam_timeout_ms, response_mode, context_mode, timeout_policy)
     ):
-        exec_cfg = BenchmarkExecutionConfig(
+        exec_cfg = QuizExecutionConfig(
             question_timeout_ms=question_timeout_ms or 15_000,
             exam_timeout_ms=exam_timeout_ms or 600_000,
             response_mode=response_mode or ResponseMode.IMMEDIATE,
             context_mode=context_mode or ContextMode.INDEPENDENT,
             timeout_policy=timeout_policy or TimeoutPolicy.SKIP,
         )
-    mm_cfg: BenchmarkMultimodalConfig | None = None
+    mm_cfg: QuizMultimodalConfig | None = None
     if multimodal is not None or ocr:
         eff_mm = True if multimodal is None else multimodal
-        mm_cfg = BenchmarkMultimodalConfig(
+        mm_cfg = QuizMultimodalConfig(
             enabled=eff_mm,
             mode=MultimodalMode.OCR
             if ocr
@@ -495,7 +495,7 @@ def benchmark_create(
 
     admin = _admin_token()
     try:
-        req = BenchmarkCreateRequest(
+        req = QuizCreateRequest(
             moodle_url=url,
             target=target,
             quiz_id=quiz_id,
@@ -507,41 +507,41 @@ def benchmark_create(
             multimodal=mm_cfg,
         )
     except ValidationError as exc:
-        raise _abort(f"invalid benchmark request: {exc.errors()[0]['msg']}") from None
+        raise _abort(f"invalid quiz request: {exc.errors()[0]['msg']}") from None
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.create_benchmark(req)
+            return await client.create_quiz_run(req)
 
     run = _run_coro(go())
     if as_json:
         console.print_json(run.model_dump_json())
         return
     console.print(
-        f"[green]✓[/] Queued benchmark [bold]{run.id}[/] (job={run.job_id}, "
+        f"[green]✓[/] Queued quiz [bold]{run.id}[/] (job={run.job_id}, "
         f"exec={run.execution_status.value}, eval={run.evaluation_status.value})."
     )
 
 
-@benchmark_app.command("run")
-def benchmark_run_local(
+@quiz_app.command("run")
+def quiz_run_local(
     ctx: typer.Context,
     url: Annotated[
         str | None, typer.Option("--url", "-u", help="Direct authorized Moodle quiz URL.")
     ] = None,
     target: Annotated[str | None, typer.Option("--target", "-t")] = None,
     quiz_id: Annotated[str | None, typer.Option("--quiz", "-q")] = None,
-    mode: Annotated[BenchmarkMode | None, typer.Option("--mode")] = None,
-    engine: Annotated[BenchmarkEngine | None, typer.Option("--engine")] = None,
+    mode: Annotated[QuizMode | None, typer.Option("--mode")] = None,
+    engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
     provider: Annotated[AIProviderName | None, typer.Option("--provider")] = None,
     model: Annotated[str | None, typer.Option("--model")] = None,
     question_timeout_ms: Annotated[int | None, typer.Option("--question-timeout-ms")] = None,
     exam_timeout_ms: Annotated[int | None, typer.Option("--exam-timeout-ms")] = None,
     multimodal: Annotated[bool | None, typer.Option("--multimodal/--no-multimodal")] = None,
 ) -> None:
-    """Execute a benchmark directly on this local PC (by --url or --target/--quiz)."""
+    """Execute a quiz directly on this local PC (by --url or --target/--quiz)."""
     paths = _root_state(ctx).agent_paths()
-    defaults = LocalBenchmarkDefaultsStore(paths.config_dir).load()
+    defaults = LocalQuizDefaultsStore(paths.config_dir).load()
 
     source_url: str | None = None
     attempt_id: str | None = None
@@ -586,41 +586,39 @@ def benchmark_run_local(
         if multimodal is not None
         else defaults.multimodal
     )
-    payload = BenchmarkJobPayload(
+    payload = QuizJobPayload(
         target=target,
         quiz_id=quiz_id,
         source_url=source_url,
         moodle_attempt_id=attempt_id,
         start_page=start_page,
         mode=mode or defaults.mode,
-        engine=engine or BenchmarkEngine.REST,
+        engine=engine or QuizEngine.REST,
         provider=provider or defaults.provider,
         model=model or defaults.model,
         execution=exec_cfg,
         multimodal=mm_cfg,
     )
-    runner = BenchmarkRunner(config_dir=paths.config_dir, data_dir=paths.data_dir)
+    runner = QuizRunner(config_dir=paths.config_dir, data_dir=paths.data_dir)
     result = _run_coro(runner.execute(payload))
     console.print_json(result.model_dump_json())
 
 
-@benchmark_app.command("status")
-def benchmark_status(
+@quiz_app.command("status")
+def quiz_status(
     ctx: typer.Context,
-    benchmark_id: Annotated[
-        UUID | None, typer.Argument(help="Optional benchmark run UUID.")
-    ] = None,
+    run_id: Annotated[UUID | None, typer.Argument(help="Optional quiz run UUID.")] = None,
     local_only: Annotated[
         bool, typer.Option("--local", help="Read local SQLite runs only.")
     ] = False,
 ) -> None:
-    """Show benchmark execution and evaluation status."""
+    """Show quiz execution and evaluation status."""
     state = _root_state(ctx)
     if local_only:
-        store = LocalBenchmarkStore(state.agent_paths().data_dir)
-        runs = [store.load_run(str(benchmark_id))] if benchmark_id else store.list_runs()
+        store = LocalQuizStore(state.agent_paths().data_dir)
+        runs = [store.load_run(str(run_id))] if run_id else store.list_runs()
         runs = [r for r in runs if r is not None]
-        table = Table(title="Local Benchmark Runs")
+        table = Table(title="Local Quiz Runs")
         for col in ("Run ID", "Target", "Quiz", "Mode", "Model", "Exec", "Eval"):
             table.add_column(col)
         for r in runs:
@@ -640,12 +638,12 @@ def benchmark_status(
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            if benchmark_id is not None:
-                return [await client.get_benchmark(benchmark_id)]
-            return (await client.list_benchmarks()).items
+            if run_id is not None:
+                return [await client.get_quiz_run(run_id)]
+            return (await client.list_quiz_runs()).items
 
     items = _run_coro(go())
-    table = Table(title="Benchmarks")
+    table = Table(title="Quizzes")
     for col in ("ID", "Target", "Quiz", "Mode", "Model", "Execution", "Evaluation", "Accuracy"):
         table.add_column(col)
     for r in items:
@@ -663,28 +661,28 @@ def benchmark_status(
     console.print(table, markup=False)
 
 
-@benchmark_app.command("cancel")
-def benchmark_cancel(
+@quiz_app.command("cancel")
+def quiz_cancel(
     ctx: typer.Context,
-    benchmark_id: Annotated[UUID, typer.Argument(help="Benchmark run UUID.")],
+    run_id: Annotated[UUID, typer.Argument(help="Quiz run UUID.")],
     reason: Annotated[str | None, typer.Option("--reason")] = None,
 ) -> None:
-    """Cancel a queued or running benchmark."""
+    """Cancel a queued or running quiz run."""
     state = _root_state(ctx)
     admin = _admin_token()
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.cancel_benchmark(benchmark_id, reason)
+            return await client.cancel_quiz_run(run_id, reason)
 
     run = _run_coro(go())
-    console.print(f"Benchmark {run.id}: {run.execution_status.value}")
+    console.print(f"Quiz {run.id}: {run.execution_status.value}")
 
 
-@benchmark_app.command("results")
-def benchmark_results(
+@quiz_app.command("results")
+def quiz_results(
     ctx: typer.Context,
-    benchmark_id: Annotated[UUID, typer.Argument(help="Benchmark run UUID.")],
+    run_id: Annotated[UUID, typer.Argument(help="Quiz run UUID.")],
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Inspect persisted questions, AI answers, timings, and evaluation metrics."""
@@ -693,7 +691,7 @@ def benchmark_results(
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.get_benchmark_results(benchmark_id)
+            return await client.get_quiz_results(run_id)
 
     data = _run_coro(go())
     if as_json:
@@ -701,7 +699,7 @@ def benchmark_results(
         return
     table = Table(
         title=(
-            f"Benchmark {data.run.id} "
+            f"Quiz {data.run.id} "
             f"({data.run.execution_status.value} / {data.run.evaluation_status.value})"
         )
     )
@@ -722,10 +720,10 @@ def benchmark_results(
     console.print(table, markup=False)
 
 
-@benchmark_app.command("sync-grades")
-def benchmark_sync_grades(
+@quiz_app.command("sync-grades")
+def quiz_sync_grades(
     ctx: typer.Context,
-    benchmark_id: Annotated[UUID, typer.Argument(help="Benchmark run UUID.")],
+    run_id: Annotated[UUID, typer.Argument(help="Quiz run UUID.")],
 ) -> None:
     """Queue deferred Moodle grade sync without re-running the exam or spending AI tokens."""
     state = _root_state(ctx)
@@ -733,7 +731,7 @@ def benchmark_sync_grades(
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.sync_benchmark_grades(benchmark_id)
+            return await client.sync_quiz_grades(run_id)
 
     resp = _run_coro(go())
     console.print(
@@ -741,10 +739,10 @@ def benchmark_sync_grades(
     )
 
 
-@benchmark_app.command("import-keys")
-def benchmark_import_keys(
+@quiz_app.command("import-keys")
+def quiz_import_keys(
     ctx: typer.Context,
-    benchmark_id: Annotated[UUID, typer.Argument(help="Benchmark run UUID.")],
+    run_id: Annotated[UUID, typer.Argument(help="Quiz run UUID.")],
     keys_file: Annotated[Path, typer.Argument(help="Path to JSON answer keys file.")],
 ) -> None:
     """Import official/manual answer keys and recalculate metrics."""
@@ -759,7 +757,7 @@ def benchmark_import_keys(
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.import_benchmark_answer_keys(benchmark_id, req)
+            return await client.import_quiz_answer_keys(run_id, req)
 
     res = _run_coro(go())
     console.print(
@@ -768,15 +766,15 @@ def benchmark_import_keys(
     )
 
 
-@benchmark_app.command("export")
-def benchmark_export(
+@quiz_app.command("export")
+def quiz_export(
     ctx: typer.Context,
-    benchmark_id: Annotated[str, typer.Argument(help="Benchmark run UUID.")],
+    run_id: Annotated[str, typer.Argument(help="Quiz run UUID.")],
     fmt: Annotated[str, typer.Option("--format", "-f", help="json | csv | xlsx | zip")] = "json",
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     local_only: Annotated[bool, typer.Option("--local")] = False,
 ) -> None:
-    """Export benchmark results and evidence as JSON, CSV, Excel (.xlsx), or ZIP."""
+    """Export quiz results and evidence as JSON, CSV, Excel (.xlsx), or ZIP."""
     state = _root_state(ctx)
     paths = state.agent_paths()
     fmt = fmt.lower()
@@ -785,25 +783,25 @@ def benchmark_export(
 
     evidence_dir: Path | None = None
     if local_only:
-        store = LocalBenchmarkStore(paths.data_dir)
-        run_meta = store.load_run(benchmark_id)
+        store = LocalQuizStore(paths.data_dir)
+        run_meta = store.load_run(run_id)
         if run_meta is None:
-            raise _abort(f"local run {benchmark_id} not found")
-        questions = store.load_questions(benchmark_id)
-        results: list[Any] = store.load_results(benchmark_id)
+            raise _abort(f"local run {run_id} not found")
+        questions = store.load_questions(run_id)
+        results: list[Any] = store.load_results(run_id)
         evidence_dir = Path(run_meta["evidence_dir"])
     else:
         admin = _admin_token()
 
         async def go() -> Any:
             async with state.client(admin) as client:
-                return await client.get_benchmark_results(UUID(benchmark_id))
+                return await client.get_quiz_results(UUID(run_id))
 
         data = _run_coro(go())
         run_meta = data.run.model_dump(mode="json")
         questions = data.questions
         results = list(data.results)
-        local_ev = LocalBenchmarkStore(paths.data_dir).evidence_dir(benchmark_id)
+        local_ev = LocalQuizStore(paths.data_dir).evidence_dir(run_id)
         if local_ev.is_dir():
             evidence_dir = local_ev
 
@@ -816,13 +814,13 @@ def benchmark_export(
     else:
         raw = export_zip_bundle_bytes(run_meta, questions, results, evidence_dir=evidence_dir)
 
-    dest = output or Path(f"benchmark_{benchmark_id[:8]}.{fmt}")
+    dest = output or Path(f"quiz_{run_id[:8]}.{fmt}")
     dest.write_bytes(raw)
     console.print(f"[green]✓[/] Exported {len(raw)} bytes to {dest}", markup=False)
 
 
-@benchmark_app.command("doctor")
-def benchmark_doctor(
+@quiz_app.command("doctor")
+def quiz_doctor(
     ctx: typer.Context,
     check_connectivity: Annotated[
         bool, typer.Option("--check-connectivity/--no-check-connectivity")
@@ -863,9 +861,7 @@ def benchmark_doctor(
             except ConfigurationError as exc:
                 checks.append(("Moodle targets", "FAIL", str(exc)))
     else:
-        checks.append(
-            ("Moodle targets", "WARN", "none registered yet (ponki benchmark targets add)")
-        )
+        checks.append(("Moodle targets", "WARN", "none registered yet (ponki quiz targets add)"))
 
     # 3. Optional Moodle connectivity check
     if check_connectivity and targets:
@@ -939,7 +935,7 @@ def benchmark_doctor(
     except ConfigurationError as exc:
         checks.append(("AI Providers", "FAIL", str(exc)))
 
-    table = Table(title="PonkiOS Benchmark Doctor")
+    table = Table(title="PonkiOS Quiz Doctor")
     for col in ("Component", "Status", "Detail"):
         table.add_column(col)
     styles = {"OK": "green", "WARN": "yellow", "FAIL": "red"}

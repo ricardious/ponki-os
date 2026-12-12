@@ -1,4 +1,4 @@
-"""Multimodal pipeline for Moodle AI Benchmark Engine (ADR-0027)."""
+"""Multimodal pipeline for Moodle AI Quiz Engine (ADR-0027)."""
 
 from ponki_worker.multimodal.cache import CachedAsset, MediaCache
 from ponki_worker.multimodal.capabilities import ProviderCapabilities, resolve_capabilities

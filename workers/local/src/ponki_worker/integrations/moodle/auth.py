@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from ponki_contracts.benchmarks import MoodleConnectionStatus
+from ponki_contracts.quizzes import MoodleConnectionStatus
 
 _SSO_URL_MARKERS = (
     "/auth/oauth2/",

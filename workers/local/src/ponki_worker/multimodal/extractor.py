@@ -16,7 +16,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from ponki_contracts.benchmarks import ContentBlock, QuestionOption
+from ponki_contracts.quizzes import ContentBlock, QuestionOption
 from ponki_worker.multimodal.cache import CachedAsset, MediaCache
 from ponki_worker.multimodal.downloader import MediaSecurityError, SafeMediaDownloader
 from ponki_worker.multimodal.processor import MediaProcessor

@@ -1,25 +1,25 @@
-"""Browser Benchmark Runner: captures browser UI/screenshot context & drives Moodle UI."""
+"""Browser Quiz Runner: captures browser UI/screenshot context & drives Moodle UI."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from ponki_contracts.benchmarks import (
-    BenchmarkJobPayload,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
+from ponki_contracts.quizzes import (
+    QuizJobPayload,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
 )
-from ponki_worker.benchmark.direct_runner import (
-    DirectBenchmarkRunner,
+from ponki_worker.integrations.moodle.service import MoodleService
+from ponki_worker.providers.base import AIProvider
+from ponki_worker.quizzes.direct_runner import (
+    DirectQuizRunner,
     ModeRunOutcome,
     ProgressCallback,
 )
-from ponki_worker.benchmark.timer import BenchmarkTimer
-from ponki_worker.integrations.moodle.service import MoodleService
-from ponki_worker.providers.base import AIProvider
+from ponki_worker.quizzes.timer import QuizTimer
 
 
-class BrowserBenchmarkRunner:
-    """Executes the ``browser`` benchmark modality separately from ``direct`` and ``mcp``.
+class BrowserQuizRunner:
+    """Executes the ``browser`` quiz modality separately from ``direct`` and ``mcp``.
 
     Uses the persistent browser session + DOM interaction layer (with screenshot capture
     when available) and delegates core timing/validation/submission to the shared
@@ -30,18 +30,16 @@ class BrowserBenchmarkRunner:
         self,
         *,
         run_id: str,
-        payload: BenchmarkJobPayload,
+        payload: QuizJobPayload,
         service: MoodleService,
         provider: AIProvider,
-        timer: BenchmarkTimer,
+        timer: QuizTimer,
         cancel_event: asyncio.Event,
-        on_question_done: Callable[
-            [BenchmarkQuestionRecord, BenchmarkQuestionResultIn], Awaitable[None]
-        ]
+        on_question_done: Callable[[QuizQuestionRecord, QuizQuestionResultIn], Awaitable[None]]
         | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> None:
-        self._delegate = DirectBenchmarkRunner(
+        self._delegate = DirectQuizRunner(
             run_id=run_id,
             payload=payload,
             service=service,

@@ -7,7 +7,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from ponki_contracts.benchmarks import ContentBlock, QuestionType
+from ponki_contracts.quizzes import ContentBlock, QuestionType
 from ponki_worker.integrations.moodle.parser import (
     parse_page,
     parse_quiz_html,

@@ -1,25 +1,25 @@
-"""Benchmark metrics aggregation and human-readable summary helpers."""
+"""Quiz metrics aggregation and human-readable summary helpers."""
 
 from collections.abc import Sequence
 from typing import Any
 
-from ponki_contracts.benchmark_eval import compute_metrics
-from ponki_contracts.benchmarks import (
-    BenchmarkMetricsSummary,
-    BenchmarkQuestionResultIn,
-    BenchmarkQuestionResultView,
+from ponki_contracts.quiz_eval import compute_metrics
+from ponki_contracts.quizzes import (
+    QuizMetricsSummary,
+    QuizQuestionResultIn,
+    QuizQuestionResultView,
 )
 
 
 def summarize_results(
-    results: Sequence[BenchmarkQuestionResultIn | BenchmarkQuestionResultView],
+    results: Sequence[QuizQuestionResultIn | QuizQuestionResultView],
     *,
     base: dict[str, Any] | None = None,
-) -> BenchmarkMetricsSummary:
+) -> QuizMetricsSummary:
     return compute_metrics(results, base=base)
 
 
-def format_metrics_brief(metrics: BenchmarkMetricsSummary) -> str:
+def format_metrics_brief(metrics: QuizMetricsSummary) -> str:
     acc = f"{metrics.accuracy * 100:.1f}%" if metrics.accuracy is not None else "pendiente"
     score = (
         f"{metrics.total_score:g}/{metrics.max_score:g}"

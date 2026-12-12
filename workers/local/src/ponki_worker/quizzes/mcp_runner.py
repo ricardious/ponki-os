@@ -1,4 +1,4 @@
-"""MCP Benchmark Runner: executes via scoped Unix-socket IPC + FastMCP tool surface."""
+"""MCP Quiz Runner: executes via scoped Unix-socket IPC + FastMCP tool surface."""
 
 import asyncio
 import base64
@@ -9,18 +9,16 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from ponki_contracts.benchmarks import (
-    BenchmarkJobPayload,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
+from ponki_contracts.quizzes import (
     ContextMode,
     ExecutionStatus,
     QuestionStatus,
     QuestionType,
+    QuizJobPayload,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
     TimeoutPolicy,
 )
-from ponki_worker.benchmark.direct_runner import ModeRunOutcome, ProgressCallback
-from ponki_worker.benchmark.timer import BenchmarkTimer
 from ponki_worker.integrations.moodle.errors import MoodleError
 from ponki_worker.integrations.moodle.ipc import MoodleIpcClient, MoodleIpcServer
 from ponki_worker.integrations.moodle.mcp_server import create_moodle_mcp_server
@@ -30,10 +28,12 @@ from ponki_worker.providers.base import (
     build_question_prompt,
     ordered_question_image_ids,
 )
+from ponki_worker.quizzes.direct_runner import ModeRunOutcome, ProgressCallback
+from ponki_worker.quizzes.timer import QuizTimer
 
 
-class MCPBenchmarkRunner:
-    """Runs benchmarks through the authenticated Moodle MCP + IPC boundary.
+class MCPQuizRunner:
+    """Runs quizzes through the authenticated Moodle MCP + IPC boundary.
 
     Starts a dedicated per-run Unix Domain Socket ``MoodleIpcServer`` and a scoped
     ``FastMCP`` server instance (zero global state), routes every read/answer/next/finish
@@ -45,14 +45,12 @@ class MCPBenchmarkRunner:
         self,
         *,
         run_id: str,
-        payload: BenchmarkJobPayload,
+        payload: QuizJobPayload,
         service: MoodleService,
         provider: AIProvider,
-        timer: BenchmarkTimer,
+        timer: QuizTimer,
         cancel_event: asyncio.Event,
-        on_question_done: Callable[
-            [BenchmarkQuestionRecord, BenchmarkQuestionResultIn], Awaitable[None]
-        ]
+        on_question_done: Callable[[QuizQuestionRecord, QuizQuestionResultIn], Awaitable[None]]
         | None = None,
         on_progress: ProgressCallback | None = None,
         max_questions: int = 500,
@@ -90,8 +88,8 @@ class MCPBenchmarkRunner:
     async def _execute_via_ipc(self, ipc: MoodleIpcClient) -> ModeRunOutcome:
         started = await ipc.call("quiz_start")
         attempt_id = str((started or {}).get("attempt_id") or "")
-        questions: list[BenchmarkQuestionRecord] = []
-        results: list[BenchmarkQuestionResultIn] = []
+        questions: list[QuizQuestionRecord] = []
+        results: list[QuizQuestionResultIn] = []
         aborted_error: str | None = None
         cancelled = False
         partial = False
@@ -113,7 +111,7 @@ class MCPBenchmarkRunner:
             if not raw_q:
                 break
 
-            question = BenchmarkQuestionRecord.model_validate(raw_q)
+            question = QuizQuestionRecord.model_validate(raw_q)
             questions.append(question)
 
             mm_stats = self.service.question_stats.get(question.question_id)
@@ -165,7 +163,7 @@ class MCPBenchmarkRunner:
 
             if question.question_type is QuestionType.UNSUPPORTED:
                 await ipc.call("skip_question")
-                res = BenchmarkQuestionResultIn(
+                res = QuizQuestionResultIn(
                     question_id=question.question_id,
                     question_key=question.question_key,
                     question_index=question.question_index,
@@ -274,7 +272,7 @@ class MCPBenchmarkRunner:
                 skip_res = await ipc.call("skip_question")
                 has_more = bool((skip_res or {}).get("has_more"))
 
-            res = BenchmarkQuestionResultIn(
+            res = QuizQuestionResultIn(
                 question_id=question.question_id,
                 question_key=question.question_key,
                 question_index=question.question_index,

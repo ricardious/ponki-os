@@ -10,7 +10,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 
-from ponki_contracts.benchmarks import BenchmarkExecutionConfig, ResponseMode
+from ponki_contracts.quizzes import QuizExecutionConfig, ResponseMode
 
 
 class Deadline:
@@ -53,10 +53,10 @@ class QuestionTiming:
     total_ms: float = 0.0
 
 
-class BenchmarkTimer:
+class QuizTimer:
     """Computes effective question budgets and applies response-mode pacing."""
 
-    def __init__(self, config: BenchmarkExecutionConfig) -> None:
+    def __init__(self, config: QuizExecutionConfig) -> None:
         self.config = config
         self.exam_deadline = Deadline(config.exam_timeout_ms)
 

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord
+from ponki_contracts.quizzes import QuizQuestionRecord
 
 
 @dataclass(slots=True)
@@ -23,7 +23,7 @@ class QuizPageState:
     url: str
     attempt_id: str | None
     page: int
-    questions: list[BenchmarkQuestionRecord] = field(default_factory=list)
+    questions: list[QuizQuestionRecord] = field(default_factory=list)
     remaining_ms: int | None = None
     is_summary: bool = False
     is_finished: bool = False
@@ -68,7 +68,7 @@ class MoodleTransport(Protocol):
 
     async def apply_answer(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         selected: list[int],
         text: str | None,

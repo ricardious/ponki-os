@@ -8,16 +8,16 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
-from ponki_contracts.benchmarks import (
-    BenchmarkUserDefaults,
-    MoodleAuthMode,
-    MoodleConnectionStatus,
-    normalize_auth_mode,
-)
 from ponki_contracts.moodle_url import (
     ParsedMoodleQuizUrl,
     parse_moodle_quiz_url,
     select_target_for_url,
+)
+from ponki_contracts.quizzes import (
+    MoodleAuthMode,
+    MoodleConnectionStatus,
+    QuizUserDefaults,
+    normalize_auth_mode,
 )
 from ponki_worker.academic.session import write_private
 from ponki_worker.errors import ConfigurationError
@@ -25,7 +25,7 @@ from ponki_worker.integrations.moodle.errors import MoodleTargetError
 
 
 class MoodleLabTarget(BaseModel):
-    """Authorized Moodle connection stored locally in ~/.config/ponki/benchmarks/ (0600)."""
+    """Authorized Moodle connection stored locally in ~/.config/ponki/quizzes/ (0600)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -61,7 +61,7 @@ class MoodleLabTarget(BaseModel):
     def effective_profile_dir(self, config_dir: Path) -> Path:
         if self.profile_dir:
             return Path(self.profile_dir).expanduser()
-        return config_dir / "benchmarks" / "profiles" / self.slug
+        return config_dir / "quizzes" / "profiles" / self.slug
 
     def quiz_password_for(self, quiz_id: str) -> str | None:
         sec = self.quiz_passwords.get(quiz_id)
@@ -93,10 +93,10 @@ class MoodleLabTarget(BaseModel):
 
 
 class MoodleTargetStore:
-    """Manages authorized lab Moodle targets in ``<config_dir>/benchmarks/targets.json`` (0600)."""
+    """Manages authorized lab Moodle targets in ``<config_dir>/quizzes/targets.json`` (0600)."""
 
     def __init__(self, config_dir: Path) -> None:
-        self.path = config_dir / "benchmarks" / "targets.json"
+        self.path = config_dir / "quizzes" / "targets.json"
 
     def _read_raw(self) -> dict[str, dict[str, object]]:
         if not self.path.exists():
@@ -234,7 +234,7 @@ class MoodleTargetStore:
                 raise MoodleTargetError(
                     f"multiple Moodle accounts match {parsed.host!r} ({names}); "
                     "pass --target or set a default account with "
-                    "`ponki benchmark targets set-default`"
+                    "`ponki quiz targets set-default`"
                 )
             if disabled_candidates:
                 raise MoodleTargetError(
@@ -242,26 +242,26 @@ class MoodleTargetStore:
                 )
             raise MoodleTargetError(
                 f"Moodle domain {parsed.host!r} is not registered locally; "
-                "run `ponki benchmark targets add` first"
+                "run `ponki quiz targets add` first"
             )
         return parsed, selected
 
 
-class LocalBenchmarkDefaultsStore:
-    """Per-user local fallback defaults stored at ``<config_dir>/benchmarks/defaults.json``."""
+class LocalQuizDefaultsStore:
+    """Per-user local fallback defaults stored at ``<config_dir>/quizzes/defaults.json``."""
 
     def __init__(self, config_dir: Path) -> None:
-        self.path = config_dir / "benchmarks" / "defaults.json"
+        self.path = config_dir / "quizzes" / "defaults.json"
 
-    def load(self) -> BenchmarkUserDefaults:
+    def load(self) -> QuizUserDefaults:
         if not self.path.exists():
-            return BenchmarkUserDefaults()
+            return QuizUserDefaults()
         if stat.S_IMODE(self.path.stat().st_mode) & 0o077:
             raise ConfigurationError(f"{self.path} must be private: chmod 600 {self.path}")
         try:
-            return BenchmarkUserDefaults.model_validate_json(self.path.read_text(encoding="utf-8"))
+            return QuizUserDefaults.model_validate_json(self.path.read_text(encoding="utf-8"))
         except (OSError, ValidationError) as exc:
             raise ConfigurationError(f"cannot read {self.path}: {type(exc).__name__}") from None
 
-    def save(self, defaults: BenchmarkUserDefaults) -> None:
+    def save(self, defaults: QuizUserDefaults) -> None:
         write_private(self.path, defaults.model_dump_json(indent=2))

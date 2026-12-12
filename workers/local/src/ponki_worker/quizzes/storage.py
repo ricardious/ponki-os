@@ -9,24 +9,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ponki_contracts.benchmarks import (
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
+from ponki_contracts.quizzes import (
     EvaluationStatus,
     ExecutionStatus,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
 )
 
 
-class LocalBenchmarkStore:
-    """Stores complete durable benchmark evidence locally (questions, options, images, answers).
+class LocalQuizStore:
+    """Stores complete durable quiz evidence locally (questions, options, images, answers).
 
     Survives restarts and cloud outages; enables deferred evaluation, manual grading,
     and JSON/CSV/Excel/ZIP exports without re-running exams.
     """
 
     def __init__(self, data_dir: Path) -> None:
-        self.root_dir = data_dir / "benchmarks"
-        self.db_path = self.root_dir / "benchmarks.db"
+        self.root_dir = data_dir / "quizzes"
+        self.db_path = self.root_dir / "quizzes.db"
         self.root_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._init_db()
 
@@ -149,7 +149,7 @@ class LocalBenchmarkStore:
             )
         return ev_dir
 
-    def save_question(self, run_id: str, question: BenchmarkQuestionRecord) -> None:
+    def save_question(self, run_id: str, question: QuizQuestionRecord) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
@@ -171,7 +171,7 @@ class LocalBenchmarkStore:
                 ),
             )
 
-    def save_result(self, run_id: str, result: BenchmarkQuestionResultIn) -> None:
+    def save_result(self, run_id: str, result: QuizQuestionResultIn) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
@@ -225,20 +225,20 @@ class LocalBenchmarkStore:
                 out.append(item)
         return out
 
-    def load_questions(self, run_id: str) -> list[BenchmarkQuestionRecord]:
+    def load_questions(self, run_id: str) -> list[QuizQuestionRecord]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT payload_json FROM local_questions "
                 "WHERE run_id = ? ORDER BY question_index ASC",
                 (run_id,),
             ).fetchall()
-        return [BenchmarkQuestionRecord.model_validate_json(r["payload_json"]) for r in rows]
+        return [QuizQuestionRecord.model_validate_json(r["payload_json"]) for r in rows]
 
-    def load_results(self, run_id: str) -> list[BenchmarkQuestionResultIn]:
+    def load_results(self, run_id: str) -> list[QuizQuestionResultIn]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT payload_json FROM local_results "
                 "WHERE run_id = ? ORDER BY question_index ASC",
                 (run_id,),
             ).fetchall()
-        return [BenchmarkQuestionResultIn.model_validate_json(r["payload_json"]) for r in rows]
+        return [QuizQuestionResultIn.model_validate_json(r["payload_json"]) for r in rows]

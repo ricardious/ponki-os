@@ -1,4 +1,4 @@
-"""Unified BenchmarkRunner orchestrating Direct, MCP & Browser modes + Deferred Grade Sync."""
+"""Unified QuizRunner orchestrating Direct, MCP & Browser modes + Deferred Grade Sync."""
 
 import asyncio
 import logging
@@ -9,31 +9,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ponki_contracts.benchmark_eval import compute_metrics
-from ponki_contracts.benchmarks import (
+from ponki_contracts.quiz_eval import compute_metrics
+from ponki_contracts.quizzes import (
     AIProviderName,
-    BenchmarkJobPayload,
-    BenchmarkJobResult,
-    BenchmarkMode,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
-    BenchmarkSyncGradesPayload,
     EvaluationStatus,
     ExecutionStatus,
     MoodleConnectionStatus,
+    QuizJobPayload,
+    QuizJobResult,
+    QuizMode,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
+    QuizSyncGradesPayload,
 )
 from ponki_worker import __version__
 from ponki_worker.agents.base import AgentPaths
-from ponki_worker.benchmark.browser_runner import BrowserBenchmarkRunner
-from ponki_worker.benchmark.direct_runner import (
-    DirectBenchmarkRunner,
-    ModeRunOutcome,
-    make_event_uid,
-)
-from ponki_worker.benchmark.evaluator import reconcile_moodle_review
-from ponki_worker.benchmark.mcp_runner import MCPBenchmarkRunner
-from ponki_worker.benchmark.storage import LocalBenchmarkStore
-from ponki_worker.benchmark.timer import BenchmarkTimer
 from ponki_worker.integrations.moodle.browser import PersistentBrowserService
 from ponki_worker.integrations.moodle.client import MoodleClient
 from ponki_worker.integrations.moodle.connections import (
@@ -56,13 +46,23 @@ from ponki_worker.providers.codex import CodexProvider
 from ponki_worker.providers.ollama import OllamaProvider
 from ponki_worker.providers.openai import OpenAIProvider
 from ponki_worker.providers.opencode import OpenCodeProvider
+from ponki_worker.quizzes.browser_runner import BrowserQuizRunner
+from ponki_worker.quizzes.direct_runner import (
+    DirectQuizRunner,
+    ModeRunOutcome,
+    make_event_uid,
+)
+from ponki_worker.quizzes.evaluator import reconcile_moodle_review
+from ponki_worker.quizzes.mcp_runner import MCPQuizRunner
+from ponki_worker.quizzes.storage import LocalQuizStore
+from ponki_worker.quizzes.timer import QuizTimer
 from ponki_worker.storage.outbox import OutboxStore, SyncCallback
 
 NotifyCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
-class BenchmarkRunner:
-    """Executes authorized Moodle AI benchmarks locally with durable persistence & outbox sync.
+class QuizRunner:
+    """Executes authorized Moodle AI quizzes locally with durable persistence & outbox sync.
 
     Guarantees:
     - ``try/finally`` cleanup of browser sessions, AI providers, and HTTP clients.
@@ -88,15 +88,15 @@ class BenchmarkRunner:
             config_dir, status_callback=target_status_fn, notify_callback=notify_fn
         )
         self.provider_config_store = ProviderConfigStore(config_dir)
-        self.local_store = LocalBenchmarkStore(data_dir)
-        self.outbox = OutboxStore(data_dir / "benchmarks" / "outbox.db")
+        self.local_store = LocalQuizStore(data_dir)
+        self.outbox = OutboxStore(data_dir / "quizzes" / "outbox.db")
         self.sync_fn = sync_fn
         self.notify_fn = notify_fn
         self._browser_service = browser_service
         self._outbox_flush_task: asyncio.Task[None] | None = None
         self._outbox_flush_pending = False
 
-    def _build_provider(self, payload: BenchmarkJobPayload) -> AIProvider:
+    def _build_provider(self, payload: QuizJobPayload) -> AIProvider:
         cfg = self.provider_config_store.load()
         paths = AgentPaths(self.config_dir, self.data_dir)
         if payload.provider is AIProviderName.OPENAI:
@@ -119,15 +119,15 @@ class BenchmarkRunner:
 
     async def execute(
         self,
-        payload: BenchmarkJobPayload,
+        payload: QuizJobPayload,
         *,
         cancel_event: asyncio.Event | None = None,
         transport_override: MoodleTransport | None = None,
         provider_override: AIProvider | None = None,
         target_override: MoodleLabTarget | None = None,
         downloader_transport: Any = None,
-    ) -> BenchmarkJobResult:
-        run_id = str(payload.benchmark_run_id or uuid.uuid4())
+    ) -> QuizJobResult:
+        run_id = str(payload.quiz_run_id or uuid.uuid4())
         cancel = cancel_event or asyncio.Event()
         init_t0 = time.monotonic()
 
@@ -187,10 +187,10 @@ class BenchmarkRunner:
             await self.connection_manager.report_status(
                 target.slug,
                 MoodleConnectionStatus.CONNECTED,
-                detail="Sesión verificada para ejecución de benchmark",
+                detail="Sesión verificada para ejecución de cuestionario",
             )
             init_ms = (time.monotonic() - init_t0) * 1000.0
-            timer = BenchmarkTimer(payload.execution)
+            timer = QuizTimer(payload.execution)
 
             self.outbox.enqueue(
                 run_id,
@@ -219,9 +219,7 @@ class BenchmarkRunner:
 
             last_progress_notify = time.monotonic()
 
-            async def on_question_done(
-                q: BenchmarkQuestionRecord, res: BenchmarkQuestionResultIn
-            ) -> None:
+            async def on_question_done(q: QuizQuestionRecord, res: QuizQuestionResultIn) -> None:
                 self.local_store.save_question(run_id, q)
                 self.local_store.save_result(run_id, res)
                 self.outbox.enqueue(
@@ -263,12 +261,12 @@ class BenchmarkRunner:
                     )
 
             runner_cls: type[Any]
-            if payload.mode is BenchmarkMode.MCP:
-                runner_cls = MCPBenchmarkRunner
-            elif payload.mode is BenchmarkMode.BROWSER:
-                runner_cls = BrowserBenchmarkRunner
+            if payload.mode is QuizMode.MCP:
+                runner_cls = MCPQuizRunner
+            elif payload.mode is QuizMode.BROWSER:
+                runner_cls = BrowserQuizRunner
             else:
-                runner_cls = DirectBenchmarkRunner
+                runner_cls = DirectQuizRunner
 
             mode_runner = runner_cls(
                 run_id=run_id,
@@ -404,8 +402,8 @@ class BenchmarkRunner:
                         },
                     )
 
-            return BenchmarkJobResult(
-                benchmark_run_id=payload.benchmark_run_id,
+            return QuizJobResult(
+                quiz_run_id=payload.quiz_run_id,
                 execution_status=outcome.execution_status,
                 evaluation_status=eval_status,
                 questions_total=metrics.total_questions,
@@ -468,14 +466,14 @@ class BenchmarkRunner:
 
     async def sync_deferred_grades(
         self,
-        payload: BenchmarkSyncGradesPayload,
+        payload: QuizSyncGradesPayload,
         *,
         transport_override: MoodleTransport | None = None,
         target_override: MoodleLabTarget | None = None,
-    ) -> BenchmarkJobResult:
+    ) -> QuizJobResult:
         """Independent deferred grade fetch — never re-runs the exam or spends AI tokens."""
         t0 = time.monotonic()
-        run_id = str(payload.benchmark_run_id)
+        run_id = str(payload.quiz_run_id)
         local_run = self.local_store.load_run(run_id)
         results = self.local_store.load_results(run_id)
         target = target_override or self.target_store.require_authorized(payload.target)
@@ -484,11 +482,11 @@ class BenchmarkRunner:
             local_run.get("moodle_attempt_id") if local_run else None
         )
         engine_str = (local_run or {}).get("engine") or "rest"
-        from ponki_contracts.benchmarks import BenchmarkEngine
+        from ponki_contracts.quizzes import QuizEngine
 
         client = MoodleClient(
             target,
-            engine=BenchmarkEngine(engine_str),
+            engine=QuizEngine(engine_str),
             browser_service=self._browser_service,
             transport=transport_override,
             attempt_scope=f"sync-{run_id[:12]}",
@@ -512,7 +510,7 @@ class BenchmarkRunner:
             await self.connection_manager.report_status(
                 target.slug,
                 MoodleConnectionStatus.CONNECTED,
-                detail="Sesión verificada para ejecución de benchmark",
+                detail="Sesión verificada para ejecución de cuestionario",
             )
             review = await service.fetch_deferred_grades(attempt_id)
         finally:
@@ -589,8 +587,8 @@ class BenchmarkRunner:
                 },
             )
 
-        return BenchmarkJobResult(
-            benchmark_run_id=payload.benchmark_run_id,
+        return QuizJobResult(
+            quiz_run_id=payload.quiz_run_id,
             execution_status=prev_exec,
             evaluation_status=eval_status,
             questions_total=metrics.total_questions,
@@ -635,4 +633,4 @@ class BenchmarkRunner:
             await self.outbox.flush(self.sync_fn)
         except Exception as exc:
             # Outbox preserves entries durably for retry on reconnect.
-            logging.getLogger(__name__).debug("Benchmark outbox flush deferred: %s", exc)
+            logging.getLogger(__name__).debug("Quiz outbox flush deferred: %s", exc)

@@ -28,24 +28,24 @@ async def build_registry(
     paths: AgentPaths,
     *,
     wanted: Iterable[Capability] | None = None,
-    include_benchmarks: bool = False,
-    benchmark_sync_fn: SyncCallback | None = None,
-    benchmark_notify_fn: Any = None,
-    benchmark_target_status_fn: Any = None,
+    include_quizzes: bool = False,
+    quiz_sync_fn: SyncCallback | None = None,
+    quiz_notify_fn: Any = None,
+    quiz_target_status_fn: Any = None,
 ) -> HandlerRegistry:
-    """Echo plus ready agents and optional Moodle benchmark handlers."""
+    """Echo plus ready agents and optional Moodle quiz handlers."""
     allowed = None if wanted is None else set(wanted)
     handlers = [ECHO]
-    if include_benchmarks or (allowed is not None and Capability.BENCHMARK_MOODLE in allowed):
-        from ponki_worker.benchmark.dispatcher import build_benchmark_handlers
+    if include_quizzes or (allowed is not None and Capability.QUIZ_MOODLE in allowed):
+        from ponki_worker.quizzes.dispatcher import build_quiz_handlers
 
         handlers.extend(
-            build_benchmark_handlers(
+            build_quiz_handlers(
                 config_dir=paths.config_dir,
                 data_dir=paths.data_dir,
-                sync_fn=benchmark_sync_fn,
-                notify_fn=benchmark_notify_fn,
-                target_status_fn=benchmark_target_status_fn,
+                sync_fn=quiz_sync_fn,
+                notify_fn=quiz_notify_fn,
+                target_status_fn=quiz_target_status_fn,
             )
         )
     candidates: list[AgentAdapter] = [

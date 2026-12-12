@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord
+from ponki_contracts.quizzes import QuizQuestionRecord
 from ponki_worker.multimodal.capabilities import resolve_capabilities
 from ponki_worker.providers.base import (
     SYSTEM_INSTRUCTIONS,
@@ -42,7 +42,7 @@ class OllamaProvider:
 
     async def solve(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         images: dict[str, tuple[bytes, str]] | None = None,
         timeout_seconds: float | None = None,

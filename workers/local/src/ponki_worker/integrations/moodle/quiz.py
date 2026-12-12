@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord, QuestionType
+from ponki_contracts.quizzes import QuestionType, QuizQuestionRecord
 from ponki_worker.integrations.moodle.errors import (
     MoodleError,
     MoodleStateMismatchError,
@@ -17,7 +17,7 @@ from ponki_worker.integrations.moodle.transports.base import (
 )
 
 
-def question_state_hash(question: BenchmarkQuestionRecord) -> str:
+def question_state_hash(question: QuizQuestionRecord) -> str:
     """SHA-256 fingerprint of the active question state (replaces upstream MD5)."""
     blob = json.dumps(
         {
@@ -105,7 +105,7 @@ class QuizController:
         )
         return await self.refresh_page()
 
-    async def current_question(self) -> BenchmarkQuestionRecord | None:
+    async def current_question(self) -> QuizQuestionRecord | None:
         if self.tracker.finished:
             return None
         if self.tracker.page_state is None:
@@ -121,7 +121,7 @@ class QuizController:
 
     async def submit_answer(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         selected: list[int],
         text: str | None,
@@ -152,7 +152,7 @@ class QuizController:
         self.tracker.answered_question_ids.add(question.question_id)
         return outcome
 
-    async def advance(self) -> BenchmarkQuestionRecord | None:
+    async def advance(self) -> QuizQuestionRecord | None:
         """Move to the next question on the current page, or turn the page in Moodle."""
         if self.tracker.finished:
             return None
@@ -173,7 +173,7 @@ class QuizController:
             return None
         return await self.current_question()
 
-    async def skip_current(self) -> BenchmarkQuestionRecord | None:
+    async def skip_current(self) -> QuizQuestionRecord | None:
         cur = await self.current_question()
         if cur is not None:
             self.tracker.skipped_question_ids.add(cur.question_id)

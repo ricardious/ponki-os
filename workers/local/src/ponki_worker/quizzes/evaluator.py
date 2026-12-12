@@ -4,24 +4,24 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from ponki_contracts.benchmark_eval import (
+from ponki_contracts.quiz_eval import (
     compute_metrics,
     derive_evaluation_status,
     grade_result_with_key,
 )
-from ponki_contracts.benchmarks import (
+from ponki_contracts.quizzes import (
     AnswerKeyEntry,
-    BenchmarkMetricsSummary,
-    BenchmarkQuestionResultIn,
     EvaluationStatus,
     GradingSource,
+    QuizMetricsSummary,
+    QuizQuestionResultIn,
 )
 
 
 def reconcile_moodle_review(
-    results: Sequence[BenchmarkQuestionResultIn],
+    results: Sequence[QuizQuestionResultIn],
     review_data: dict[str, Any],
-) -> tuple[list[BenchmarkQuestionResultIn], EvaluationStatus]:
+) -> tuple[list[QuizQuestionResultIn], EvaluationStatus]:
     """Attach permitted post-close Moodle review grades to persisted question results.
 
     If Moodle has not published grades yet (``available: False``), preserves all
@@ -38,7 +38,7 @@ def reconcile_moodle_review(
         by_raw[raw_qid] = g
 
     now = datetime.now(UTC)
-    updated: list[BenchmarkQuestionResultIn] = []
+    updated: list[QuizQuestionResultIn] = []
     for res in results:
         grade = q_grades.get(res.question_id)
         if grade is None and ":" in res.question_id:
@@ -66,11 +66,11 @@ def reconcile_moodle_review(
 
 
 def evaluate_with_answer_keys(
-    results: Sequence[BenchmarkQuestionResultIn],
+    results: Sequence[QuizQuestionResultIn],
     entries: Sequence[AnswerKeyEntry],
     *,
     source: GradingSource = GradingSource.KEY_IMPORT,
-) -> tuple[list[BenchmarkQuestionResultIn], EvaluationStatus, BenchmarkMetricsSummary]:
+) -> tuple[list[QuizQuestionResultIn], EvaluationStatus, QuizMetricsSummary]:
     """Grade persisted results using imported answer keys (matched by stable keys)."""
     by_key = {r.question_key: r.question_id for r in results}
     by_id = {r.question_id: r.question_id for r in results}
@@ -89,7 +89,7 @@ def evaluate_with_answer_keys(
             entry_by_qid[qid] = entry
 
     now = datetime.now(UTC)
-    updated: list[BenchmarkQuestionResultIn] = []
+    updated: list[QuizQuestionResultIn] = []
     for res in results:
         key = entry_by_qid.get(res.question_id)
         if key is None:

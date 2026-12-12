@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ponki_contracts.benchmarks import BenchmarkEngine
+from ponki_contracts.quizzes import QuizEngine
 from ponki_worker.integrations.moodle.browser import PersistentBrowserService
 from ponki_worker.integrations.moodle.session import MoodleLabTarget
 from ponki_worker.integrations.moodle.transports.base import MoodleTransport
@@ -17,7 +17,7 @@ class MoodleClient:
         self,
         target: MoodleLabTarget,
         *,
-        engine: BenchmarkEngine = BenchmarkEngine.PERSISTENT_BROWSER,
+        engine: QuizEngine = QuizEngine.PERSISTENT_BROWSER,
         browser_service: PersistentBrowserService | None = None,
         transport: MoodleTransport | None = None,
         attempt_scope: str = "default",
@@ -34,7 +34,7 @@ class MoodleClient:
     async def connect(self) -> MoodleTransport:
         if self._transport is not None:
             return self._transport
-        if self.engine is BenchmarkEngine.REST:
+        if self.engine is QuizEngine.REST:
             self._transport = MoodleRestTransport(self.target)
             return self._transport
         if self._browser_service is None:

@@ -16,7 +16,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord
+from ponki_contracts.quizzes import QuizQuestionRecord
 from ponki_worker.integrations.moodle.errors import MoodleError
 from ponki_worker.integrations.moodle.ipc import MoodleIpcClient
 from ponki_worker.integrations.moodle.service import MoodleService
@@ -49,9 +49,9 @@ class _IpcBackedAdapter:
     async def quiz_status(self) -> dict[str, Any]:
         return dict(await self._ipc.call("quiz_status"))
 
-    async def read_question(self) -> BenchmarkQuestionRecord | None:
+    async def read_question(self) -> QuizQuestionRecord | None:
         raw = await self._ipc.call("get_question")
-        return BenchmarkQuestionRecord.model_validate(raw) if raw else None
+        return QuizQuestionRecord.model_validate(raw) if raw else None
 
     async def get_image_bytes(self, asset_id: str) -> tuple[bytes, str] | None:
         try:
@@ -125,7 +125,7 @@ class _DirectServiceAdapter:
         self._svc.mcp_calls += 1
         return await self._svc.quiz_status()
 
-    async def read_question(self) -> BenchmarkQuestionRecord | None:
+    async def read_question(self) -> QuizQuestionRecord | None:
         self._svc.mcp_calls += 1
         return await self._svc.read_question()
 
@@ -199,7 +199,7 @@ REQUIRED_MCP_TOOLS: tuple[str, ...] = (
 
 
 def create_moodle_mcp_server(
-    backend: MoodleService | MoodleIpcClient, *, name: str = "Moodle Benchmark"
+    backend: MoodleService | MoodleIpcClient, *, name: str = "Moodle Quiz"
 ) -> FastMCP:
     """Create a fresh, isolated FastMCP server bound exclusively to ``backend``.
 
@@ -358,7 +358,7 @@ def create_moodle_mcp_server(
 
 def main(argv: list[str] | None = None) -> None:
     """Entrypoint for running the scoped MCP bridge over STDIO or Streamable HTTP."""
-    parser = argparse.ArgumentParser(description="PonkiOS scoped Moodle Benchmark MCP server")
+    parser = argparse.ArgumentParser(description="PonkiOS scoped Moodle Quiz MCP server")
     parser.add_argument(
         "--socket",
         default=os.environ.get("PONKI_MOODLE_IPC_SOCKET", ""),

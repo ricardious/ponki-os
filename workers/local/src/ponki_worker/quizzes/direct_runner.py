@@ -1,4 +1,4 @@
-"""Direct Benchmark Runner: Worker controls Moodle & queries AIProvider directly."""
+"""Direct Quiz Runner: Worker controls Moodle & queries AIProvider directly."""
 
 import asyncio
 import inspect
@@ -8,19 +8,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ponki_contracts.benchmarks import (
-    BenchmarkJobPayload,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
+from ponki_contracts.quizzes import (
     ContextMode,
     ExecutionStatus,
     QuestionStatus,
     QuestionType,
+    QuizJobPayload,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
     TimeoutPolicy,
     TimeoutScope,
     UnsupportedMultimodalPolicy,
 )
-from ponki_worker.benchmark.timer import BenchmarkTimer
 from ponki_worker.integrations.moodle.errors import MoodleError
 from ponki_worker.integrations.moodle.service import MoodleService
 from ponki_worker.providers.base import (
@@ -28,6 +27,7 @@ from ponki_worker.providers.base import (
     build_question_prompt,
     ordered_question_image_ids,
 )
+from ponki_worker.quizzes.timer import QuizTimer
 
 ProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -36,27 +36,25 @@ ProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
 class ModeRunOutcome:
     execution_status: ExecutionStatus
     moodle_attempt_id: str | None
-    questions: list[BenchmarkQuestionRecord] = field(default_factory=list)
-    results: list[BenchmarkQuestionResultIn] = field(default_factory=list)
+    questions: list[QuizQuestionRecord] = field(default_factory=list)
+    results: list[QuizQuestionResultIn] = field(default_factory=list)
     error_message: str | None = None
     agent_version: str | None = None
 
 
-class DirectBenchmarkRunner:
+class DirectQuizRunner:
     """Executes a quiz in ``direct`` mode: structured extraction -> AIProvider -> Moodle submit."""
 
     def __init__(
         self,
         *,
         run_id: str,
-        payload: BenchmarkJobPayload,
+        payload: QuizJobPayload,
         service: MoodleService,
         provider: AIProvider,
-        timer: BenchmarkTimer,
+        timer: QuizTimer,
         cancel_event: asyncio.Event,
-        on_question_done: Callable[
-            [BenchmarkQuestionRecord, BenchmarkQuestionResultIn], Awaitable[None]
-        ]
+        on_question_done: Callable[[QuizQuestionRecord, QuizQuestionResultIn], Awaitable[None]]
         | None = None,
         on_progress: ProgressCallback | None = None,
         max_questions: int = 500,
@@ -79,7 +77,7 @@ class DirectBenchmarkRunner:
             self._accepts_prompt_override = False
 
     def _collect_question_images(
-        self, question: BenchmarkQuestionRecord
+        self, question: QuizQuestionRecord
     ) -> dict[str, tuple[bytes, str]]:
         images: dict[str, tuple[bytes, str]] = {}
         for asset_id in ordered_question_image_ids(question):
@@ -91,8 +89,8 @@ class DirectBenchmarkRunner:
     async def run(self) -> ModeRunOutcome:
         started = await self.service.quiz_start()
         attempt_id = str(started.get("attempt_id") or "")
-        questions: list[BenchmarkQuestionRecord] = []
-        results: list[BenchmarkQuestionResultIn] = []
+        questions: list[QuizQuestionRecord] = []
+        results: list[QuizQuestionResultIn] = []
         aborted_error: str | None = None
         cancelled = False
         partial = False
@@ -114,7 +112,7 @@ class DirectBenchmarkRunner:
             except MoodleError as exc:
                 err_ext_ms = (time.monotonic() - ext_start) * 1000.0
                 synth_id = f"extract-error-{step + 1}"
-                err_result = BenchmarkQuestionResultIn(
+                err_result = QuizQuestionResultIn(
                     question_id=synth_id,
                     question_key=synth_id,
                     question_index=step + 1,
@@ -232,7 +230,7 @@ class DirectBenchmarkRunner:
     async def _handle_one(
         self,
         *,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         q_start: float,
         q_deadline: Any,
         extraction_ms: float,
@@ -243,7 +241,7 @@ class DirectBenchmarkRunner:
         cache_hits: int,
         cache_misses: int,
         cumulative: bool,
-    ) -> tuple[BenchmarkQuestionResultIn, str | None]:
+    ) -> tuple[QuizQuestionResultIn, str | None]:
         base_kwargs: dict[str, Any] = {
             "question_id": question.question_id,
             "question_key": question.question_key,
@@ -263,7 +261,7 @@ class DirectBenchmarkRunner:
 
         if question.question_type is QuestionType.UNSUPPORTED:
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     prompt_build_ms=0.0,
                     serialization_ms=0.0,
@@ -287,7 +285,7 @@ class DirectBenchmarkRunner:
                 if pol is UnsupportedMultimodalPolicy.SKIP:
                     pb_ms = round((time.monotonic() - pb_t0) * 1000.0, 3)
                     return (
-                        BenchmarkQuestionResultIn(
+                        QuizQuestionResultIn(
                             **base_kwargs,
                             prompt_build_ms=pb_ms,
                             serialization_ms=pb_ms,
@@ -304,7 +302,7 @@ class DirectBenchmarkRunner:
                 if pol is UnsupportedMultimodalPolicy.FAIL:
                     pb_ms = round((time.monotonic() - pb_t0) * 1000.0, 3)
                     return (
-                        BenchmarkQuestionResultIn(
+                        QuizQuestionResultIn(
                             **base_kwargs,
                             prompt_build_ms=pb_ms,
                             serialization_ms=pb_ms,
@@ -352,7 +350,7 @@ class DirectBenchmarkRunner:
             inference_ms = (time.monotonic() - inf_t0) * 1000.0
             await self.provider.cancel()
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     prompt_build_ms=pb_rounded,
                     serialization_ms=pb_rounded,
@@ -369,7 +367,7 @@ class DirectBenchmarkRunner:
         except Exception as exc:
             inference_ms = (time.monotonic() - inf_t0) * 1000.0
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     prompt_build_ms=pb_rounded,
                     serialization_ms=pb_rounded,
@@ -390,7 +388,7 @@ class DirectBenchmarkRunner:
         if q_deadline.expired() or self.timer.exam_deadline.expired():
             val_ms = round((time.monotonic() - val_t0) * 1000.0, 3)
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     raw_response=answer.raw_response[:16_000],
                     prompt_build_ms=pb_rounded,
@@ -414,7 +412,7 @@ class DirectBenchmarkRunner:
         if answer.parse_error:
             val_ms = round((time.monotonic() - val_t0) * 1000.0, 3)
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     raw_response=answer.raw_response[:16_000],
                     selected=answer.selected,
@@ -448,7 +446,7 @@ class DirectBenchmarkRunner:
         except MoodleError as exc:
             val_ms = round((time.monotonic() - val_t0) * 1000.0, 3)
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     raw_response=answer.raw_response[:16_000],
                     selected=answer.selected,
@@ -478,7 +476,7 @@ class DirectBenchmarkRunner:
         )
         if q_deadline.expired() or self.timer.exam_deadline.expired():
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     raw_response=answer.raw_response[:16_000],
                     prompt_build_ms=pb_rounded,
@@ -506,7 +504,7 @@ class DirectBenchmarkRunner:
             )
             submission_ms = (time.monotonic() - sub_t0) * 1000.0
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     raw_response=answer.raw_response[:16_000],
                     selected=list(submitted.get("selected") or answer.selected),
@@ -531,7 +529,7 @@ class DirectBenchmarkRunner:
         except MoodleError as exc:
             submission_ms = (time.monotonic() - sub_t0) * 1000.0
             return (
-                BenchmarkQuestionResultIn(
+                QuizQuestionResultIn(
                     **base_kwargs,
                     raw_response=answer.raw_response[:16_000],
                     selected=answer.selected,

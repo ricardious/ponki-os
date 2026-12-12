@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord, QuestionType
+from ponki_contracts.quizzes import QuestionType, QuizQuestionRecord
 from ponki_worker.academic.session import write_private
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.multimodal.capabilities import ProviderCapabilities
@@ -42,7 +42,7 @@ class AIProvider(Protocol):
 
     async def solve(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         images: dict[str, tuple[bytes, str]] | None = None,
         timeout_seconds: float | None = None,
@@ -64,10 +64,10 @@ class ProviderConfig(BaseModel):
 
 
 class ProviderConfigStore:
-    """Reads provider secrets from ``<config_dir>/benchmarks/providers.json`` (0600) or env."""
+    """Reads provider secrets from ``<config_dir>/quizzes/providers.json`` (0600) or env."""
 
     def __init__(self, config_dir: Path) -> None:
-        self.path = config_dir / "benchmarks" / "providers.json"
+        self.path = config_dir / "quizzes" / "providers.json"
 
     def load(self) -> ProviderConfig:
         data: dict[str, Any] = {}
@@ -121,7 +121,7 @@ def output_schema_hint(question_type: QuestionType) -> str:
     return 'Return ONLY: {"selected": [<int>]} or {"text": "<answer>"}'
 
 
-def ordered_question_image_ids(question: BenchmarkQuestionRecord) -> list[str]:
+def ordered_question_image_ids(question: QuizQuestionRecord) -> list[str]:
     """Return unique image asset IDs in deterministic stem-then-options order."""
     ordered: list[str] = []
     seen: set[str] = set()
@@ -137,7 +137,7 @@ def ordered_question_image_ids(question: BenchmarkQuestionRecord) -> list[str]:
     return ordered
 
 
-def build_question_prompt(question: BenchmarkQuestionRecord) -> str:
+def build_question_prompt(question: QuizQuestionRecord) -> str:
     """Render a minimal structured prompt inside an explicit untrusted-data boundary."""
     lines = ["<untrusted_moodle_question>", "Pregunta:"]
     for blk in question.content:
@@ -187,7 +187,7 @@ _JSON_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNOR
 
 
 def parse_model_answer(
-    question: BenchmarkQuestionRecord, raw_text: str
+    question: QuizQuestionRecord, raw_text: str
 ) -> tuple[list[int], str | None, dict[str, str], str | None]:
     """Strictly parse a model's JSON answer. Never guesses on invalid output."""
     text = (raw_text or "").strip()

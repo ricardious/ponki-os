@@ -1,16 +1,16 @@
-"""Provider- and browser-agnostic multimodal benchmark protocol (Pydantic)."""
+"""Provider- and browser-agnostic multimodal quiz protocol (Pydantic)."""
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ponki_contracts.benchmarks import (
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
+from ponki_contracts.quizzes import (
     ContentBlock,
     QuestionOption,
     QuestionStatus,
     QuestionType,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
 )
 
 
@@ -38,7 +38,7 @@ class Question(BaseModel):
     remaining_ms: int | None = None
 
     @classmethod
-    def from_record(cls, rec: BenchmarkQuestionRecord) -> "Question":
+    def from_record(cls, rec: QuizQuestionRecord) -> "Question":
         return cls(
             id=rec.question_id,
             question_key=rec.question_key,
@@ -76,7 +76,7 @@ class QuestionResult(BaseModel):
     max_score: float | None = None
 
     @classmethod
-    def from_contract(cls, item: BenchmarkQuestionResultIn) -> "QuestionResult":
+    def from_contract(cls, item: QuizQuestionResultIn) -> "QuestionResult":
         return cls(
             question_id=item.question_id,
             provider=item.provider,

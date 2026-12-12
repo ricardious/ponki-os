@@ -1,4 +1,4 @@
-"""Benchmark evidence exporters: JSON, CSV, Excel (.xlsx), and ZIP bundle with images."""
+"""Quiz evidence exporters: JSON, CSV, Excel (.xlsx), and ZIP bundle with images."""
 
 import csv
 import hashlib
@@ -11,13 +11,13 @@ from typing import Any
 
 from openpyxl import Workbook
 
-from ponki_contracts.benchmarks import (
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
-    BenchmarkQuestionResultView,
+from ponki_contracts.quizzes import (
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
+    QuizQuestionResultView,
 )
 
-ResultItem = BenchmarkQuestionResultIn | BenchmarkQuestionResultView
+ResultItem = QuizQuestionResultIn | QuizQuestionResultView
 
 CSV_COLUMNS: tuple[str, ...] = (
     "question_index",
@@ -106,7 +106,7 @@ def _row_dict(item: ResultItem) -> dict[str, Any]:
 
 def export_json_bytes(
     run_meta: dict[str, Any],
-    questions: Sequence[BenchmarkQuestionRecord],
+    questions: Sequence[QuizQuestionRecord],
     results: Sequence[ResultItem],
 ) -> bytes:
     payload = {
@@ -128,7 +128,7 @@ def export_csv_bytes(results: Sequence[ResultItem]) -> bytes:
 
 def export_excel_bytes(
     run_meta: dict[str, Any],
-    questions: Sequence[BenchmarkQuestionRecord],
+    questions: Sequence[QuizQuestionRecord],
     results: Sequence[ResultItem],
 ) -> bytes:
     """Export structured multi-sheet Excel (.xlsx) workbook via openpyxl."""
@@ -203,7 +203,7 @@ def export_excel_bytes(
 
 def export_zip_bundle_bytes(
     run_meta: dict[str, Any],
-    questions: Sequence[BenchmarkQuestionRecord],
+    questions: Sequence[QuizQuestionRecord],
     results: Sequence[ResultItem],
     *,
     evidence_dir: Path | None = None,
@@ -217,7 +217,7 @@ def export_zip_bundle_bytes(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for arcname, raw in (
-            ("data/benchmark.json", json_bytes),
+            ("data/quiz.json", json_bytes),
             ("data/results.csv", csv_bytes),
             ("data/results.xlsx", xlsx_bytes),
         ):

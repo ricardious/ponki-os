@@ -13,11 +13,11 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
-from ponki_contracts.benchmarks import (
-    BenchmarkQuestionRecord,
+from ponki_contracts.quizzes import (
     ContentBlock,
     QuestionOption,
     QuestionType,
+    QuizQuestionRecord,
 )
 from ponki_worker.multimodal.formulas import extract_formulas
 
@@ -229,13 +229,13 @@ def parse_quiz_html(
     base_url: str = "",
     attempt_id: str | None = None,
     page: int = 0,
-) -> list[BenchmarkQuestionRecord]:
-    """Parse one Moodle quiz page HTML (single or multi-question) into BenchmarkQuestionRecords."""
+) -> list[QuizQuestionRecord]:
+    """Parse one Moodle quiz page HTML (single or multi-question) into QuizQuestionRecords."""
     soup = BeautifulSoup(html, "html.parser")
     timer_el = soup.select_one("#quiz-time-left, #quiz-timer, .quiztimer")
     remaining_ms = parse_remaining_ms(timer_el.get_text(" ") if timer_el else soup.get_text(" "))
 
-    questions: list[BenchmarkQuestionRecord] = []
+    questions: list[QuizQuestionRecord] = []
     que_nodes = soup.select(".que")
     for idx, que in enumerate(que_nodes):
         raw_qid = str(que.get("id") or que.get("data-question-id") or f"p{page}-q{idx + 1}")
@@ -331,7 +331,7 @@ def parse_quiz_html(
         qkey = stable_question_key(qtype, stem_blocks, options)
 
         questions.append(
-            BenchmarkQuestionRecord(
+            QuizQuestionRecord(
                 question_id=question_id,
                 question_key=qkey,
                 question_index=max(0, q_index),
@@ -355,12 +355,12 @@ def parse_quiz_html(
 
 def parse_extracted_dom(
     extracted: dict[str, Any], *, base_url: str = ""
-) -> list[BenchmarkQuestionRecord]:
-    """Convert output from ``scripts/extract_question.js`` into BenchmarkQuestionRecords."""
+) -> list[QuizQuestionRecord]:
+    """Convert output from ``scripts/extract_question.js`` into QuizQuestionRecords."""
     attempt_id = extracted.get("attempt_id")
     page = int(extracted.get("page") or 0)
     remaining_ms = extracted.get("remaining_ms")
-    out: list[BenchmarkQuestionRecord] = []
+    out: list[QuizQuestionRecord] = []
     for idx, q in enumerate(extracted.get("questions") or []):
         html = q.get("html") or ""
         if html:
@@ -435,7 +435,7 @@ def parse_extracted_dom(
         else:
             qtype = QuestionType.UNSUPPORTED
         out.append(
-            BenchmarkQuestionRecord(
+            QuizQuestionRecord(
                 question_id=question_id,
                 question_key=stable_question_key(qtype, stem, opts),
                 question_index=idx,

@@ -92,13 +92,6 @@ from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
-from ponki_worker.benchmark.cli import benchmark_app
-from ponki_worker.benchmark.dispatcher import make_api_sync_callback
-from ponki_worker.benchmark.telegram_control import (
-    BenchmarkApiBridge,
-    BenchmarkNotificationInbox,
-    BenchmarkTelegramController,
-)
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.classes.drive import Rclone
 from ponki_worker.classes.live import (
@@ -165,6 +158,13 @@ from ponki_worker.notes import (
     write_notes,
 )
 from ponki_worker.ops import create_backup, restore_backup, run_doctor, verify_backup
+from ponki_worker.quizzes.cli import quiz_app
+from ponki_worker.quizzes.dispatcher import make_api_sync_callback
+from ponki_worker.quizzes.telegram_control import (
+    QuizApiBridge,
+    QuizNotificationInbox,
+    QuizTelegramController,
+)
 from ponki_worker.runtime import WorkerRuntime
 from ponki_worker.settings import (
     ADMIN_TOKEN_ENV,
@@ -213,7 +213,7 @@ backup_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(backup_app, name="backup")
-app.add_typer(benchmark_app, name="benchmark")
+app.add_typer(quiz_app, name="quiz")
 
 
 @dataclass
@@ -375,11 +375,9 @@ def worker_register(
     force: Annotated[
         bool, typer.Option("--force", help="Replace existing local credentials.")
     ] = False,
-    benchmarks: Annotated[
+    quizzes: Annotated[
         bool,
-        typer.Option(
-            "--benchmarks", help="Enable benchmark_moodle capability even before adding targets."
-        ),
+        typer.Option("--quizzes", help="Enable quiz_moodle capability even before adding targets."),
     ] = False,
 ) -> None:
     """Enroll this PC as a worker (requires the admin token once)."""
@@ -389,7 +387,7 @@ def worker_register(
         raise _abort(f"credentials already exist at {store.path}; use --force to replace")
     paths = state.agent_paths()
     has_targets = bool(MoodleTargetStore(paths.config_dir).list())
-    registry = _run(lambda: build_registry(paths, include_benchmarks=benchmarks or has_targets))
+    registry = _run(lambda: build_registry(paths, include_quizzes=quizzes or has_targets))
     try:
         fields: dict[str, Any] = {"name": name, "capabilities": registry.capabilities()}
         if token_ttl_days is not None:
@@ -468,20 +466,20 @@ def worker_start(
 
     async def go() -> None:
         paths = state.agent_paths()
-        notif_inbox = BenchmarkNotificationInbox(paths.data_dir)
+        notif_inbox = QuizNotificationInbox(paths.data_dir)
 
-        async def notify_benchmark(kind: str, payload: dict[str, Any]) -> None:
+        async def notify_quiz(kind: str, payload: dict[str, Any]) -> None:
             notif_inbox.push(kind, payload)
 
         async with state.client(creds.token, timeout=config.request_timeout_seconds) as client:
 
             async def report_target_status(slug: str, conn_status: Any, detail: str | None) -> None:
-                from ponki_contracts.benchmarks import BenchmarkTargetStatusUpdateRequest
+                from ponki_contracts.quizzes import QuizTargetStatusUpdateRequest
 
                 with suppress(PonkiError):
-                    await client.worker_update_benchmark_target_status(
+                    await client.worker_update_quiz_target_status(
                         slug,
-                        BenchmarkTargetStatusUpdateRequest(
+                        QuizTargetStatusUpdateRequest(
                             connection_status=conn_status,
                             status_detail=detail,
                         ),
@@ -493,9 +491,9 @@ def worker_start(
                 registry=await build_registry(
                     paths,
                     wanted=creds.capabilities,
-                    benchmark_sync_fn=make_api_sync_callback(client.worker_sync_benchmark),
-                    benchmark_notify_fn=notify_benchmark,
-                    benchmark_target_status_fn=report_target_status,
+                    quiz_sync_fn=make_api_sync_callback(client.worker_sync_quiz),
+                    quiz_notify_fn=notify_quiz,
+                    quiz_target_status_fn=report_target_status,
                 ),
                 config=config,
                 wake_file=WakeFile(state.credential_store().directory),
@@ -2146,12 +2144,12 @@ def _bot(state: CliState) -> Bot:
         inbox=ApprovalInbox(paths.data_dir),
         notices=NoticeStore(paths.data_dir).all,
         notes=_notes_store(state),
-        benchmarks=_benchmark_telegram(state),
+        quizzes=_quiz_telegram(state),
     )
 
 
-def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
-    """Enable Telegram benchmark control plane when admin.token is configured on this PC."""
+def _quiz_telegram(state: CliState) -> QuizTelegramController | None:
+    """Enable Telegram quiz control plane when admin.token is configured on this PC."""
     paths = state.agent_paths()
     admin = load_admin_token(paths.config_dir)
     if admin is None:
@@ -2159,54 +2157,54 @@ def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
 
     async def list_targets() -> Any:
         async with state.client(admin) as c:
-            return (await c.list_benchmark_targets()).items
+            return (await c.list_quiz_targets()).items
 
-    async def create_benchmark(req: Any) -> Any:
+    async def create_quiz_run(req: Any) -> Any:
         async with state.client(admin) as c:
-            return await c.create_benchmark(req)
+            return await c.create_quiz_run(req)
 
-    async def list_benchmarks() -> Any:
+    async def list_quiz_runs() -> Any:
         async with state.client(admin) as c:
-            return (await c.list_benchmarks()).items
+            return (await c.list_quiz_runs()).items
 
-    async def get_benchmark(rid: UUID) -> Any:
+    async def get_quiz_run(rid: UUID) -> Any:
         async with state.client(admin) as c:
-            return await c.get_benchmark(rid)
+            return await c.get_quiz_run(rid)
 
-    async def cancel_benchmark(rid: UUID, reason: str | None) -> Any:
+    async def cancel_quiz_run(rid: UUID, reason: str | None) -> Any:
         async with state.client(admin) as c:
-            return await c.cancel_benchmark(rid, reason)
+            return await c.cancel_quiz_run(rid, reason)
 
     async def get_results(rid: UUID) -> Any:
         async with state.client(admin) as c:
-            return await c.get_benchmark_results(rid)
+            return await c.get_quiz_results(rid)
 
     async def compare(quiz_id: str | None) -> Any:
         async with state.client(admin) as c:
-            return await c.compare_benchmarks(quiz_id=quiz_id)
+            return await c.compare_quizzes(quiz_id=quiz_id)
 
     async def sync_grades(rid: UUID) -> Any:
         async with state.client(admin) as c:
-            return await c.sync_benchmark_grades(rid)
+            return await c.sync_quiz_grades(rid)
 
     async def get_defaults() -> Any:
         async with state.client(admin) as c:
-            return await c.get_benchmark_defaults()
+            return await c.get_quiz_defaults()
 
     async def update_defaults(req: Any) -> Any:
         async with state.client(admin) as c:
-            return await c.update_benchmark_defaults(req)
+            return await c.update_quiz_defaults(req)
 
     async def resolve_url(url: str) -> Any:
         async with state.client(admin) as c:
-            return await c.resolve_benchmark_url(url)
+            return await c.resolve_quiz_url(url)
 
-    bridge = BenchmarkApiBridge(
+    bridge = QuizApiBridge(
         list_targets=list_targets,
-        create_benchmark=create_benchmark,
-        list_benchmarks=list_benchmarks,
-        get_benchmark=get_benchmark,
-        cancel_benchmark=cancel_benchmark,
+        create_quiz_run=create_quiz_run,
+        list_quiz_runs=list_quiz_runs,
+        get_quiz_run=get_quiz_run,
+        cancel_quiz_run=cancel_quiz_run,
         get_results=get_results,
         compare=compare,
         sync_grades=sync_grades,
@@ -2215,7 +2213,7 @@ def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
         resolve_url=resolve_url,
         poke_worker=lambda: _poke(state) if state.credential_store().exists() else None,
     )
-    return BenchmarkTelegramController(bridge, inbox=BenchmarkNotificationInbox(paths.data_dir))
+    return QuizTelegramController(bridge, inbox=QuizNotificationInbox(paths.data_dir))
 
 
 def _approver(state: CliState) -> Approver | None:

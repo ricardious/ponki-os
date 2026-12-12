@@ -1,4 +1,4 @@
-"""Integration & unit tests for Benchmark Engine (Direct/MCP/Browser), Timers, Outbox & Exports."""
+"""Integration & unit tests for Quiz Engine (Direct/MCP/Browser), Timers, Outbox & Exports."""
 
 import asyncio
 import base64
@@ -13,29 +13,21 @@ import pytest
 from openpyxl import load_workbook
 from PIL import Image
 
-from ponki_contracts.benchmarks import (
+from ponki_contracts.quizzes import (
     AIProviderName,
-    BenchmarkEngine,
-    BenchmarkExecutionConfig,
-    BenchmarkJobPayload,
-    BenchmarkMode,
-    BenchmarkQuestionRecord,
-    BenchmarkSyncGradesPayload,
     EvaluationStatus,
     ExecutionStatus,
     QuestionStatus,
     QuestionType,
+    QuizEngine,
+    QuizExecutionConfig,
+    QuizJobPayload,
+    QuizMode,
+    QuizQuestionRecord,
+    QuizSyncGradesPayload,
     ResponseMode,
     TimeoutPolicy,
 )
-from ponki_worker.benchmark.exporter import (
-    export_csv_bytes,
-    export_excel_bytes,
-    export_json_bytes,
-    export_zip_bundle_bytes,
-)
-from ponki_worker.benchmark.runner import BenchmarkRunner
-from ponki_worker.benchmark.timer import BenchmarkTimer, Deadline
 from ponki_worker.integrations.moodle.errors import MoodleError
 from ponki_worker.integrations.moodle.ipc import MoodleIpcClient, MoodleIpcServer
 from ponki_worker.integrations.moodle.mcp_server import (
@@ -52,6 +44,14 @@ from ponki_worker.providers.codex import build_codex_mcp_args
 from ponki_worker.providers.ollama import OllamaProvider
 from ponki_worker.providers.openai import OpenAIProvider
 from ponki_worker.providers.opencode import OpenCodeProvider, build_opencode_mcp_config
+from ponki_worker.quizzes.exporter import (
+    export_csv_bytes,
+    export_excel_bytes,
+    export_json_bytes,
+    export_zip_bundle_bytes,
+)
+from ponki_worker.quizzes.runner import QuizRunner
+from ponki_worker.quizzes.timer import Deadline, QuizTimer
 from ponki_worker.storage.outbox import OutboxStore
 
 
@@ -220,7 +220,7 @@ class FakeProvider:
 
     async def solve(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         images: dict[str, tuple[bytes, str]] | None = None,
         timeout_seconds: float | None = None,
@@ -271,13 +271,13 @@ def test_deadline_and_timer_modes():
     assert not dl.expired()
     assert dl.remaining_ms() > 0
 
-    cfg = BenchmarkExecutionConfig(
+    cfg = QuizExecutionConfig(
         question_timeout_ms=10_000,
         exam_timeout_ms=60_000,
         submission_reserve_ms=500,
         response_mode=ResponseMode.ADAPTIVE,
     )
-    timer = BenchmarkTimer(cfg)
+    timer = QuizTimer(cfg)
     # Respects smaller Moodle remaining timer minus submission reserve
     assert timer.effective_budget_ms(moodle_remaining_ms=3000) <= 2500
     assert timer.effective_budget_ms(moodle_remaining_ms=400) == 0
@@ -295,18 +295,18 @@ async def test_direct_deferred_evaluation_then_independent_grade_sync(tmp_path):
     async def notify_cb(kind: str, payload: dict[str, Any]) -> None:
         notifications.append((kind, payload))
 
-    runner = BenchmarkRunner(
+    runner = QuizRunner(
         config_dir=tmp_path / "cfg",
         data_dir=tmp_path / "data",
         sync_fn=sync_cb,
         notify_fn=notify_cb,
     )
     provider = FakeProvider()
-    payload = BenchmarkJobPayload(
+    payload = QuizJobPayload(
         target="moodle-lab",
         quiz_id="42",
-        mode=BenchmarkMode.DIRECT,
-        engine=BenchmarkEngine.REST,
+        mode=QuizMode.DIRECT,
+        engine=QuizEngine.REST,
         provider=AIProviderName.OPENAI,
         model="gpt-4o-mini",
     )
@@ -339,8 +339,8 @@ async def test_direct_deferred_evaluation_then_independent_grade_sync(tmp_path):
     from uuid import UUID
 
     sync_res = await runner.sync_deferred_grades(
-        BenchmarkSyncGradesPayload(
-            benchmark_run_id=UUID(run_id),
+        QuizSyncGradesPayload(
+            quiz_run_id=UUID(run_id),
             target="moodle-lab",
             quiz_id="42",
         ),
@@ -370,7 +370,7 @@ async def test_direct_deferred_evaluation_then_independent_grade_sync(tmp_path):
     with zipfile.ZipFile(io.BytesIO(zip_raw)) as zf:
         names = set(zf.namelist())
         assert {
-            "data/benchmark.json",
+            "data/quiz.json",
             "data/results.csv",
             "data/results.xlsx",
             "manifest.json",
@@ -414,14 +414,14 @@ async def test_mcp_mode_unix_ipc_multimodal_and_early_results_blocked(tmp_path):
         await ipc_srv.close()
         await svc.close()
 
-    # Full MCP mode run via BenchmarkRunner
-    runner = BenchmarkRunner(config_dir=tmp_path / "cfg2", data_dir=tmp_path / "data2")
+    # Full MCP mode run via QuizRunner
+    runner = QuizRunner(config_dir=tmp_path / "cfg2", data_dir=tmp_path / "data2")
     res = await runner.execute(
-        BenchmarkJobPayload(
+        QuizJobPayload(
             target="moodle-lab",
             quiz_id="42",
-            mode=BenchmarkMode.MCP,
-            engine=BenchmarkEngine.REST,
+            mode=QuizMode.MCP,
+            engine=QuizEngine.REST,
             provider=AIProviderName.OPENCODE,
             model="gpt-4o-mini",
         ),
@@ -441,16 +441,16 @@ async def test_timeouts_late_answers_invalid_answers_and_concurrent_isolation(tm
     # Timeout triggers provider.cancel() and skips without guessing
     lab_to = MockMoodleLabServer(grades_published=False)
     slow_provider = FakeProvider(delay_s=0.6)
-    runner = BenchmarkRunner(config_dir=tmp_path / "cfg_to", data_dir=tmp_path / "data_to")
+    runner = QuizRunner(config_dir=tmp_path / "cfg_to", data_dir=tmp_path / "data_to")
     res = await runner.execute(
-        BenchmarkJobPayload(
+        QuizJobPayload(
             target="moodle-lab",
             quiz_id="42",
-            mode=BenchmarkMode.DIRECT,
-            engine=BenchmarkEngine.REST,
+            mode=QuizMode.DIRECT,
+            engine=QuizEngine.REST,
             provider=AIProviderName.OPENAI,
             model="gpt-4o-mini",
-            execution=BenchmarkExecutionConfig(
+            execution=QuizExecutionConfig(
                 question_timeout_ms=250,
                 exam_timeout_ms=5000,
                 submission_reserve_ms=100,
@@ -470,13 +470,13 @@ async def test_timeouts_late_answers_invalid_answers_and_concurrent_isolation(tm
 
     # Invalid JSON recorded as invalid (never randomly guessed)
     lab_bad = MockMoodleLabServer(grades_published=False)
-    runner_bad = BenchmarkRunner(config_dir=tmp_path / "cfg_bad", data_dir=tmp_path / "data_bad")
+    runner_bad = QuizRunner(config_dir=tmp_path / "cfg_bad", data_dir=tmp_path / "data_bad")
     await runner_bad.execute(
-        BenchmarkJobPayload(
+        QuizJobPayload(
             target="moodle-lab",
             quiz_id="42",
-            mode=BenchmarkMode.DIRECT,
-            engine=BenchmarkEngine.REST,
+            mode=QuizMode.DIRECT,
+            engine=QuizEngine.REST,
             provider=AIProviderName.OPENAI,
             model="gpt-4o-mini",
         ),
@@ -494,12 +494,10 @@ async def test_timeouts_late_answers_invalid_answers_and_concurrent_isolation(tm
     # Two concurrent executions remain strictly isolated
     lab_a = MockMoodleLabServer(grades_published=True)
     lab_b = MockMoodleLabServer(grades_published=False)
-    runner_c = BenchmarkRunner(config_dir=tmp_path / "cfg_c", data_dir=tmp_path / "data_c")
+    runner_c = QuizRunner(config_dir=tmp_path / "cfg_c", data_dir=tmp_path / "data_c")
     ra, rb = await asyncio.gather(
         runner_c.execute(
-            BenchmarkJobPayload(
-                target="moodle-lab", quiz_id="42", engine=BenchmarkEngine.REST, model="m-a"
-            ),
+            QuizJobPayload(target="moodle-lab", quiz_id="42", engine=QuizEngine.REST, model="m-a"),
             transport_override=MoodleRestTransport(
                 target, transport=httpx.MockTransport(lab_a.handler)
             ),
@@ -507,9 +505,7 @@ async def test_timeouts_late_answers_invalid_answers_and_concurrent_isolation(tm
             target_override=target,
         ),
         runner_c.execute(
-            BenchmarkJobPayload(
-                target="moodle-lab", quiz_id="42", engine=BenchmarkEngine.REST, model="m-b"
-            ),
+            QuizJobPayload(target="moodle-lab", quiz_id="42", engine=QuizEngine.REST, model="m-b"),
             transport_override=MoodleRestTransport(
                 target, transport=httpx.MockTransport(lab_b.handler)
             ),
@@ -551,7 +547,7 @@ async def test_outbox_crash_recovery_and_providers(tmp_path):
     # OpenAI, Ollama, OpenCode & Codex provider adapters
     from ponki_worker.agents.base import AgentPaths
 
-    q = BenchmarkQuestionRecord(
+    q = QuizQuestionRecord(
         question_id="q1",
         question_key="qk_12345678",
         question_index=0,
@@ -598,7 +594,7 @@ async def test_outbox_crash_recovery_and_providers(tmp_path):
     await ol.close()
 
     oc_cfg = build_opencode_mcp_config(model="p/m", ipc_socket=tmp_path / "s.sock", ipc_token="tok")
-    assert "moodle-benchmark" in oc_cfg["mcp"]
+    assert "moodle-quiz" in oc_cfg["mcp"]
     oc = OpenCodeProvider(
         AgentPaths(tmp_path / "cfg", tmp_path / "data"),
         model="p/gpt-4o",
@@ -622,7 +618,7 @@ async def test_outbox_crash_recovery_and_providers(tmp_path):
     await oc.close()
 
     cx_args = build_codex_mcp_args(ipc_socket=tmp_path / "s.sock", ipc_token="tok")
-    assert any("mcp_servers.moodle_benchmark.command" in a for a in cx_args)
+    assert any("mcp_servers.moodle_quiz.command" in a for a in cx_args)
 
 
 async def test_moodle_url_resume_attempt_session_reuse_and_ssrf_redirect_blocking(tmp_path):
@@ -645,16 +641,16 @@ async def test_moodle_url_resume_attempt_session_reuse_and_ssrf_redirect_blockin
 
     # 2. Executing with moodle_attempt_id (from attempt.php URL) resumes existing attempt
     #    without calling startattempt.php!
-    runner = BenchmarkRunner(config_dir=tmp_path / "cfg_url", data_dir=tmp_path / "data_url")
+    runner = QuizRunner(config_dir=tmp_path / "cfg_url", data_dir=tmp_path / "data_url")
     res = await runner.execute(
-        BenchmarkJobPayload(
+        QuizJobPayload(
             target="moodle-lab",
             quiz_id="42",
             source_url="https://lab.example.edu/mod/quiz/attempt.php?attempt=77&cmid=42&page=1",
             moodle_attempt_id="77",
             start_page=1,
-            mode=BenchmarkMode.DIRECT,
-            engine=BenchmarkEngine.REST,
+            mode=QuizMode.DIRECT,
+            engine=QuizEngine.REST,
             provider=AIProviderName.OPENAI,
             model="gpt-4o-mini",
         ),
@@ -675,7 +671,7 @@ async def test_connection_manager_auth_modes_sso_2fa_quiz_password_and_secret_sa
 
     from pydantic import SecretStr
 
-    from ponki_contracts.benchmarks import MoodleAuthMode, MoodleConnectionStatus
+    from ponki_contracts.quizzes import MoodleAuthMode, MoodleConnectionStatus
     from ponki_worker.integrations.moodle.auth import detect_auth_challenge
     from ponki_worker.integrations.moodle.connections import MoodleConnectionManager
     from ponki_worker.integrations.moodle.errors import (
@@ -1013,7 +1009,7 @@ def _make_eight_scenario_pages() -> list[str]:
 
 
 class _MultiPageMockMoodle:
-    """Configurable multi-page Moodle lab for 8-scenario & Direct-vs-MCP benchmarks."""
+    """Configurable multi-page Moodle lab for 8-scenario & Direct-vs-MCP quizzes."""
 
     def __init__(self, pages: list[str], *, grades_published: bool = True) -> None:
         self.pages = pages
@@ -1165,20 +1161,20 @@ async def test_direct_mode_all_8_scenarios_granular_metrics_and_ram_cache(tmp_pa
         await asyncio.sleep(0.025)
         synced_batches.append(payload)
 
-    runner = BenchmarkRunner(
+    runner = QuizRunner(
         config_dir=tmp_path / "cfg_8",
         data_dir=tmp_path / "data_8",
         sync_fn=slow_sync_cb,
     )
     provider = _ScenarioProvider(trigger_failures=True)
-    payload = BenchmarkJobPayload(
+    payload = QuizJobPayload(
         target="moodle-lab",
         quiz_id="888",
-        mode=BenchmarkMode.DIRECT,
-        engine=BenchmarkEngine.REST,
+        mode=QuizMode.DIRECT,
+        engine=QuizEngine.REST,
         provider=AIProviderName.OPENAI,
         model="gpt-4o-mini",
-        execution=BenchmarkExecutionConfig(
+        execution=QuizExecutionConfig(
             question_timeout_ms=300,
             exam_timeout_ms=30_000,
             timeout_policy=TimeoutPolicy.SKIP,
@@ -1273,14 +1269,14 @@ async def test_direct_vs_mcp_identical_quiz_comparison_and_error_recovery(tmp_pa
 
     # 1. Direct Mode run
     lab_direct = _MultiPageMockMoodle(pages, grades_published=True)
-    runner_direct = BenchmarkRunner(config_dir=tmp_path / "cfg_d", data_dir=tmp_path / "data_d")
+    runner_direct = QuizRunner(config_dir=tmp_path / "cfg_d", data_dir=tmp_path / "data_d")
     t0_d = asyncio.get_running_loop().time()
     res_d = await runner_direct.execute(
-        BenchmarkJobPayload(
+        QuizJobPayload(
             target="moodle-lab",
             quiz_id="888",
-            mode=BenchmarkMode.DIRECT,
-            engine=BenchmarkEngine.REST,
+            mode=QuizMode.DIRECT,
+            engine=QuizEngine.REST,
             provider=AIProviderName.OPENAI,
             model="gpt-4o-mini",
         ),
@@ -1295,14 +1291,14 @@ async def test_direct_vs_mcp_identical_quiz_comparison_and_error_recovery(tmp_pa
 
     # 2. MCP Mode run (identical quiz, identical provider, identical images)
     lab_mcp = _MultiPageMockMoodle(pages, grades_published=True)
-    runner_mcp = BenchmarkRunner(config_dir=tmp_path / "cfg_m", data_dir=tmp_path / "data_m")
+    runner_mcp = QuizRunner(config_dir=tmp_path / "cfg_m", data_dir=tmp_path / "data_m")
     t0_m = asyncio.get_running_loop().time()
     res_m = await runner_mcp.execute(
-        BenchmarkJobPayload(
+        QuizJobPayload(
             target="moodle-lab",
             quiz_id="888",
-            mode=BenchmarkMode.MCP,
-            engine=BenchmarkEngine.REST,
+            mode=QuizMode.MCP,
+            engine=QuizEngine.REST,
             provider=AIProviderName.OPENAI,
             model="gpt-4o-mini",
         ),

@@ -1,4 +1,4 @@
-"""Tests for Telegram benchmark integration: commands, NL, inline buttons, exports & CLI."""
+"""Tests for Telegram quiz integration: commands, NL, inline buttons, exports & CLI."""
 
 import json
 import re
@@ -10,40 +10,40 @@ import httpx
 from pydantic import SecretStr
 from typer.testing import CliRunner
 
-from ponki_contracts.benchmarks import (
+from ponki_contracts.quizzes import (
     AIProviderName,
-    BenchmarkCompareResponse,
-    BenchmarkComparisonRow,
-    BenchmarkCreateRequest,
-    BenchmarkEngine,
-    BenchmarkExecutionConfig,
-    BenchmarkMetricsSummary,
-    BenchmarkMode,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultView,
-    BenchmarkResultsResponse,
-    BenchmarkRunView,
-    BenchmarkSyncGradesResponse,
-    BenchmarkTargetView,
-    BenchmarkUserDefaults,
     EvaluationStatus,
     ExecutionStatus,
     MoodleAuthMode,
     MoodleConnectionStatus,
     QuestionStatus,
     QuestionType,
+    QuizCompareResponse,
+    QuizComparisonRow,
+    QuizCreateRequest,
+    QuizEngine,
+    QuizExecutionConfig,
+    QuizMetricsSummary,
+    QuizMode,
+    QuizQuestionRecord,
+    QuizQuestionResultView,
+    QuizResultsResponse,
+    QuizRunView,
+    QuizSyncGradesResponse,
+    QuizTargetView,
+    QuizUserDefaults,
 )
 from ponki_worker.academic.sync import SnapshotStore
 from ponki_worker.agents.base import AgentOutput
-from ponki_worker.benchmark.telegram_control import (
-    BenchmarkApiBridge,
-    BenchmarkNotificationInbox,
-    BenchmarkTelegramController,
-    parse_natural_benchmark_request,
-)
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.cli import CliState, app
 from ponki_worker.credentials import CredentialStore
+from ponki_worker.quizzes.telegram_control import (
+    QuizApiBridge,
+    QuizNotificationInbox,
+    QuizTelegramController,
+    parse_natural_quiz_request,
+)
 from ponki_worker.telegram import TelegramConfig, TelegramSender
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -55,22 +55,22 @@ def _plain(text: str) -> str:
 
 def _make_run(
     run_id: UUID, *, eval_status: EvaluationStatus = EvaluationStatus.UNAVAILABLE
-) -> BenchmarkRunView:
+) -> QuizRunView:
     now = datetime.now(UTC)
-    return BenchmarkRunView(
+    return QuizRunView(
         id=run_id,
         job_id=uuid4(),
         target_id=uuid4(),
         target_slug="moodle-lab",
         quiz_id="42",
-        mode=BenchmarkMode.MCP,
-        engine=BenchmarkEngine.PERSISTENT_BROWSER,
+        mode=QuizMode.MCP,
+        engine=QuizEngine.PERSISTENT_BROWSER,
         provider="openai",
         model="gpt-4o-mini",
         config={},
         execution_status=ExecutionStatus.COMPLETED,
         evaluation_status=eval_status,
-        metrics=BenchmarkMetricsSummary(
+        metrics=QuizMetricsSummary(
             total_questions=1,
             answered=1,
             graded_questions=0 if eval_status is EvaluationStatus.UNAVAILABLE else 1,
@@ -84,8 +84,8 @@ def _make_run(
 
 
 def test_natural_language_parser():
-    parsed = parse_natural_benchmark_request(
-        "Corre un benchmark del quiz 42 en moodle-lab con openai gpt-4o "
+    parsed = parse_natural_quiz_request(
+        "Corre el cuestionario 42 en moodle-lab con openai gpt-4o "
         "modo mcp timeout 10s examen 300s sin imagenes"
     )
     assert parsed is not None
@@ -99,14 +99,14 @@ def test_natural_language_parser():
     assert parsed["multimodal_enabled"] is False
 
 
-async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notifications(tmp_path):
+async def test_telegram_bot_quiz_commands_callbacks_exports_and_notifications(tmp_path):
     now = datetime.now(UTC)
     run_id = uuid4()
-    runs: dict[UUID, BenchmarkRunView] = {run_id: _make_run(run_id)}
-    created_requests: list[BenchmarkCreateRequest] = []
+    runs: dict[UUID, QuizRunView] = {run_id: _make_run(run_id)}
+    created_requests: list[QuizCreateRequest] = []
     synced_ids: list[UUID] = []
 
-    target_view = BenchmarkTargetView(
+    target_view = QuizTargetView(
         id=uuid4(),
         slug="moodle-lab",
         label="Lab",
@@ -121,30 +121,30 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
     async def list_targets():
         return [target_view]
 
-    async def create_bench(req: BenchmarkCreateRequest):
+    async def create_quiz(req: QuizCreateRequest):
         created_requests.append(req)
         new_id = uuid4()
         view = _make_run(new_id)
         runs[new_id] = view
         return view
 
-    async def list_bench():
+    async def list_quizzes():
         return list(runs.values())
 
-    async def get_bench(rid: UUID):
+    async def get_quiz(rid: UUID):
         return runs[rid]
 
-    async def cancel_bench(rid: UUID, reason: str | None):
+    async def cancel_quiz(rid: UUID, reason: str | None):
         r = runs[rid].model_copy(update={"execution_status": ExecutionStatus.CANCELLED})
         runs[rid] = r
         return r
 
     async def get_results(rid: UUID):
         r = runs[rid]
-        return BenchmarkResultsResponse(
+        return QuizResultsResponse(
             run=r,
             questions=[
-                BenchmarkQuestionRecord(
+                QuizQuestionRecord(
                     question_id="q1",
                     question_key="qk_12345678",
                     question_index=0,
@@ -153,7 +153,7 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
                 )
             ],
             results=[
-                BenchmarkQuestionResultView(
+                QuizQuestionResultView(
                     id=uuid4(),
                     run_id=rid,
                     question_id="q1",
@@ -175,9 +175,9 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
 
     async def compare(quiz_id: str | None):
         r = runs[run_id]
-        return BenchmarkCompareResponse(
+        return QuizCompareResponse(
             items=[
-                BenchmarkComparisonRow(
+                QuizComparisonRow(
                     run_id=r.id,
                     target_slug=r.target_slug,
                     quiz_id=r.quiz_id,
@@ -193,7 +193,7 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
 
     async def sync_grades(rid: UUID):
         synced_ids.append(rid)
-        return BenchmarkSyncGradesResponse(run_id=rid, job_id=uuid4(), status="QUEUED")
+        return QuizSyncGradesResponse(run_id=rid, job_id=uuid4(), status="QUEUED")
 
     sent_calls: list[tuple[str, Any]] = []
     owner_id = 777001
@@ -205,20 +205,20 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
                 "id": "cb-stranger",
                 "from": {"id": 999999, "is_bot": False},
                 "message": {"chat": {"id": 999999, "type": "private"}},
-                "data": "bench:new",
+                "data": "quiz:new",
             },
         },
-        # Owner command: /bench
+        # Owner command: /quiz
         {
             "update_id": 2,
             "message": {
                 "date": int(now.timestamp()),
                 "chat": {"id": owner_id, "type": "private"},
                 "from": {"id": owner_id, "is_bot": False},
-                "text": "/bench",
+                "text": "/quiz",
             },
         },
-        # Owner natural language benchmark creation
+        # Owner natural language quiz creation
         {
             "update_id": 3,
             "message": {
@@ -226,8 +226,7 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
                 "chat": {"id": owner_id, "type": "private"},
                 "from": {"id": owner_id, "is_bot": False},
                 "text": (
-                    "Ejecuta un benchmark del quiz 42 en moodle-lab "
-                    "con openai gpt-4o-mini modo mcp timeout 10s"
+                    "Ejecuta el quiz 42 en moodle-lab con openai gpt-4o-mini modo mcp timeout 10s"
                 ),
             },
         },
@@ -238,7 +237,7 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
                 "id": "cb-csv",
                 "from": {"id": owner_id, "is_bot": False},
                 "message": {"chat": {"id": owner_id, "type": "private"}},
-                "data": f"bench:expc:{str(run_id)[:8]}",
+                "data": f"quiz:expc:{str(run_id)[:8]}",
             },
         },
         # Owner inline callback: sync deferred grades
@@ -248,7 +247,7 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
                 "id": "cb-sync",
                 "from": {"id": owner_id, "is_bot": False},
                 "message": {"chat": {"id": owner_id, "type": "private"}},
-                "data": f"bench:sync:{str(run_id)[:8]}",
+                "data": f"quiz:sync:{str(run_id)[:8]}",
             },
         },
     ]
@@ -268,7 +267,7 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
         sent_calls.append((method, body))
         return httpx.Response(200, json={"ok": True, "result": {}})
 
-    inbox = BenchmarkNotificationInbox(tmp_path / "data")
+    inbox = QuizNotificationInbox(tmp_path / "data")
     # Enqueue independent notifications: execution_finished + evaluation_completed
     inbox.push(
         "execution_finished",
@@ -306,13 +305,13 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
         TelegramConfig(token=SecretStr("123:test-bot-token"), chat_id=owner_id),
         transport=httpx.MockTransport(tg_handler),
     )
-    ctrl = BenchmarkTelegramController(
-        BenchmarkApiBridge(
+    ctrl = QuizTelegramController(
+        QuizApiBridge(
             list_targets=list_targets,
-            create_benchmark=create_bench,
-            list_benchmarks=list_bench,
-            get_benchmark=get_bench,
-            cancel_benchmark=cancel_bench,
+            create_quiz_run=create_quiz,
+            list_quiz_runs=list_quizzes,
+            get_quiz_run=get_quiz,
+            cancel_quiz_run=cancel_quiz,
             get_results=get_results,
             compare=compare,
             sync_grades=sync_grades,
@@ -321,14 +320,14 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
     )
 
     async def unused_ask(prompt: str) -> AgentOutput:
-        raise AssertionError("AI ask must not run for benchmark intents")
+        raise AssertionError("AI ask must not run for quiz intents")
 
     bot = Bot(
         sender,
         BotStore(tmp_path / "data"),
         SnapshotStore(tmp_path / "data"),
         unused_ask,
-        benchmarks=ctrl,
+        quizzes=ctrl,
         now=lambda: now,
     )
     count = await bot.poll_once(wait=1)
@@ -347,11 +346,11 @@ async def test_telegram_bot_benchmark_commands_callbacks_exports_and_notificatio
     assert "cb-sync" in cb_ids
 
     all_texts = "\n".join(str(b.get("text", "")) for m, b in sent_calls if m == "sendMessage")
-    assert "Ejecución de benchmark finalizada" in all_texts
-    assert "Evaluación de benchmark completada" in all_texts
+    assert "Ejecución de cuestionario finalizada" in all_texts
+    assert "Evaluación de cuestionario completada" in all_texts
 
 
-def test_benchmark_cli_targets_and_doctor(tmp_path):
+def test_quiz_cli_targets_and_doctor(tmp_path):
     runner = CliRunner()
     state = CliState(
         api_url="https://api.example.test",
@@ -361,7 +360,7 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
     res_add = runner.invoke(
         app,
         [
-            "benchmark",
+            "quiz",
             "targets",
             "add",
             "--slug",
@@ -376,11 +375,11 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
     )
     assert res_add.exit_code == 0, res_add.output
 
-    res_list = runner.invoke(app, ["benchmark", "targets", "list"], obj=state)
+    res_list = runner.invoke(app, ["quiz", "targets", "list"], obj=state)
     assert res_list.exit_code == 0
     assert "moodle-lab" in res_list.output
 
-    res_doc = runner.invoke(app, ["benchmark", "doctor"], obj=state)
+    res_doc = runner.invoke(app, ["quiz", "doctor"], obj=state)
     assert res_doc.exit_code == 0, res_doc.output
     assert "MCP SDK" in res_doc.output
     assert "Multimodal" in res_doc.output
@@ -389,7 +388,7 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
     res_ok = runner.invoke(
         app,
         [
-            "benchmark",
+            "quiz",
             "resolve",
             "https://lab.example.edu/mod/quiz/attempt.php?attempt=77&cmid=42",
         ],
@@ -401,7 +400,7 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
 
     res_unreg = runner.invoke(
         app,
-        ["benchmark", "resolve", "https://unknown.example.edu/mod/quiz/view.php?id=5"],
+        ["quiz", "resolve", "https://unknown.example.edu/mod/quiz/view.php?id=5"],
         obj=state,
     )
     assert res_unreg.exit_code != 0
@@ -409,7 +408,7 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
     res_set = runner.invoke(
         app,
         [
-            "benchmark",
+            "quiz",
             "defaults",
             "set",
             "--mode",
@@ -424,18 +423,16 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
         obj=state,
     )
     assert res_set.exit_code == 0, res_set.output
-    res_show = runner.invoke(app, ["benchmark", "defaults", "show"], obj=state)
+    res_show = runner.invoke(app, ["quiz", "defaults", "show"], obj=state)
     assert res_show.exit_code == 0
     assert "llama3.2-vision" in res_show.output
 
     # Manage default account & quiz password via `connections` alias
-    res_def = runner.invoke(
-        app, ["benchmark", "connections", "set-default", "moodle-lab"], obj=state
-    )
+    res_def = runner.invoke(app, ["quiz", "connections", "set-default", "moodle-lab"], obj=state)
     assert res_def.exit_code == 0, res_def.output
     res_qpwd = runner.invoke(
         app,
-        ["benchmark", "connections", "quiz-password", "moodle-lab", "42"],
+        ["quiz", "connections", "quiz-password", "moodle-lab", "42"],
         input="secret-quiz-pass\n",
         obj=state,
     )
@@ -446,11 +443,11 @@ def test_benchmark_cli_targets_and_doctor(tmp_path):
 async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered(tmp_path):
     now = datetime.now(UTC)
     run_id = uuid4()
-    runs: dict[UUID, BenchmarkRunView] = {run_id: _make_run(run_id)}
-    created: list[BenchmarkCreateRequest] = []
+    runs: dict[UUID, QuizRunView] = {run_id: _make_run(run_id)}
+    created: list[QuizCreateRequest] = []
     synced: list[UUID] = []
 
-    target_view = BenchmarkTargetView(
+    target_view = QuizTargetView(
         id=uuid4(),
         slug="moodle-lab",
         label="Lab",
@@ -461,25 +458,25 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
         created_at=now,
         updated_at=now,
     )
-    user_defaults = BenchmarkUserDefaults(
+    user_defaults = QuizUserDefaults(
         default_target="moodle-lab",
-        mode=BenchmarkMode.MCP,
-        engine=BenchmarkEngine.REST,
+        mode=QuizMode.MCP,
+        engine=QuizEngine.REST,
         provider=AIProviderName.OLLAMA,
         model="llama3.2-vision",
-        execution=BenchmarkExecutionConfig(question_timeout_ms=25_000, exam_timeout_ms=300_000),
+        execution=QuizExecutionConfig(question_timeout_ms=25_000, exam_timeout_ms=300_000),
     )
 
     async def list_targets():
         return [target_view]
 
-    async def create_bench(req: BenchmarkCreateRequest):
+    async def create_quiz(req: QuizCreateRequest):
         created.append(req)
         new_id = uuid4()
         view = _make_run(new_id).model_copy(
             update={
                 "quiz_id": req.quiz_id or "42",
-                "mode": req.mode or BenchmarkMode.MCP,
+                "mode": req.mode or QuizMode.MCP,
                 "provider": (req.provider or AIProviderName.OLLAMA).value,
                 "model": req.model or "llama3.2-vision",
             }
@@ -487,35 +484,35 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
         runs[new_id] = view
         return view
 
-    async def list_bench():
+    async def list_quizzes():
         return list(runs.values())
 
-    async def get_bench(rid: UUID):
+    async def get_quiz(rid: UUID):
         return runs[rid]
 
-    async def cancel_bench(rid: UUID, reason: str | None):
+    async def cancel_quiz(rid: UUID, reason: str | None):
         return runs[rid]
 
     async def get_results(rid: UUID):
-        return BenchmarkResultsResponse(run=runs[rid])
+        return QuizResultsResponse(run=runs[rid])
 
     async def compare(quiz_id: str | None):
-        return BenchmarkCompareResponse(items=[])
+        return QuizCompareResponse(items=[])
 
     async def sync_grades(rid: UUID):
         synced.append(rid)
-        return BenchmarkSyncGradesResponse(run_id=rid, job_id=uuid4(), status="QUEUED")
+        return QuizSyncGradesResponse(run_id=rid, job_id=uuid4(), status="QUEUED")
 
     async def get_defaults():
         return user_defaults
 
-    ctrl = BenchmarkTelegramController(
-        BenchmarkApiBridge(
+    ctrl = QuizTelegramController(
+        QuizApiBridge(
             list_targets=list_targets,
-            create_benchmark=create_bench,
-            list_benchmarks=list_bench,
-            get_benchmark=get_bench,
-            cancel_benchmark=cancel_bench,
+            create_quiz_run=create_quiz,
+            list_quiz_runs=list_quizzes,
+            get_quiz_run=get_quiz,
+            cancel_quiz_run=cancel_quiz,
             get_results=get_results,
             compare=compare,
             sync_grades=sync_grades,
@@ -523,13 +520,13 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
         )
     )
 
-    # 1. URL ONLY -> auto-detected without saying "benchmark" & inherits user defaults!
+    # 1. URL ONLY -> auto-detected without saying "quiz" & inherits user defaults!
     r1 = await ctrl.try_natural_language("https://lab.example.edu/mod/quiz/view.php?id=42")
     assert r1 is not None
-    assert "Benchmark encolado desde enlace" in r1.text
+    assert "Cuestionario encolado desde enlace" in r1.text
     assert len(created) == 1
     assert created[0].moodle_url == "https://lab.example.edu/mod/quiz/view.php?id=42"
-    assert created[0].mode is BenchmarkMode.MCP
+    assert created[0].mode is QuizMode.MCP
     assert created[0].provider is AIProviderName.OLLAMA
     assert created[0].model == "llama3.2-vision"
     assert created[0].execution is not None
@@ -543,7 +540,7 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
     assert r2 is not None
     assert "Reanudando intento" in r2.text
     assert created[1].moodle_attempt_id == "88"
-    assert created[1].mode is BenchmarkMode.DIRECT
+    assert created[1].mode is QuizMode.DIRECT
     assert created[1].provider is AIProviderName.OPENAI
     assert created[1].model == "gpt-4o"
     assert created[1].execution is not None
@@ -590,13 +587,13 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
     async def list_multi_targets():
         return [target_view, acct_a, acct_b]
 
-    ctrl_multi = BenchmarkTelegramController(
-        BenchmarkApiBridge(
+    ctrl_multi = QuizTelegramController(
+        QuizApiBridge(
             list_targets=list_multi_targets,
-            create_benchmark=create_bench,
-            list_benchmarks=list_bench,
-            get_benchmark=get_bench,
-            cancel_benchmark=cancel_bench,
+            create_quiz_run=create_quiz,
+            list_quiz_runs=list_quizzes,
+            get_quiz_run=get_quiz,
+            cancel_quiz_run=cancel_quiz,
             get_results=get_results,
             compare=compare,
             sync_grades=sync_grades,
@@ -609,13 +606,13 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
     assert r_amb is not None
     assert "cuentas Moodle" in r_amb.text
     assert r_amb.reply_markup is not None
-    cb_msg, cb_reply = await ctrl_multi.handle_callback("bench:sel:acct-a")
+    cb_msg, cb_reply = await ctrl_multi.handle_callback("quiz:sel:acct-a")
     assert "acct-a" in cb_msg
     assert cb_reply is not None
     assert created[-1].target == "acct-a"
 
     # 6. Manual auth notification formatting never leaks secrets and includes action hint
-    from ponki_worker.benchmark.telegram_control import format_manual_auth_notification
+    from ponki_worker.quizzes.telegram_control import format_manual_auth_notification
 
     ma_text, ma_kb = format_manual_auth_notification(
         {
@@ -626,7 +623,7 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
     )
     assert "Intervención manual requerida" in ma_text
     assert "acct-b" in ma_text
-    assert ma_kb["inline_keyboard"][0][0]["callback_data"] == "bench:targets"
+    assert ma_kb["inline_keyboard"][0][0]["callback_data"] == "quiz:targets"
 
     # 7. Spanish multi-line Direct Mode + "Máximo N segundos por pregunta" + Moodle URL
     r_es = await ctrl.try_natural_language(
@@ -636,7 +633,7 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
         "https://lab.example.edu/mod/quiz/view.php?id=42"
     )
     assert r_es is not None
-    assert created[-1].mode is BenchmarkMode.DIRECT
+    assert created[-1].mode is QuizMode.DIRECT
     assert created[-1].provider is AIProviderName.OPENCODE
     assert created[-1].quiz_id == "42"
     assert created[-1].execution is not None

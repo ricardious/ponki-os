@@ -1,4 +1,4 @@
-"""Telegram control plane for Moodle AI Benchmark Engine (integrated into existing Bot).
+"""Telegram control plane for Moodle AI Quiz Engine (integrated into existing Bot).
 
 Does NOT create a separate bot or duplicate messaging logic. Telegram acts strictly as
 control interface: all executions are queued as jobs through FastAPI/PostgreSQL and run
@@ -16,24 +16,6 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from ponki_contracts.benchmarks import (
-    AIProviderName,
-    BenchmarkCompareResponse,
-    BenchmarkCreateRequest,
-    BenchmarkEngine,
-    BenchmarkExecutionConfig,
-    BenchmarkMode,
-    BenchmarkMultimodalConfig,
-    BenchmarkResolveUrlResponse,
-    BenchmarkResultsResponse,
-    BenchmarkRunView,
-    BenchmarkSyncGradesResponse,
-    BenchmarkTargetView,
-    BenchmarkUserDefaults,
-    BenchmarkUserDefaultsUpdateRequest,
-    EvaluationStatus,
-    MultimodalMode,
-)
 from ponki_contracts.moodle_url import (
     MoodleQuizPageKind,
     MoodleUrlError,
@@ -41,14 +23,32 @@ from ponki_contracts.moodle_url import (
     parse_moodle_quiz_url,
     select_target_for_url,
 )
+from ponki_contracts.quizzes import (
+    AIProviderName,
+    EvaluationStatus,
+    MultimodalMode,
+    QuizCompareResponse,
+    QuizCreateRequest,
+    QuizEngine,
+    QuizExecutionConfig,
+    QuizMode,
+    QuizMultimodalConfig,
+    QuizResolveUrlResponse,
+    QuizResultsResponse,
+    QuizRunView,
+    QuizSyncGradesResponse,
+    QuizTargetView,
+    QuizUserDefaults,
+    QuizUserDefaultsUpdateRequest,
+)
 from ponki_worker.academic.session import write_private
-from ponki_worker.benchmark.exporter import export_csv_bytes, export_json_bytes
 from ponki_worker.errors import PonkiError
+from ponki_worker.quizzes.exporter import export_csv_bytes, export_json_bytes
 from ponki_worker.telegram import Fmt, TelegramSender
 
 # Natural language intent trigger (Spanish & English)
-_NL_BENCH_TRIGGER = re.compile(
-    r"\b(benchmark|bench|evalua(?:r|ci[oó]n)\s+(?:ia|modelo|moodle|quiz|cuestionario))\b",
+_NL_QUIZ_TRIGGER = re.compile(
+    r"\b(quiz|quizzes|cuestionario|evalua(?:r|ci[oó]n)\s+(?:ia|modelo|moodle|quiz|cuestionario))\b",
     re.IGNORECASE,
 )
 
@@ -61,10 +61,10 @@ class TelegramReply:
 
 
 @dataclass(slots=True)
-class BenchmarkDraft:
+class QuizDraft:
     target: str | None = None
     quiz_id: str | None = None
-    mode: BenchmarkMode = BenchmarkMode.DIRECT
+    mode: QuizMode = QuizMode.DIRECT
     provider: AIProviderName = AIProviderName.OPENAI
     model: str = "gpt-4o-mini"
     question_timeout_ms: int = 15_000
@@ -73,30 +73,30 @@ class BenchmarkDraft:
 
 
 @dataclass(slots=True)
-class BenchmarkApiBridge:
+class QuizApiBridge:
     """Async callbacks bound to the owner's authorized API client."""
 
-    list_targets: Callable[[], Awaitable[list[BenchmarkTargetView]]]
-    create_benchmark: Callable[[BenchmarkCreateRequest], Awaitable[BenchmarkRunView]]
-    list_benchmarks: Callable[[], Awaitable[list[BenchmarkRunView]]]
-    get_benchmark: Callable[[UUID], Awaitable[BenchmarkRunView]]
-    cancel_benchmark: Callable[[UUID, str | None], Awaitable[BenchmarkRunView]]
-    get_results: Callable[[UUID], Awaitable[BenchmarkResultsResponse]]
-    compare: Callable[[str | None], Awaitable[BenchmarkCompareResponse]]
-    sync_grades: Callable[[UUID], Awaitable[BenchmarkSyncGradesResponse]]
-    get_defaults: Callable[[], Awaitable[BenchmarkUserDefaults]] | None = None
+    list_targets: Callable[[], Awaitable[list[QuizTargetView]]]
+    create_quiz_run: Callable[[QuizCreateRequest], Awaitable[QuizRunView]]
+    list_quiz_runs: Callable[[], Awaitable[list[QuizRunView]]]
+    get_quiz_run: Callable[[UUID], Awaitable[QuizRunView]]
+    cancel_quiz_run: Callable[[UUID, str | None], Awaitable[QuizRunView]]
+    get_results: Callable[[UUID], Awaitable[QuizResultsResponse]]
+    compare: Callable[[str | None], Awaitable[QuizCompareResponse]]
+    sync_grades: Callable[[UUID], Awaitable[QuizSyncGradesResponse]]
+    get_defaults: Callable[[], Awaitable[QuizUserDefaults]] | None = None
     update_defaults: (
-        Callable[[BenchmarkUserDefaultsUpdateRequest], Awaitable[BenchmarkUserDefaults]] | None
+        Callable[[QuizUserDefaultsUpdateRequest], Awaitable[QuizUserDefaults]] | None
     ) = None
-    resolve_url: Callable[[str], Awaitable[BenchmarkResolveUrlResponse]] | None = None
+    resolve_url: Callable[[str], Awaitable[QuizResolveUrlResponse]] | None = None
     poke_worker: Callable[[], None] | None = None
 
 
-class BenchmarkNotificationInbox:
-    """Durable local queue connecting local Worker benchmark events to ``Bot.announce()``."""
+class QuizNotificationInbox:
+    """Durable local queue connecting local Worker quiz events to ``Bot.announce()``."""
 
     def __init__(self, data_dir: Path) -> None:
-        self.directory = data_dir / "benchmarks" / "notifications"
+        self.directory = data_dir / "quizzes" / "notifications"
 
     def push(self, kind: str, payload: dict[str, Any]) -> Path:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -127,17 +127,17 @@ def run_inline_keyboard(
 ) -> dict[str, Any]:
     short = run_id[:8]
     row1 = [
-        {"text": "🔄 Estado", "callback_data": f"bench:st:{short}"},
-        {"text": "📊 Resultados", "callback_data": f"bench:res:{short}"},
+        {"text": "🔄 Estado", "callback_data": f"quiz:st:{short}"},
+        {"text": "📊 Resultados", "callback_data": f"quiz:res:{short}"},
     ]
     if include_cancel:
-        row1.append({"text": "🛑 Cancelar", "callback_data": f"bench:cx:{short}"})
+        row1.append({"text": "🛑 Cancelar", "callback_data": f"quiz:cx:{short}"})
     row2 = [
-        {"text": "📥 JSON", "callback_data": f"bench:expj:{short}"},
-        {"text": "📥 CSV", "callback_data": f"bench:expc:{short}"},
+        {"text": "📥 JSON", "callback_data": f"quiz:expj:{short}"},
+        {"text": "📥 CSV", "callback_data": f"quiz:expc:{short}"},
     ]
     if include_sync:
-        row2.append({"text": "🎓 Sync notas", "callback_data": f"bench:sync:{short}"})
+        row2.append({"text": "🎓 Sync notas", "callback_data": f"quiz:sync:{short}"})
     return {"inline_keyboard": [row1, row2]}
 
 
@@ -145,7 +145,7 @@ def format_progress_notification(payload: dict[str, Any], *, html: bool = True) 
     fmt = Fmt(html=html)
     run_id = str(payload.get("run_id") or "")[:8]
     return (
-        f"⏱️ {fmt.b('Progreso de benchmark')} {fmt.code(run_id)}\n"
+        f"⏱️ {fmt.b('Progreso de cuestionario')} {fmt.code(run_id)}\n"
         f"• Quiz: {fmt.esc(payload.get('quiz_id', '—'))} · "
         f"Modelo: {fmt.code(payload.get('model', '—'))}\n"
         f"• Pregunta actual: {fmt.b(payload.get('current_question', 0))} · "
@@ -174,7 +174,7 @@ def format_execution_finished_notification(
         else f"Estado de evaluación: {eval_st}."
     )
     text = (
-        f"🏁 {fmt.b('Ejecución de benchmark finalizada')} {fmt.code(run_id[:8])}\n"
+        f"🏁 {fmt.b('Ejecución de cuestionario finalizada')} {fmt.code(run_id[:8])}\n"
         f"• Target: {fmt.code(payload.get('target', '—'))} · "
         f"Quiz: {fmt.code(payload.get('quiz_id', '—'))}\n"
         f"• Modo: {fmt.b(payload.get('mode', '—'))} · "
@@ -203,7 +203,7 @@ def format_evaluation_completed_notification(
         else "—"
     )
     text = (
-        f"🎓 {fmt.b('Evaluación de benchmark completada')} {fmt.code(run_id[:8])}\n"
+        f"🎓 {fmt.b('Evaluación de cuestionario completada')} {fmt.code(run_id[:8])}\n"
         f"• Target: {fmt.code(payload.get('target', '—'))} · "
         f"Quiz: {fmt.code(payload.get('quiz_id', '—'))}\n"
         f"• Modelo: {fmt.code(payload.get('provider', '—'))} / "
@@ -225,9 +225,9 @@ def format_manual_auth_notification(
     detail = str(payload.get("detail") or "Se requiere intervención manual (SSO / 2FA / sesión).")
     quiz_id = payload.get("quiz_id")
     hint = (
-        f"Guarda la contraseña local con: ponki benchmark targets quiz-password {target} {quiz_id}"
+        f"Guarda la contraseña local con: ponki quiz targets quiz-password {target} {quiz_id}"
         if quiz_id
-        else f"Autentica en tu PC local con: ponki benchmark targets login {target}"
+        else f"Autentica en tu PC local con: ponki quiz targets login {target}"
     )
     text = (
         f"🔐 {fmt.b('Intervención manual requerida en Moodle')}\n"
@@ -237,9 +237,7 @@ def format_manual_auth_notification(
         f"{fmt.i('Nunca envíes contraseñas, cookies ni códigos 2FA por Telegram.')}"
     )
     kb = {
-        "inline_keyboard": [
-            [{"text": "🔌 Ver conexiones Moodle", "callback_data": "bench:targets"}]
-        ]
+        "inline_keyboard": [[{"text": "🔌 Ver conexiones Moodle", "callback_data": "quiz:targets"}]]
     }
     return text, kb
 
@@ -350,8 +348,8 @@ def _extract_nl_options(text: str) -> dict[str, Any]:
     }
 
 
-def parse_natural_benchmark_request(text: str) -> dict[str, Any] | None:
-    """Parse Moodle URLs and natural-language Spanish/English benchmark control requests."""
+def parse_natural_quiz_request(text: str) -> dict[str, Any] | None:
+    """Parse Moodle URLs and natural-language Spanish/English quiz control requests."""
     urls = extract_moodle_urls(text)
     if urls:
         first_url = urls[0]
@@ -366,7 +364,7 @@ def parse_natural_benchmark_request(text: str) -> dict[str, Any] | None:
             **opts,
         }
 
-    if not _NL_BENCH_TRIGGER.search(text):
+    if not _NL_QUIZ_TRIGGER.search(text):
         return None
     low = text.casefold()
 
@@ -416,16 +414,16 @@ def parse_natural_benchmark_request(text: str) -> dict[str, Any] | None:
 
 
 @dataclass
-class BenchmarkTelegramController:
-    """Integrates benchmark commands, natural language, inline buttons & exports into ``Bot``."""
+class QuizTelegramController:
+    """Integrates quiz commands, natural language, inline buttons & exports into ``Bot``."""
 
-    api: BenchmarkApiBridge
-    inbox: BenchmarkNotificationInbox | None = None
-    _draft: BenchmarkDraft = field(default_factory=BenchmarkDraft)
+    api: QuizApiBridge
+    inbox: QuizNotificationInbox | None = None
+    _draft: QuizDraft = field(default_factory=QuizDraft)
     _known_runs: dict[str, UUID] = field(default_factory=dict)
     _pending_url_choice: dict[str, Any] | None = None
 
-    def _remember_run(self, run: BenchmarkRunView) -> str:
+    def _remember_run(self, run: QuizRunView) -> str:
         short = str(run.id)[:8]
         self._known_runs[short] = run.id
         self._known_runs[str(run.id)] = run.id
@@ -440,7 +438,7 @@ class BenchmarkTelegramController:
                 return UUID(cleaned)
             except ValueError:
                 pass
-        runs = await self.api.list_benchmarks()
+        runs = await self.api.list_quiz_runs()
         for r in runs:
             short = self._remember_run(r)
             if ref and (short == ref.strip().lower() or str(r.id).startswith(ref.strip().lower())):
@@ -486,7 +484,7 @@ class BenchmarkTelegramController:
             opts = _extract_nl_options(rest)
             return await self._create_from_url(
                 moodle_url=parts[1],
-                mode=BenchmarkMode(opts["mode"]) if opts["mode"] else None,
+                mode=QuizMode(opts["mode"]) if opts["mode"] else None,
                 provider=AIProviderName(opts["provider"]) if opts["provider"] else None,
                 model=opts["model"],
                 q_timeout_ms=opts["question_timeout_ms"],
@@ -520,19 +518,19 @@ class BenchmarkTelegramController:
         return TelegramReply(
             text=(
                 f"Subcomando desconocido {fmt.code(sub)}. "
-                f"Usa {fmt.code('/bench')} para ver opciones."
+                f"Usa {fmt.code('/quiz')} para ver opciones."
             )
         )
 
     async def try_natural_language(self, text: str, *, html: bool = True) -> TelegramReply | None:
-        parsed = parse_natural_benchmark_request(text)
+        parsed = parse_natural_quiz_request(text)
         if parsed is None:
             return None
         intent = parsed["intent"]
         if intent == "create_url":
             return await self._create_from_url(
                 moodle_url=str(parsed["moodle_url"]),
-                mode=BenchmarkMode(parsed["mode"]) if parsed.get("mode") else None,
+                mode=QuizMode(parsed["mode"]) if parsed.get("mode") else None,
                 provider=AIProviderName(parsed["provider"]) if parsed.get("provider") else None,
                 model=parsed.get("model"),
                 q_timeout_ms=parsed.get("question_timeout_ms"),
@@ -560,7 +558,7 @@ class BenchmarkTelegramController:
             return await self._create_from_params(
                 target_slug=parsed.get("target"),
                 quiz_id=parsed.get("quiz_id"),
-                mode=BenchmarkMode(parsed["mode"]),
+                mode=QuizMode(parsed["mode"]),
                 provider=AIProviderName(parsed["provider"]),
                 model=str(parsed["model"]),
                 q_timeout_ms=int(parsed["question_timeout_ms"]),
@@ -573,9 +571,9 @@ class BenchmarkTelegramController:
     async def handle_callback(
         self, data: str, *, html: bool = True
     ) -> tuple[str, TelegramReply | None]:
-        """Handle inline keyboard callback data starting with ``bench:``."""
+        """Handle inline keyboard callback data starting with ``quiz:``."""
         parts = data.split(":")
-        if len(parts) < 2 or parts[0] != "bench":
+        if len(parts) < 2 or parts[0] != "quiz":
             return "Acción no reconocida", None
         action = parts[1]
         arg = parts[2] if len(parts) > 2 else ""
@@ -609,7 +607,7 @@ class BenchmarkTelegramController:
             self._draft.target = arg
             return f"Target: {arg}", self._wizard_mode(html=html)
         if action == "m" and arg in ("direct", "mcp", "browser"):
-            self._draft.mode = BenchmarkMode(arg)
+            self._draft.mode = QuizMode(arg)
             return f"Modo: {arg}", self._wizard_provider(html=html)
         if action == "p" and arg in ("openai", "ollama", "opencode", "codex"):
             self._draft.provider = AIProviderName(arg)
@@ -633,7 +631,7 @@ class BenchmarkTelegramController:
                 multimodal_enabled=self._draft.multimodal_enabled,
                 html=html,
             )
-            return "Benchmark encolado", reply
+            return "Cuestionario encolado", reply
         if action == "st":
             return "Estado actualizado", await self._cmd_status(arg or None, html=html)
         if action == "cx":
@@ -653,21 +651,21 @@ class BenchmarkTelegramController:
     async def _menu(self, *, html: bool) -> TelegramReply:
         fmt = Fmt(html=html)
         cmd_create = fmt.code(
-            "/bench crear <url | target quiz_id> [direct|mcp|browser] [proveedor] [modelo]"
+            "/quiz crear <url | target quiz_id> [direct|mcp|browser] [proveedor] [modelo]"
         )
-        cmd_defaults = fmt.code("/bench defaults [modo proveedor modelo timeout_s]")
-        cmd_results = fmt.code("/bench resultados <id>")
-        cmd_compare = fmt.code("/bench comparar [quiz_id]")
-        cmd_export = fmt.code("/bench exportar <id> json|csv")
-        cmd_grade = fmt.code("/bench calificar <id>")
+        cmd_defaults = fmt.code("/quiz defaults [modo proveedor modelo timeout_s]")
+        cmd_results = fmt.code("/quiz resultados <id>")
+        cmd_compare = fmt.code("/quiz comparar [quiz_id]")
+        cmd_export = fmt.code("/quiz exportar <id> json|csv")
+        cmd_grade = fmt.code("/quiz calificar <id>")
         text = "\n\n".join(
             [
-                f"🧪 {fmt.b('Moodle AI Benchmark Engine')}\n"
-                "Controla benchmarks desde Telegram. Toda ejecución corre en el Worker local.",
+                f"🧪 {fmt.b('Moodle AI Quiz Engine')}\n"
+                "Controla cuestionarios desde Telegram. Toda ejecución corre en el Worker local.",
                 f"{fmt.b('Comandos')}\n"
                 f"• {cmd_create}\n"
                 f"• {cmd_defaults}\n"
-                f"• {fmt.code('/bench estado [id]')} · {fmt.code('/bench cancelar <id>')}\n"
+                f"• {fmt.code('/quiz estado [id]')} · {fmt.code('/quiz cancelar <id>')}\n"
                 f"• {cmd_results} · {cmd_compare}\n"
                 f"• {cmd_export} · {cmd_grade}",
                 fmt.i(
@@ -679,11 +677,11 @@ class BenchmarkTelegramController:
         kb = {
             "inline_keyboard": [
                 [
-                    {"text": "+ Nuevo benchmark", "callback_data": "bench:new"},
-                    {"text": "📋 Estado", "callback_data": "bench:st:"},
+                    {"text": "+ Nuevo cuestionario", "callback_data": "quiz:new"},
+                    {"text": "📋 Estado", "callback_data": "quiz:st:"},
                 ],
                 [
-                    {"text": "📊 Comparar modelos", "callback_data": "bench:cmp"},
+                    {"text": "📊 Comparar modelos", "callback_data": "quiz:cmp"},
                 ],
             ]
         }
@@ -696,7 +694,7 @@ class BenchmarkTelegramController:
             return TelegramReply(
                 text=(
                     "No hay instancias Moodle autorizadas registradas. "
-                    f"Usa {fmt.code('ponki benchmark targets add')}."
+                    f"Usa {fmt.code('ponki quiz targets add')}."
                 )
             )
         lines = [f"🎯 {fmt.b('Conexiones Moodle autorizadas')}"]
@@ -718,11 +716,11 @@ class BenchmarkTelegramController:
             return TelegramReply(
                 text=(
                     "No hay targets Moodle autorizados activos. "
-                    f"Registra uno con {fmt.code('ponki benchmark targets add')}."
+                    f"Registra uno con {fmt.code('ponki quiz targets add')}."
                 )
             )
         rows = [
-            [{"text": f"🎯 {t.slug} ({t.label[:24]})", "callback_data": f"bench:t:{t.slug}"}]
+            [{"text": f"🎯 {t.slug} ({t.label[:24]})", "callback_data": f"quiz:t:{t.slug}"}]
             for t in targets[:8]
         ]
         return TelegramReply(
@@ -740,9 +738,9 @@ class BenchmarkTelegramController:
             reply_markup={
                 "inline_keyboard": [
                     [
-                        {"text": "⚡ Direct", "callback_data": "bench:m:direct"},
-                        {"text": "🔌 MCP", "callback_data": "bench:m:mcp"},
-                        {"text": "🌐 Browser", "callback_data": "bench:m:browser"},
+                        {"text": "⚡ Direct", "callback_data": "quiz:m:direct"},
+                        {"text": "🔌 MCP", "callback_data": "quiz:m:mcp"},
+                        {"text": "🌐 Browser", "callback_data": "quiz:m:browser"},
                     ]
                 ]
             },
@@ -757,12 +755,12 @@ class BenchmarkTelegramController:
             reply_markup={
                 "inline_keyboard": [
                     [
-                        {"text": "OpenAI", "callback_data": "bench:p:openai"},
-                        {"text": "Ollama", "callback_data": "bench:p:ollama"},
+                        {"text": "OpenAI", "callback_data": "quiz:p:openai"},
+                        {"text": "Ollama", "callback_data": "quiz:p:ollama"},
                     ],
                     [
-                        {"text": "OpenCode", "callback_data": "bench:p:opencode"},
-                        {"text": "Codex", "callback_data": "bench:p:codex"},
+                        {"text": "OpenCode", "callback_data": "quiz:p:opencode"},
+                        {"text": "Codex", "callback_data": "quiz:p:codex"},
                     ],
                 ]
             },
@@ -786,16 +784,16 @@ class BenchmarkTelegramController:
             reply_markup={
                 "inline_keyboard": [
                     [
-                        {"text": "⏱ 5s", "callback_data": "bench:to:5"},
-                        {"text": "⏱ 15s", "callback_data": "bench:to:15"},
-                        {"text": "⏱ 30s", "callback_data": "bench:to:30"},
-                        {"text": "⏱ 60s", "callback_data": "bench:to:60"},
+                        {"text": "⏱ 5s", "callback_data": "quiz:to:5"},
+                        {"text": "⏱ 15s", "callback_data": "quiz:to:15"},
+                        {"text": "⏱ 30s", "callback_data": "quiz:to:30"},
+                        {"text": "⏱ 60s", "callback_data": "quiz:to:60"},
                     ],
                     [
-                        {"text": "🖼 Multimodal ON", "callback_data": "bench:mm:on"},
-                        {"text": "📝 Solo texto", "callback_data": "bench:mm:off"},
+                        {"text": "🖼 Multimodal ON", "callback_data": "quiz:mm:on"},
+                        {"text": "📝 Solo texto", "callback_data": "quiz:mm:off"},
                     ],
-                    [{"text": "🚀 Iniciar benchmark", "callback_data": "bench:go"}],
+                    [{"text": "🚀 Iniciar cuestionario", "callback_data": "quiz:go"}],
                 ]
             },
         )
@@ -806,7 +804,7 @@ class BenchmarkTelegramController:
             opts = _extract_nl_options(" ".join(args[1:]))
             return await self._create_from_url(
                 moodle_url=args[0],
-                mode=BenchmarkMode(opts["mode"]) if opts["mode"] else None,
+                mode=QuizMode(opts["mode"]) if opts["mode"] else None,
                 provider=AIProviderName(opts["provider"]) if opts["provider"] else None,
                 model=opts["model"],
                 q_timeout_ms=opts["question_timeout_ms"],
@@ -816,13 +814,13 @@ class BenchmarkTelegramController:
             )
         if len(args) < 2:
             usage = fmt.code(
-                "/bench crear <url | target quiz_id> [direct|mcp|browser] "
+                "/quiz crear <url | target quiz_id> [direct|mcp|browser] "
                 "[proveedor] [modelo] [q_timeout_s] [exam_timeout_s]"
             )
             return TelegramReply(text=f"Uso: {usage}")
         target_slug = args[0].lower()
         quiz_id = args[1]
-        mode = BenchmarkMode(args[2].lower()) if len(args) > 2 else BenchmarkMode.DIRECT
+        mode = QuizMode(args[2].lower()) if len(args) > 2 else QuizMode.DIRECT
         provider = AIProviderName(args[3].lower()) if len(args) > 3 else AIProviderName.OPENAI
         model = args[4] if len(args) > 4 else "gpt-4o-mini"
         q_timeout_ms = int(args[5]) * 1000 if len(args) > 5 and args[5].isdigit() else 15_000
@@ -840,10 +838,10 @@ class BenchmarkTelegramController:
             html=html,
         )
 
-    async def _load_defaults(self) -> BenchmarkUserDefaults:
+    async def _load_defaults(self) -> QuizUserDefaults:
         if self.api.get_defaults is not None:
             return await self.api.get_defaults()
-        return BenchmarkUserDefaults()
+        return QuizUserDefaults()
 
     async def _cmd_defaults(self, args: list[str], *, html: bool) -> TelegramReply:
         fmt = Fmt(html=html)
@@ -852,7 +850,7 @@ class BenchmarkTelegramController:
             mm = "ON" if defaults.multimodal.enabled else "OFF"
             return TelegramReply(
                 text=(
-                    f"⚙️ {fmt.b('Configuración predeterminada de benchmarks')}\n"
+                    f"⚙️ {fmt.b('Configuración predeterminada de cuestionarios')}\n"
                     f"• Modo: {fmt.b(defaults.mode.value)} · "
                     f"Motor: {fmt.code(defaults.engine.value)}\n"
                     f"• Proveedor: {fmt.code(defaults.provider.value)} / "
@@ -861,9 +859,7 @@ class BenchmarkTelegramController:
                     f"{fmt.b(f'{defaults.execution.question_timeout_ms // 1000}s')} · "
                     f"Examen: {fmt.b(f'{defaults.execution.exam_timeout_ms // 1000}s')} · "
                     f"Multimodal: {fmt.b(mm)}\n"
-                    + fmt.i(
-                        "Actualiza con: /bench defaults <modo> <proveedor> <modelo> [timeout_s]"
-                    )
+                    + fmt.i("Actualiza con: /quiz defaults <modo> <proveedor> <modelo> [timeout_s]")
                 )
             )
         if self.api.update_defaults is None:
@@ -871,7 +867,7 @@ class BenchmarkTelegramController:
                 text="Actualización de predeterminados no configurada en este puente."
             )
         try:
-            mode = BenchmarkMode(args[0].lower()) if len(args) > 0 else defaults.mode
+            mode = QuizMode(args[0].lower()) if len(args) > 0 else defaults.mode
             provider = AIProviderName(args[1].lower()) if len(args) > 1 else defaults.provider
             model = args[2] if len(args) > 2 else defaults.model
             q_ms = (
@@ -880,7 +876,7 @@ class BenchmarkTelegramController:
                 else defaults.execution.question_timeout_ms
             )
             updated = await self.api.update_defaults(
-                BenchmarkUserDefaultsUpdateRequest(
+                QuizUserDefaultsUpdateRequest(
                     default_target=defaults.default_target,
                     mode=mode,
                     engine=defaults.engine,
@@ -906,7 +902,7 @@ class BenchmarkTelegramController:
         self,
         *,
         moodle_url: str,
-        mode: BenchmarkMode | None,
+        mode: QuizMode | None,
         provider: AIProviderName | None,
         model: str | None,
         q_timeout_ms: int | None,
@@ -948,7 +944,7 @@ class BenchmarkTelegramController:
                             + (f" ({t.account_label})" if t.account_label else "")
                             + f" [{t.connection_status.value}]"
                         ),
-                        "callback_data": f"bench:sel:{t.slug}",
+                        "callback_data": f"quiz:sel:{t.slug}",
                     }
                 ]
                 for t in enabled_candidates[:8]
@@ -975,8 +971,8 @@ class BenchmarkTelegramController:
                 text=(
                     f"🔒 El dominio {fmt.code(parsed.host)} no está registrado como "
                     "conexión Moodle autorizada.\n"
-                    f"Configúralo primero con {fmt.code('ponki benchmark targets add')} "
-                    "o desde el dashboard antes de lanzar el benchmark."
+                    f"Configúralo primero con {fmt.code('ponki quiz targets add')} "
+                    "o desde el dashboard antes de lanzar el cuestionario."
                 )
             )
         enabled_match = selected
@@ -987,7 +983,7 @@ class BenchmarkTelegramController:
         eff_e_ms = exam_timeout_ms or defaults.execution.exam_timeout_ms
         eff_mm = defaults.multimodal.enabled if multimodal_enabled is None else multimodal_enabled
 
-        req = BenchmarkCreateRequest(
+        req = QuizCreateRequest(
             moodle_url=parsed.normalized_url,
             target=enabled_match.slug,
             quiz_id=parsed.quiz_id,
@@ -1007,7 +1003,7 @@ class BenchmarkTelegramController:
             ),
             metrics=defaults.metrics,
         )
-        run = await self.api.create_benchmark(req)
+        run = await self.api.create_quiz_run(req)
         short = self._remember_run(run)
         if self.api.poke_worker is not None:
             self.api.poke_worker()
@@ -1017,7 +1013,7 @@ class BenchmarkTelegramController:
             else "Iniciando o retomando intento autorizado"
         )
         text = (
-            f"🚀 {fmt.b('Benchmark encolado desde enlace')} {fmt.code(short)}\n"
+            f"🚀 {fmt.b('Cuestionario encolado desde enlace')} {fmt.code(short)}\n"
             f"• Target: {fmt.code(run.target_slug)} · Quiz: {fmt.code(run.quiz_id)}\n"
             f"• {action_note}\n"
             f"• Modo: {fmt.b(run.mode.value)} · {fmt.code(run.provider)} / {fmt.code(run.model)}\n"
@@ -1056,7 +1052,7 @@ class BenchmarkTelegramController:
             resolved = await self.api.resolve_url(parsed.normalized_url)
             run_id = resolved.existing_run_id
         if run_id is None:
-            runs = await self.api.list_benchmarks()
+            runs = await self.api.list_quiz_runs()
             for r in runs:
                 if r.target_slug == enabled_match.slug and (
                     (parsed.quiz_id and r.quiz_id == parsed.quiz_id)
@@ -1071,8 +1067,8 @@ class BenchmarkTelegramController:
             return TelegramReply(
                 text=(
                     f"No encontré una ejecución previa para el enlace en "
-                    f"{fmt.code(enabled_match.slug)}. Usa {fmt.code('/bench estado')} "
-                    "para listar tus benchmarks."
+                    f"{fmt.code(enabled_match.slug)}. Usa {fmt.code('/quiz estado')} "
+                    "para listar tus cuestionarios."
                 )
             )
         return await self._cmd_sync_grades(str(run_id), html=html)
@@ -1082,7 +1078,7 @@ class BenchmarkTelegramController:
         *,
         target_slug: str | None,
         quiz_id: str | None,
-        mode: BenchmarkMode,
+        mode: QuizMode,
         provider: AIProviderName,
         model: str,
         q_timeout_ms: int,
@@ -1102,28 +1098,28 @@ class BenchmarkTelegramController:
             return TelegramReply(
                 text=f"⚠️ Indica el {fmt.code('quiz_id')} del cuestionario de laboratorio."
             )
-        req = BenchmarkCreateRequest(
+        req = QuizCreateRequest(
             target=chosen_target,
             quiz_id=quiz_id,
             mode=mode,
-            engine=BenchmarkEngine.PERSISTENT_BROWSER,
+            engine=QuizEngine.PERSISTENT_BROWSER,
             provider=provider,
             model=model,
-            execution=BenchmarkExecutionConfig(
+            execution=QuizExecutionConfig(
                 question_timeout_ms=q_timeout_ms,
                 exam_timeout_ms=exam_timeout_ms,
             ),
-            multimodal=BenchmarkMultimodalConfig(
+            multimodal=QuizMultimodalConfig(
                 enabled=multimodal_enabled,
                 mode=MultimodalMode.NATIVE if multimodal_enabled else MultimodalMode.DISABLED,
             ),
         )
-        run = await self.api.create_benchmark(req)
+        run = await self.api.create_quiz_run(req)
         short = self._remember_run(run)
         if self.api.poke_worker is not None:
             self.api.poke_worker()
         text = (
-            f"🚀 {fmt.b('Benchmark encolado')} {fmt.code(short)}\n"
+            f"🚀 {fmt.b('Cuestionario encolado')} {fmt.code(short)}\n"
             f"• Target: {fmt.code(run.target_slug)} · Quiz: {fmt.code(run.quiz_id)}\n"
             f"• Modo: {fmt.b(run.mode.value)} · {fmt.code(run.provider)} / {fmt.code(run.model)}\n"
             f"• Ejecución: {fmt.b(run.execution_status.value)} · "
@@ -1140,14 +1136,14 @@ class BenchmarkTelegramController:
         if ref:
             rid = await self._resolve_run_id(ref)
             if rid is None:
-                return TelegramReply(text=f"No encontré el benchmark {fmt.code(ref)}.")
-            run = await self.api.get_benchmark(rid)
+                return TelegramReply(text=f"No encontré el cuestionario {fmt.code(ref)}.")
+            run = await self.api.get_quiz_run(rid)
             short = self._remember_run(run)
             m = run.metrics
             acc = f"{m.accuracy * 100:.1f}%" if m.accuracy is not None else "pendiente"
             total_q = run.progress.total_questions or m.total_questions
             text = (
-                f"📌 {fmt.b('Benchmark')} {fmt.code(short)}\n"
+                f"📌 {fmt.b('Cuestionario')} {fmt.code(short)}\n"
                 f"• Target: {fmt.code(run.target_slug)} · Quiz: {fmt.code(run.quiz_id)}\n"
                 f"• Modo: {fmt.b(run.mode.value)} · "
                 f"{fmt.code(run.provider)} / {fmt.code(run.model)}\n"
@@ -1165,10 +1161,10 @@ class BenchmarkTelegramController:
                     include_sync=run.evaluation_status is not EvaluationStatus.GRADED,
                 ),
             )
-        runs = await self.api.list_benchmarks()
+        runs = await self.api.list_quiz_runs()
         if not runs:
-            return TelegramReply(text="Aún no hay benchmarks registrados.")
-        lines = [f"📋 {fmt.b('Benchmarks recientes')}"]
+            return TelegramReply(text="Aún no hay cuestionarios registrados.")
+        lines = [f"📋 {fmt.b('Cuestionarios recientes')}"]
         kb_rows: list[list[dict[str, str]]] = []
         for r in runs[:6]:
             short = self._remember_run(r)
@@ -1179,8 +1175,8 @@ class BenchmarkTelegramController:
             )
             kb_rows.append(
                 [
-                    {"text": f"📌 {short}", "callback_data": f"bench:st:{short}"},
-                    {"text": "📊 Ver", "callback_data": f"bench:res:{short}"},
+                    {"text": f"📌 {short}", "callback_data": f"quiz:st:{short}"},
+                    {"text": "📊 Ver", "callback_data": f"quiz:res:{short}"},
                 ]
             )
         return TelegramReply(text="\n".join(lines), reply_markup={"inline_keyboard": kb_rows})
@@ -1189,18 +1185,21 @@ class BenchmarkTelegramController:
         fmt = Fmt(html=html)
         rid = await self._resolve_run_id(ref)
         if rid is None:
-            return TelegramReply(text="Indica el ID del benchmark a cancelar.")
-        run = await self.api.cancel_benchmark(rid, "Cancelado desde Telegram")
+            return TelegramReply(text="Indica el ID del cuestionario a cancelar.")
+        run = await self.api.cancel_quiz_run(rid, "Cancelado desde Telegram")
         short = self._remember_run(run)
         return TelegramReply(
-            text=f"🛑 Benchmark {fmt.code(short)} marcado como {fmt.b(run.execution_status.value)}."
+            text=(
+                f"🛑 Cuestionario {fmt.code(short)} marcado como "
+                f"{fmt.b(run.execution_status.value)}."
+            )
         )
 
     async def _cmd_results(self, ref: str | None, *, html: bool) -> TelegramReply:
         fmt = Fmt(html=html)
         rid = await self._resolve_run_id(ref)
         if rid is None:
-            return TelegramReply(text="No encontré el benchmark solicitado.")
+            return TelegramReply(text="No encontré el cuestionario solicitado.")
         data = await self.api.get_results(rid)
         r = data.run
         m = r.metrics
@@ -1216,7 +1215,7 @@ class BenchmarkTelegramController:
         p50 = f"{m.p50_ms:.0f} ms" if m.p50_ms is not None else "—"
         p95 = f"{m.p95_ms:.0f} ms" if m.p95_ms is not None else "—"
         text = (
-            f"📊 {fmt.b('Resultados benchmark')} {fmt.code(short)}\n"
+            f"📊 {fmt.b('Resultados cuestionario')} {fmt.code(short)}\n"
             f"• Target: {fmt.code(r.target_slug)} · Quiz: {fmt.code(r.quiz_id)} · "
             f"Modo: {fmt.b(r.mode.value)}\n"
             f"• Modelo: {fmt.code(r.provider)} / {fmt.code(r.model)}\n"
@@ -1242,7 +1241,7 @@ class BenchmarkTelegramController:
         fmt = Fmt(html=html)
         comp = await self.api.compare(quiz_id)
         if not comp.items:
-            return TelegramReply(text="No hay benchmarks para comparar.")
+            return TelegramReply(text="No hay cuestionarios para comparar.")
         header = f"🏆 {fmt.b('Comparativa de modelos')}" + (
             f" (quiz {fmt.code(quiz_id)})" if quiz_id else ""
         )
@@ -1260,23 +1259,23 @@ class BenchmarkTelegramController:
         fmt = Fmt(html=html)
         rid = await self._resolve_run_id(ref)
         if rid is None:
-            return TelegramReply(text="No encontré el benchmark para exportar.")
+            return TelegramReply(text="No encontré el cuestionario para exportar.")
         data = await self.api.get_results(rid)
         short = self._remember_run(data.run)
         if export_fmt == "csv":
             raw = export_csv_bytes(data.results)
             return TelegramReply(
                 text=f"📥 Exportación CSV lista para {fmt.code(short)}.",
-                document=(f"benchmark_{short}.csv", raw, "text/csv", f"Benchmark {short} (CSV)"),
+                document=(f"quiz_{short}.csv", raw, "text/csv", f"Cuestionario {short} (CSV)"),
             )
         raw = export_json_bytes(data.run.model_dump(mode="json"), data.questions, data.results)
         return TelegramReply(
             text=f"📥 Exportación JSON lista para {fmt.code(short)}.",
             document=(
-                f"benchmark_{short}.json",
+                f"quiz_{short}.json",
                 raw,
                 "application/json",
-                f"Benchmark {short} (JSON)",
+                f"Cuestionario {short} (JSON)",
             ),
         )
 
@@ -1284,14 +1283,16 @@ class BenchmarkTelegramController:
         fmt = Fmt(html=html)
         rid = await self._resolve_run_id(ref)
         if rid is None:
-            return TelegramReply(text="Indica el ID del benchmark para sincronizar calificaciones.")
+            return TelegramReply(
+                text="Indica el ID del cuestionario para sincronizar calificaciones."
+            )
         resp = await self.api.sync_grades(rid)
         if self.api.poke_worker is not None:
             self.api.poke_worker()
         return TelegramReply(
             text=(
                 f"🎓 {fmt.b('Sincronización diferida de notas encolada')}\n"
-                f"• Benchmark: {fmt.code(str(resp.run_id)[:8])} · "
+                f"• Cuestionario: {fmt.code(str(resp.run_id)[:8])} · "
                 f"Trabajo: {fmt.code(str(resp.job_id)[:8])}\n"
                 f"{fmt.i('No vuelve a ejecutar el examen ni consume tokens de IA.')}"
             )

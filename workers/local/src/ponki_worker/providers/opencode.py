@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord
+from ponki_contracts.quizzes import QuizQuestionRecord
 from ponki_worker.agents.base import AgentPaths, AgentRunner
 from ponki_worker.agents.opencode import OpenCodeAdapter, version
 from ponki_worker.multimodal.capabilities import resolve_capabilities
@@ -42,7 +42,7 @@ def build_opencode_mcp_config(
     ipc_socket: Path | None = None,
     ipc_token: str | None = None,
 ) -> dict[str, Any]:
-    """Programmatic OpenCode config enabling ONLY the scoped Moodle Benchmark MCP server."""
+    """Programmatic OpenCode config enabling ONLY the scoped Moodle Quiz MCP server."""
     cfg: dict[str, Any] = {
         "autoupdate": False,
         "share": "disabled",
@@ -52,7 +52,7 @@ def build_opencode_mcp_config(
     }
     if ipc_socket is not None and ipc_token:
         cfg["mcp"] = {
-            "moodle-benchmark": {
+            "moodle-quiz": {
                 "type": "local",
                 "command": [
                     sys.executable,
@@ -179,7 +179,7 @@ class OpenCodeProvider:
             raise RuntimeError("opencode HTTP client not initialized")
         if cumulative and self._session_id:
             return self._session_id
-        resp = await client.post("/session", json={"title": "ponki-benchmark"})
+        resp = await client.post("/session", json={"title": "ponki-quiz"})
         if resp.status_code >= 400:
             raise RuntimeError(f"opencode create session failed HTTP {resp.status_code}")
         data = resp.json()
@@ -205,7 +205,7 @@ class OpenCodeProvider:
 
     async def solve(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         images: dict[str, tuple[bytes, str]] | None = None,
         timeout_seconds: float | None = None,

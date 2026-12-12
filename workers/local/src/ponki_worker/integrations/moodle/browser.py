@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ponki_contracts.benchmarks import MoodleAuthMode
+from ponki_contracts.quizzes import MoodleAuthMode
 from ponki_worker.integrations.moodle.errors import MoodleSessionError
 from ponki_worker.integrations.moodle.session import MoodleLabTarget
 from ponki_worker.integrations.moodle.transports.base import BrowserSession

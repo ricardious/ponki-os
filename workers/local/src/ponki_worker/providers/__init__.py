@@ -1,4 +1,4 @@
-"""AI provider adapters for Moodle AI Benchmark Engine."""
+"""AI provider adapters for Moodle AI Quiz Engine."""
 
 from ponki_worker.providers.base import (
     AIProvider,

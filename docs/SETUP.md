@@ -82,6 +82,7 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión a
 | `ponki-worker` | Ejecuta los trabajos de la cola |
 | `ponki-academic-sync.timer` | Sincroniza UEDi cada 6 h y avisa cambios |
 | `ponki-academic-alerts.timer` | Recordatorios y resumen diario, cada 30 min |
+| `ponki-academic-autosubmit.timer` *(opcional)* | Borrador automático, guía de estudio y entrega de respaldo a T-10 min cada 5 min (ADR-0028; inactivo mientras `enabled: false`) |
 | `ponki-telegram-bot` | Responde tus mensajes de Telegram |
 | `ponki-dashboard-bridge` *(opcional)* | Puente local de solo lectura en `127.0.0.1:8766` para `https://ponki-dashboard.pages.dev` |
 
@@ -136,6 +137,22 @@ uv run ponki quiz export <RUN_ID> --format zip --output evidencia.zip
 ```
 
 También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/quiz` o mensaje normal) y en la ventana `q:quizzes` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
+
+## 9. Borrador automático y respaldo de entregas (opcional, ADR-0028)
+
+Desactivado por defecto hasta que lo preautorices localmente en `~/.config/ponki/auto_submit.json` (`0600`). Cuando está activo:
+
+- Si falta `≤ 60 min` para el cierre de una tarea sin entrega, o se asigna una tarea con plazo `≤ 120 min` y pasan `10 min` sin actividad tuya en Moodle, genera un borrador localmente con tu agente aislado y te lo envía por Telegram junto con una guía de aprendizaje (también guardada en `Propuestas/` de Obsidian si tienes bóveda configurada; **nunca** se sube a Moodle).
+- Desde Telegram puedes usar `/borradores`, `/entregar <CÓDIGO>`, `/cancelar <CÓDIGO>` y `/repasar <CÓDIGO>`.
+- Si no respondes y faltan `10 min` para el cierre (`T - 10 min`), verifica en vivo que no hayas subido nada tú en Moodle y entrega el borrador como respaldo (aceptando la declaración de autoría por defecto).
+
+```bash
+uv run ponki academic autosubmit enable --agent opencode      # activa con valores por defecto (0600)
+uv run ponki academic autosubmit status                       # revisa configuración y borradores
+uv run ponki academic autosubmit run --dry-run                # prueba sin llamar IA ni escribir en Moodle
+systemctl --user enable --now ponki-academic-autosubmit.timer # activa el sondeo ligero cada 5 min
+uv run ponki academic autosubmit disable                      # apaga borradores y entregas de respaldo
+```
 
 ## Actualizar
 

@@ -33,7 +33,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0025](0025-hybrid-dashboard.md) | Dashboard híbrido (plano de control + puente académico local) | Propuesta |
 | [0026](0026-telegram-html-formatting.md) | Formato HTML seguro y mensajes legibles para Telegram | Aceptada |
 | [0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) | Motor local multimodal de cuestionarios IA en Moodle con MCP y evaluación diferida | Propuesta |
-| [0028](0028-auto-draft-and-deadline-fallback-submission.md) | Borrador automático de tareas y entrega de respaldo a 10 min del cierre | Aceptada; sin implementar |
+| [0028](0028-auto-draft-and-deadline-fallback-submission.md) | Borrador automático de tareas y entrega de respaldo a 10 min del cierre | Aceptada; implementada, prueba real en UEDi pendiente |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

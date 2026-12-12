@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-12); implementación pendiente. Amplía [ADR-0012](0012-assignment-submissions.md) y [ADR-0016](0016-telegram-approvals.md).
+**Accepted** por el propietario (2026-12-12); implementada en `workers/local`, pendiente de prueba controlada en UEDi real. Amplía [ADR-0012](0012-assignment-submissions.md) y [ADR-0016](0016-telegram-approvals.md).
 
 ## Contexto
 
@@ -91,9 +91,9 @@ Para detectar a tiempo tareas asignadas con 1–2 horas de plazo, el sincronizad
 
 ## Validación
 
-Pendiente de implementación. Criterios de aceptación verificables antes de habilitar en producción:
+Implementado en `workers/local/src/ponki_worker/academic/autosubmit.py`, `submit.py`, `bot.py`, `cli.py` y `infrastructure/systemd/ponki-academic-autosubmit.{service,timer}`.
 
-1. **Pruebas unitarias y con Moodle simulado:**
+1. **Pruebas unitarias y con Moodle simulado (`workers/local/tests/test_academic_autosubmit.py`):**
    - disparo por margen `≤ 60 min` y por ventana corta (`≤ 120 min` tras `10 min` sin entrega);
    - aborto garantizado si el propietario ya entregó o subió borrador en Moodle antes de generar o antes de `T - 10 min`;
    - `/cancelar <CÓDIGO>` impide la entrega en `T - 10 min`;
@@ -101,7 +101,7 @@ Pendiente de implementación. Criterios de aceptación verificables antes de hab
    - respaldo automático en `T - 10 min` ejecuta exactamente una vez y verifica `CONFIRMED` por SHA-256;
    - generación de `study_guide.md` (explicación, conceptos clave, autoevaluación), guardado en `Propuestas/` si hay bóveda, comando `/repasar <CÓDIGO>` y garantía de que la guía nunca entra en la lista de archivos subidos a Moodle;
    - rechazo en los casos duros de ADR-0012 (grupo, cerrada, tipo de archivo inválido, `UNCERTAIN`) y aceptación automática de la declaración de autoría (`requiresubmissionstatement`) en el respaldo.
-2. **Prueba controlada en local** (modo `--dry-run` primero) y revisión explícita del propietario antes de activar el temporizador real.
+2. **Pendiente:** prueba controlada en UEDi real (modo `--dry-run` primero) y activación explícita del propietario (`ponki academic autosubmit enable` + `ponki-academic-autosubmit.timer`).
 
 ## Referencias
 

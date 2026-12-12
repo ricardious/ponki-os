@@ -24,7 +24,7 @@ La funcionalidad se habilita únicamente mediante configuración local explícit
 - agente local (`codex` u `opencode`) y presupuesto máximo de tiempo por borrador;
 - umbral de ventana corta (por defecto: plazo `≤ 120 min` tras `10 min` sin actividad) y margen general (por defecto: `≤ 60 min` antes del cierre);
 - umbral de entrega automática de respaldo (por defecto: `T - 10 min` antes de `duedate`);
-- aceptación previa explícita de declaración de autoría cuando la tarea la exija (si no está preaceptada, la entrega automática se rechaza y avisa por Telegram);
+- aceptación automática de la declaración de autoría de Moodle (`requiresubmissionstatement`) incluida al habilitar la entrega de respaldo (`accept_submission_statement: true` por defecto cuando el propietario activa la preautorización, desactivable si desea bloquearlas);
 - horario opcional de sondeo frecuente.
 
 ### 2. Reglas de disparo del borrador automático
@@ -59,7 +59,7 @@ Si llega `duedate - 10 min` y el propietario no ha enviado `/entregar` ni `/canc
 ### 5. Restricciones que permanecen vigentes
 
 - **Nunca sobrescribe** entregas ni borradores creados por el propietario.
-- **Rechazos duros de ADR-0012 preservados:** entregas de grupo, tareas con límite de tiempo (`timelimit`), tareas cerradas/bloqueadas/calificadas, tipos o tamaños de archivo no admitidos y texto en línea con archivos incrustados.
+- **Rechazos duros de ADR-0012 preservados:** entregas de grupo, tareas con límite de tiempo (`timelimit`), tareas cerradas/bloqueadas/calificadas, tipos o tamaños de archivo no admitidos y texto en línea con archivos incrustados. (La declaración de autoría de Moodle se acepta automáticamente cuando el respaldo está habilitado, salvo que el propietario desactive `accept_submission_statement`.)
 - **Cero secretos en la nube o en agentes:** todo corre en la PC local del propietario; Neon y Vercel no reciben archivos académicos ni credenciales de UEDi.
 - **Determinismo en Telegram:** `/entregar` y `/cancelar` se procesan por parser determinista solo desde el `chat_id` privado del propietario; la IA del bot nunca dispara entregas.
 
@@ -92,7 +92,7 @@ Pendiente de implementación. Criterios de aceptación verificables antes de hab
    - `/cancelar <CÓDIGO>` impide la entrega en `T - 10 min`;
    - `/entregar <CÓDIGO>` entrega inmediatamente solo si coincide el `sha256` y el `chat_id` del propietario;
    - respaldo automático en `T - 10 min` ejecuta exactamente una vez y verifica `CONFIRMED` por SHA-256;
-   - rechazo en todos los casos duros de ADR-0012 (grupo, cerrada, tipo de archivo inválido, `UNCERTAIN`, declaración no preaceptada).
+   - rechazo en los casos duros de ADR-0012 (grupo, cerrada, tipo de archivo inválido, `UNCERTAIN`) y aceptación automática de la declaración de autoría (`requiresubmissionstatement`) en el respaldo.
 2. **Prueba controlada en local** (modo `--dry-run` primero) y revisión explícita del propietario antes de activar el temporizador real.
 
 ## Referencias

@@ -27,18 +27,18 @@ from ponki_api.repositories.errors import (
 )
 from ponki_api.repositories.records import (
     ArtifactRecord,
-    BenchmarkAttemptRecord,
-    BenchmarkEventRow,
-    BenchmarkQuestionRow,
-    BenchmarkResultRow,
-    BenchmarkRunRecord,
-    BenchmarkTargetRecord,
-    BenchmarkUserDefaultsRecord,
     CreateJobOutcome,
     FinishOutcome,
     JobPage,
     JobRecord,
     NewJob,
+    QuizAttemptRecord,
+    QuizEventRow,
+    QuizQuestionRow,
+    QuizResultRow,
+    QuizRunRecord,
+    QuizTargetRecord,
+    QuizUserDefaultsRecord,
     RecoveryReport,
     WorkerIdentity,
     WorkerRecord,
@@ -47,7 +47,6 @@ from ponki_api.security.tokens import generate_token, hash_token, lease_token_fi
 from ponki_api.services import mappers
 from ponki_api.settings import Settings
 from ponki_contracts.auth import Role
-from ponki_contracts.benchmarks import EvaluationStatus, ExecutionStatus, MoodleConnectionStatus
 from ponki_contracts.errors import LeaseLostReason
 from ponki_contracts.jobs import Capability, JobType, requires_approval, result_digest
 from ponki_contracts.lifecycle import (
@@ -58,6 +57,7 @@ from ponki_contracts.lifecycle import (
     RetryPolicy,
     resolve_failure,
 )
+from ponki_contracts.quizzes import EvaluationStatus, ExecutionStatus, MoodleConnectionStatus
 
 PEPPER = "x" * 40
 ADMIN_USER_ID = UUID("11111111-1111-4111-8111-111111111111")
@@ -91,13 +91,13 @@ class FakeStore:
     finishes: dict[UUID, _Finish] = field(default_factory=dict)
     decisions: dict[UUID, tuple[bool, str]] = field(default_factory=dict)
     recover_calls: int = 0
-    benchmark_targets: dict[tuple[UUID, str], BenchmarkTargetRecord] = field(default_factory=dict)
-    benchmark_user_defaults: dict[UUID, BenchmarkUserDefaultsRecord] = field(default_factory=dict)
-    benchmark_runs: dict[UUID, BenchmarkRunRecord] = field(default_factory=dict)
-    benchmark_attempts: dict[tuple[UUID, int], BenchmarkAttemptRecord] = field(default_factory=dict)
-    benchmark_questions: dict[tuple[UUID, str], BenchmarkQuestionRow] = field(default_factory=dict)
-    benchmark_results: dict[tuple[UUID, str], BenchmarkResultRow] = field(default_factory=dict)
-    benchmark_events: dict[tuple[UUID, str], BenchmarkEventRow] = field(default_factory=dict)
+    quiz_targets: dict[tuple[UUID, str], QuizTargetRecord] = field(default_factory=dict)
+    quiz_user_defaults: dict[UUID, QuizUserDefaultsRecord] = field(default_factory=dict)
+    quiz_runs: dict[UUID, QuizRunRecord] = field(default_factory=dict)
+    quiz_attempts: dict[tuple[UUID, int], QuizAttemptRecord] = field(default_factory=dict)
+    quiz_questions: dict[tuple[UUID, str], QuizQuestionRow] = field(default_factory=dict)
+    quiz_results: dict[tuple[UUID, str], QuizResultRow] = field(default_factory=dict)
+    quiz_events: dict[tuple[UUID, str], QuizEventRow] = field(default_factory=dict)
 
     def advance(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
@@ -443,7 +443,7 @@ class FakeHealth:
         return self.s.db_up
 
 
-class FakeBenchmarks:
+class FakeQuizzes:
     def __init__(self, s: FakeStore) -> None:
         self.s = s
 
@@ -463,18 +463,18 @@ class FakeBenchmarks:
         is_default=False,
     ):
         if is_default:
-            for key, other in list(self.s.benchmark_targets.items()):
+            for key, other in list(self.s.quiz_targets.items()):
                 if (
                     key[0] == user_id
                     and other.base_url == base_url
                     and other.slug != slug
                     and other.is_default
                 ):
-                    self.s.benchmark_targets[key] = replace(
+                    self.s.quiz_targets[key] = replace(
                         other, is_default=False, updated_at=self.s.now
                     )
-        existing = self.s.benchmark_targets.get((user_id, slug))
-        rec = BenchmarkTargetRecord(
+        existing = self.s.quiz_targets.get((user_id, slug))
+        rec = QuizTargetRecord(
             id=existing.id if existing else uuid.uuid4(),
             user_id=user_id,
             worker_id=worker_id,
@@ -495,15 +495,15 @@ class FakeBenchmarks:
             created_at=existing.created_at if existing else self.s.now,
             updated_at=self.s.now,
         )
-        self.s.benchmark_targets[(user_id, slug)] = rec
+        self.s.quiz_targets[(user_id, slug)] = rec
         return rec
 
     async def update_target_status(
         self, slug, *, user_id, connection_status, status_detail, last_verified_at
     ):
-        existing = self.s.benchmark_targets.get((user_id, slug))
+        existing = self.s.quiz_targets.get((user_id, slug))
         if existing is None:
-            raise NotFoundError(f"benchmark target {slug!r} not found")
+            raise NotFoundError(f"quiz target {slug!r} not found")
         rec = replace(
             existing,
             connection_status=connection_status,
@@ -511,25 +511,25 @@ class FakeBenchmarks:
             last_verified_at=last_verified_at or existing.last_verified_at,
             updated_at=self.s.now,
         )
-        self.s.benchmark_targets[(user_id, slug)] = rec
+        self.s.quiz_targets[(user_id, slug)] = rec
         return rec
 
     async def get_target_by_slug(self, slug, *, user_id):
-        return self.s.benchmark_targets.get((user_id, slug))
+        return self.s.quiz_targets.get((user_id, slug))
 
     async def list_targets(self, *, user_id):
         return sorted(
-            (t for (uid, _), t in self.s.benchmark_targets.items() if uid == user_id),
+            (t for (uid, _), t in self.s.quiz_targets.items() if uid == user_id),
             key=lambda t: t.slug,
         )
 
     async def get_user_defaults(self, *, user_id):
-        return self.s.benchmark_user_defaults.get(user_id)
+        return self.s.quiz_user_defaults.get(user_id)
 
     async def upsert_user_defaults(
         self, *, user_id, default_target, mode, engine, provider, model, config
     ):
-        rec = BenchmarkUserDefaultsRecord(
+        rec = QuizUserDefaultsRecord(
             user_id=user_id,
             default_target=default_target,
             mode=mode,
@@ -539,20 +539,20 @@ class FakeBenchmarks:
             config=dict(config),
             updated_at=self.s.now,
         )
-        self.s.benchmark_user_defaults[user_id] = rec
+        self.s.quiz_user_defaults[user_id] = rec
         return rec
 
     async def find_run_by_moodle_attempt(self, *, user_id, target_id, moodle_attempt_id):
         candidates = [
             r
-            for r in self.s.benchmark_runs.values()
+            for r in self.s.quiz_runs.values()
             if r.user_id == user_id and r.target_id == target_id
         ]
         candidates.sort(key=lambda r: r.created_at, reverse=True)
         for run in candidates:
             if run.config.get("requested_attempt_id") == moodle_attempt_id:
                 return run
-            for (rid, _), att in self.s.benchmark_attempts.items():
+            for (rid, _), att in self.s.quiz_attempts.items():
                 if rid == run.id and att.moodle_attempt_id == moodle_attempt_id:
                     return run
         return None
@@ -571,7 +571,7 @@ class FakeBenchmarks:
         config,
         job_id=None,
     ):
-        rec = BenchmarkRunRecord(
+        rec = QuizRunRecord(
             id=uuid.uuid4(),
             user_id=user_id,
             job_id=job_id,
@@ -594,19 +594,19 @@ class FakeBenchmarks:
             created_at=self.s.now,
             updated_at=self.s.now,
         )
-        self.s.benchmark_runs[rec.id] = rec
+        self.s.quiz_runs[rec.id] = rec
         return rec
 
     async def attach_job(self, run_id, *, user_id, job_id):
-        rec = self.s.benchmark_runs.get(run_id)
+        rec = self.s.quiz_runs.get(run_id)
         if rec is None or rec.user_id != user_id:
             raise NotFoundError
         updated = replace(rec, job_id=job_id, updated_at=self.s.now)
-        self.s.benchmark_runs[run_id] = updated
+        self.s.quiz_runs[run_id] = updated
         return updated
 
     async def get_run(self, run_id, *, user_id):
-        rec = self.s.benchmark_runs.get(run_id)
+        rec = self.s.quiz_runs.get(run_id)
         return rec if rec and rec.user_id == user_id else None
 
     async def list_runs(
@@ -621,7 +621,7 @@ class FakeBenchmarks:
         evaluation_status=None,
         limit=50,
     ):
-        items = [r for r in self.s.benchmark_runs.values() if r.user_id == user_id]
+        items = [r for r in self.s.quiz_runs.values() if r.user_id == user_id]
         if target_slug:
             items = [r for r in items if r.target_slug == target_slug]
         if quiz_id:
@@ -649,14 +649,14 @@ class FakeBenchmarks:
                 finished_at=rec.finished_at or self.s.now,
                 updated_at=self.s.now,
             )
-            self.s.benchmark_runs[run_id] = rec
+            self.s.quiz_runs[run_id] = rec
         return rec
 
     async def list_attempts(self, run_id, *, user_id):
         if await self.get_run(run_id, user_id=user_id) is None:
             raise NotFoundError
         return sorted(
-            (a for (rid, _), a in self.s.benchmark_attempts.items() if rid == run_id),
+            (a for (rid, _), a in self.s.quiz_attempts.items() if rid == run_id),
             key=lambda a: a.attempt_number,
         )
 
@@ -664,7 +664,7 @@ class FakeBenchmarks:
         if await self.get_run(run_id, user_id=user_id) is None:
             raise NotFoundError
         return sorted(
-            (q for (rid, _), q in self.s.benchmark_questions.items() if rid == run_id),
+            (q for (rid, _), q in self.s.quiz_questions.items() if rid == run_id),
             key=lambda q: q.question_index,
         )
 
@@ -672,7 +672,7 @@ class FakeBenchmarks:
         if await self.get_run(run_id, user_id=user_id) is None:
             raise NotFoundError
         return sorted(
-            (r for (rid, _), r in self.s.benchmark_results.items() if rid == run_id),
+            (r for (rid, _), r in self.s.quiz_results.items() if rid == run_id),
             key=lambda r: r.question_index,
         )
 
@@ -680,7 +680,7 @@ class FakeBenchmarks:
         if await self.get_run(run_id, user_id=user_id) is None:
             raise NotFoundError
         rows = sorted(
-            (e for (rid, _), e in self.s.benchmark_events.items() if rid == run_id),
+            (e for (rid, _), e in self.s.quiz_events.items() if rid == run_id),
             key=lambda e: (e.created_at, e.id),
         )
         return rows[:limit]
@@ -709,8 +709,8 @@ class FakeBenchmarks:
         next_exec = execution_status or rec.execution_status
         next_eval = evaluation_status or rec.evaluation_status
         att_key = (run_id, attempt_number)
-        prev_att = self.s.benchmark_attempts.get(att_key)
-        att = BenchmarkAttemptRecord(
+        prev_att = self.s.quiz_attempts.get(att_key)
+        att = QuizAttemptRecord(
             id=prev_att.id if prev_att else uuid.uuid4(),
             run_id=run_id,
             attempt_number=attempt_number,
@@ -740,10 +740,10 @@ class FakeBenchmarks:
             created_at=prev_att.created_at if prev_att else self.s.now,
             updated_at=self.s.now,
         )
-        self.s.benchmark_attempts[att_key] = att
+        self.s.quiz_attempts[att_key] = att
         for q in questions:
-            prev_q = self.s.benchmark_questions.get((run_id, q.question_id))
-            self.s.benchmark_questions[(run_id, q.question_id)] = BenchmarkQuestionRow(
+            prev_q = self.s.quiz_questions.get((run_id, q.question_id))
+            self.s.quiz_questions[(run_id, q.question_id)] = QuizQuestionRow(
                 id=prev_q.id if prev_q else uuid.uuid4(),
                 run_id=run_id,
                 attempt_id=att.id,
@@ -759,8 +759,8 @@ class FakeBenchmarks:
                 created_at=prev_q.created_at if prev_q else self.s.now,
             )
         for r in results:
-            prev_r = self.s.benchmark_results.get((run_id, r.question_id))
-            self.s.benchmark_results[(run_id, r.question_id)] = BenchmarkResultRow(
+            prev_r = self.s.quiz_results.get((run_id, r.question_id))
+            self.s.quiz_results[(run_id, r.question_id)] = QuizResultRow(
                 id=prev_r.id if prev_r else uuid.uuid4(),
                 run_id=run_id,
                 attempt_id=att.id,
@@ -823,8 +823,8 @@ class FakeBenchmarks:
         e_count = 0
         for ev in events:
             key = (run_id, ev.event_uid)
-            if key not in self.s.benchmark_events:
-                self.s.benchmark_events[key] = BenchmarkEventRow(
+            if key not in self.s.quiz_events:
+                self.s.quiz_events[key] = QuizEventRow(
                     id=uuid.uuid4(),
                     run_id=run_id,
                     event_uid=ev.event_uid,
@@ -859,7 +859,7 @@ class FakeBenchmarks:
             else rec.graded_at,
             updated_at=self.s.now,
         )
-        self.s.benchmark_runs[run_id] = updated
+        self.s.quiz_runs[run_id] = updated
         return updated, len(questions), len(results), e_count
 
     async def apply_grades(self, run_id, *, user_id, updates, source, evaluation_status, metrics):
@@ -868,10 +868,10 @@ class FakeBenchmarks:
             raise NotFoundError
         for item in updates:
             key = (run_id, item["question_id"])
-            existing = self.s.benchmark_results.get(key)
+            existing = self.s.quiz_results.get(key)
             if existing is None:
                 continue
-            self.s.benchmark_results[key] = replace(
+            self.s.quiz_results[key] = replace(
                 existing,
                 correct=item["correct"],
                 score=item["score"],
@@ -897,7 +897,7 @@ class FakeBenchmarks:
             else rec.graded_at,
             updated_at=self.s.now,
         )
-        self.s.benchmark_runs[run_id] = updated
+        self.s.quiz_runs[run_id] = updated
         return updated
 
 
@@ -909,7 +909,7 @@ class FakeRepositories:
     jobs: FakeJobs
     job_events: FakeEvents
     artifacts: FakeArtifacts
-    benchmarks: FakeBenchmarks
+    quizzes: FakeQuizzes
     health: FakeHealth
 
 
@@ -925,7 +925,7 @@ def fake_factory(store: FakeStore) -> Callable[[], Any]:
             jobs=FakeJobs(store),
             job_events=FakeEvents(store),
             artifacts=FakeArtifacts(store),
-            benchmarks=FakeBenchmarks(store),
+            quizzes=FakeQuizzes(store),
             health=FakeHealth(store),
         )
 

@@ -4,7 +4,6 @@ Runs unchanged in CPython and in Cloudflare Python Workers (Pyodide): depends on
 asyncpg, the standard library and ``ponki_contracts``. No SQLAlchemy at runtime.
 """
 
-from ponki_api.repositories.postgres.benchmarks import PostgresBenchmarkRepository
 from ponki_api.repositories.postgres.events import (
     PostgresHealthRepository,
     PostgresJobEventRepository,
@@ -14,6 +13,7 @@ from ponki_api.repositories.postgres.factory import (
     PostgresRepositoryFactory,
 )
 from ponki_api.repositories.postgres.jobs import InvalidCursorError, PostgresJobRepository
+from ponki_api.repositories.postgres.quizzes import PostgresQuizRepository
 from ponki_api.repositories.postgres.users import PostgresUserRepository
 from ponki_api.repositories.postgres.workers import (
     PostgresWorkerRepository,
@@ -22,10 +22,10 @@ from ponki_api.repositories.postgres.workers import (
 
 __all__ = [
     "InvalidCursorError",
-    "PostgresBenchmarkRepository",
     "PostgresHealthRepository",
     "PostgresJobEventRepository",
     "PostgresJobRepository",
+    "PostgresQuizRepository",
     "PostgresRepositories",
     "PostgresRepositoryFactory",
     "PostgresUserRepository",

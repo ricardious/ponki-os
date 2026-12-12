@@ -1,4 +1,4 @@
-"""asyncpg implementation of ``BenchmarkRepository`` (ADR-0027)."""
+"""asyncpg implementation of ``QuizRepository`` (ADR-0027)."""
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -16,20 +16,15 @@ from ponki_api.repositories.postgres._common import (
     opt_uuid,
 )
 from ponki_api.repositories.records import (
-    BenchmarkAttemptRecord,
-    BenchmarkEventRow,
-    BenchmarkQuestionRow,
-    BenchmarkResultRow,
-    BenchmarkRunRecord,
-    BenchmarkTargetRecord,
-    BenchmarkUserDefaultsRecord,
+    QuizAttemptRecord,
+    QuizEventRow,
+    QuizQuestionRow,
+    QuizResultRow,
+    QuizRunRecord,
+    QuizTargetRecord,
+    QuizUserDefaultsRecord,
 )
-from ponki_contracts.benchmarks import (
-    BenchmarkEngine,
-    BenchmarkEventIn,
-    BenchmarkMode,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultIn,
+from ponki_contracts.quizzes import (
     EvaluationStatus,
     ExecutionStatus,
     GradingSource,
@@ -37,6 +32,11 @@ from ponki_contracts.benchmarks import (
     MoodleConnectionStatus,
     QuestionStatus,
     QuestionType,
+    QuizEngine,
+    QuizEventIn,
+    QuizMode,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
 )
 
 _TARGET_COLS = """
@@ -53,8 +53,8 @@ _RUN_COLS = """
 """
 
 
-def _target_from_row(row: Mapping[str, Any]) -> BenchmarkTargetRecord:
-    return BenchmarkTargetRecord(
+def _target_from_row(row: Mapping[str, Any]) -> QuizTargetRecord:
+    return QuizTargetRecord(
         id=as_uuid(row["id"]),
         user_id=as_uuid(row["user_id"]),
         worker_id=opt_uuid(row["worker_id"]),
@@ -75,16 +75,16 @@ def _target_from_row(row: Mapping[str, Any]) -> BenchmarkTargetRecord:
     )
 
 
-def _run_from_row(row: Mapping[str, Any]) -> BenchmarkRunRecord:
-    return BenchmarkRunRecord(
+def _run_from_row(row: Mapping[str, Any]) -> QuizRunRecord:
+    return QuizRunRecord(
         id=as_uuid(row["id"]),
         user_id=as_uuid(row["user_id"]),
         job_id=opt_uuid(row["job_id"]),
         target_id=as_uuid(row["target_id"]),
         target_slug=row["target_slug"],
         quiz_id=row["quiz_id"],
-        mode=BenchmarkMode(row["mode"]),
-        engine=BenchmarkEngine(row["engine"]),
+        mode=QuizMode(row["mode"]),
+        engine=QuizEngine(row["engine"]),
         provider=row["provider"],
         model=row["model"],
         config=dict(load_json(row["config"]) or {}),
@@ -101,8 +101,8 @@ def _run_from_row(row: Mapping[str, Any]) -> BenchmarkRunRecord:
     )
 
 
-def _attempt_from_row(row: Mapping[str, Any]) -> BenchmarkAttemptRecord:
-    return BenchmarkAttemptRecord(
+def _attempt_from_row(row: Mapping[str, Any]) -> QuizAttemptRecord:
+    return QuizAttemptRecord(
         id=as_uuid(row["id"]),
         run_id=as_uuid(row["run_id"]),
         attempt_number=int(row["attempt_number"]),
@@ -119,8 +119,8 @@ def _attempt_from_row(row: Mapping[str, Any]) -> BenchmarkAttemptRecord:
     )
 
 
-def _question_from_row(row: Mapping[str, Any]) -> BenchmarkQuestionRow:
-    return BenchmarkQuestionRow(
+def _question_from_row(row: Mapping[str, Any]) -> QuizQuestionRow:
+    return QuizQuestionRow(
         id=as_uuid(row["id"]),
         run_id=as_uuid(row["run_id"]),
         attempt_id=opt_uuid(row["attempt_id"]),
@@ -137,9 +137,9 @@ def _question_from_row(row: Mapping[str, Any]) -> BenchmarkQuestionRow:
     )
 
 
-def _result_from_row(row: Mapping[str, Any]) -> BenchmarkResultRow:
+def _result_from_row(row: Mapping[str, Any]) -> QuizResultRow:
     gs = row["grading_source"]
-    return BenchmarkResultRow(
+    return QuizResultRow(
         id=as_uuid(row["id"]),
         run_id=as_uuid(row["run_id"]),
         attempt_id=opt_uuid(row["attempt_id"]),
@@ -189,8 +189,8 @@ def _result_from_row(row: Mapping[str, Any]) -> BenchmarkResultRow:
     )
 
 
-def _event_from_row(row: Mapping[str, Any]) -> BenchmarkEventRow:
-    return BenchmarkEventRow(
+def _event_from_row(row: Mapping[str, Any]) -> QuizEventRow:
+    return QuizEventRow(
         id=as_uuid(row["id"]),
         run_id=as_uuid(row["run_id"]),
         event_uid=row["event_uid"],
@@ -200,7 +200,7 @@ def _event_from_row(row: Mapping[str, Any]) -> BenchmarkEventRow:
     )
 
 
-class PostgresBenchmarkRepository:
+class PostgresQuizRepository:
     def __init__(self, conn: asyncpg.Connection) -> None:
         self._conn = conn
 
@@ -218,9 +218,9 @@ class PostgresBenchmarkRepository:
         worker_id: UUID | None = None,
         account_label: str | None = None,
         is_default: bool = False,
-    ) -> BenchmarkTargetRecord:
+    ) -> QuizTargetRecord:
         sql = f"""
-        INSERT INTO benchmark_targets (
+        INSERT INTO quiz_targets (
             user_id, worker_id, slug, label, account_label, base_url, allowed_hosts,
             auth_mode, is_default, enabled, notes
         )
@@ -241,7 +241,7 @@ class PostgresBenchmarkRepository:
         async with db_errors(), self._conn.transaction():
             if is_default:
                 await self._conn.execute(
-                    "UPDATE benchmark_targets SET is_default = false, updated_at = now() "
+                    "UPDATE quiz_targets SET is_default = false, updated_at = now() "
                     "WHERE user_id = $1 AND base_url = $2 AND slug <> $3 AND is_default = true",
                     user_id,
                     base_url,
@@ -273,9 +273,9 @@ class PostgresBenchmarkRepository:
         connection_status: MoodleConnectionStatus,
         status_detail: str | None,
         last_verified_at: datetime | None,
-    ) -> BenchmarkTargetRecord:
+    ) -> QuizTargetRecord:
         sql = f"""
-        UPDATE benchmark_targets
+        UPDATE quiz_targets
         SET connection_status = $3,
             status_detail = $4,
             last_verified_at = COALESCE($5, last_verified_at),
@@ -288,36 +288,36 @@ class PostgresBenchmarkRepository:
                 sql, user_id, slug, connection_status.value, status_detail, last_verified_at
             )
         if row is None:
-            raise NotFoundError(f"benchmark target {slug!r} not found")
+            raise NotFoundError(f"quiz target {slug!r} not found")
         return _target_from_row(row)
 
-    async def get_target_by_slug(self, slug: str, *, user_id: UUID) -> BenchmarkTargetRecord | None:
-        sql = f"SELECT {_TARGET_COLS} FROM benchmark_targets WHERE user_id = $1 AND slug = $2"  # noqa: S608
+    async def get_target_by_slug(self, slug: str, *, user_id: UUID) -> QuizTargetRecord | None:
+        sql = f"SELECT {_TARGET_COLS} FROM quiz_targets WHERE user_id = $1 AND slug = $2"  # noqa: S608
         async with db_errors():
             row = await self._conn.fetchrow(sql, user_id, slug)
         return None if row is None else _target_from_row(row)
 
-    async def list_targets(self, *, user_id: UUID) -> Sequence[BenchmarkTargetRecord]:
-        sql = f"SELECT {_TARGET_COLS} FROM benchmark_targets WHERE user_id = $1 ORDER BY slug ASC"  # noqa: S608
+    async def list_targets(self, *, user_id: UUID) -> Sequence[QuizTargetRecord]:
+        sql = f"SELECT {_TARGET_COLS} FROM quiz_targets WHERE user_id = $1 ORDER BY slug ASC"  # noqa: S608
         async with db_errors():
             rows = await self._conn.fetch(sql, user_id)
         return [_target_from_row(r) for r in rows]
 
-    async def get_user_defaults(self, *, user_id: UUID) -> BenchmarkUserDefaultsRecord | None:
+    async def get_user_defaults(self, *, user_id: UUID) -> QuizUserDefaultsRecord | None:
         sql = """
         SELECT user_id, default_target, mode, engine, provider, model, config, updated_at
-        FROM benchmark_user_defaults
+        FROM quiz_user_defaults
         WHERE user_id = $1
         """
         async with db_errors():
             row = await self._conn.fetchrow(sql, user_id)
         if row is None:
             return None
-        return BenchmarkUserDefaultsRecord(
+        return QuizUserDefaultsRecord(
             user_id=as_uuid(row["user_id"]),
             default_target=row["default_target"],
-            mode=BenchmarkMode(row["mode"]),
-            engine=BenchmarkEngine(row["engine"]),
+            mode=QuizMode(row["mode"]),
+            engine=QuizEngine(row["engine"]),
             provider=row["provider"],
             model=row["model"],
             config=dict(load_json(row["config"]) or {}),
@@ -329,14 +329,14 @@ class PostgresBenchmarkRepository:
         *,
         user_id: UUID,
         default_target: str | None,
-        mode: BenchmarkMode,
-        engine: BenchmarkEngine,
+        mode: QuizMode,
+        engine: QuizEngine,
         provider: str,
         model: str,
         config: dict[str, Any],
-    ) -> BenchmarkUserDefaultsRecord:
+    ) -> QuizUserDefaultsRecord:
         sql = """
-        INSERT INTO benchmark_user_defaults (
+        INSERT INTO quiz_user_defaults (
             user_id, default_target, mode, engine, provider, model, config
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
@@ -363,11 +363,11 @@ class PostgresBenchmarkRepository:
             )
         if row is None:
             raise RuntimeError("upsert_user_defaults returned no row")
-        return BenchmarkUserDefaultsRecord(
+        return QuizUserDefaultsRecord(
             user_id=as_uuid(row["user_id"]),
             default_target=row["default_target"],
-            mode=BenchmarkMode(row["mode"]),
-            engine=BenchmarkEngine(row["engine"]),
+            mode=QuizMode(row["mode"]),
+            engine=QuizEngine(row["engine"]),
             provider=row["provider"],
             model=row["model"],
             config=dict(load_json(row["config"]) or {}),
@@ -380,12 +380,12 @@ class PostgresBenchmarkRepository:
         user_id: UUID,
         target_id: UUID,
         moodle_attempt_id: str,
-    ) -> BenchmarkRunRecord | None:
+    ) -> QuizRunRecord | None:
         sql = f"""
         SELECT {_RUN_COLS}
-        FROM benchmark_runs r
-        JOIN benchmark_targets t ON t.id = r.target_id
-        LEFT JOIN benchmark_attempts a ON a.run_id = r.id
+        FROM quiz_runs r
+        JOIN quiz_targets t ON t.id = r.target_id
+        LEFT JOIN quiz_attempts a ON a.run_id = r.id
         WHERE r.user_id = $1
           AND r.target_id = $2
           AND (
@@ -406,15 +406,15 @@ class PostgresBenchmarkRepository:
         target_id: UUID,
         target_slug: str,
         quiz_id: str,
-        mode: BenchmarkMode,
-        engine: BenchmarkEngine,
+        mode: QuizMode,
+        engine: QuizEngine,
         provider: str,
         model: str,
         config: dict[str, Any],
         job_id: UUID | None = None,
-    ) -> BenchmarkRunRecord:
+    ) -> QuizRunRecord:
         sql = """
-        INSERT INTO benchmark_runs (
+        INSERT INTO quiz_runs (
             user_id, job_id, target_id, quiz_id, mode, engine, provider, model, config
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
@@ -435,30 +435,30 @@ class PostgresBenchmarkRepository:
             )
             record = await self.get_run(as_uuid(run_id), user_id=user_id)
         if record is None:
-            raise RuntimeError("benchmark run disappeared after insert")
+            raise RuntimeError("quiz run disappeared after insert")
         return record
 
-    async def attach_job(self, run_id: UUID, *, user_id: UUID, job_id: UUID) -> BenchmarkRunRecord:
+    async def attach_job(self, run_id: UUID, *, user_id: UUID, job_id: UUID) -> QuizRunRecord:
         async with db_errors():
             updated = await self._conn.fetchval(
-                "UPDATE benchmark_runs SET job_id = $3, updated_at = now() "
+                "UPDATE quiz_runs SET job_id = $3, updated_at = now() "
                 "WHERE id = $1 AND user_id = $2 RETURNING id",
                 run_id,
                 user_id,
                 job_id,
             )
             if updated is None:
-                raise NotFoundError("benchmark run not found")
+                raise NotFoundError("quiz run not found")
             record = await self.get_run(run_id, user_id=user_id)
         if record is None:
-            raise NotFoundError("benchmark run not found")
+            raise NotFoundError("quiz run not found")
         return record
 
-    async def get_run(self, run_id: UUID, *, user_id: UUID) -> BenchmarkRunRecord | None:
+    async def get_run(self, run_id: UUID, *, user_id: UUID) -> QuizRunRecord | None:
         sql = f"""
         SELECT {_RUN_COLS}
-        FROM benchmark_runs r
-        JOIN benchmark_targets t ON t.id = r.target_id
+        FROM quiz_runs r
+        JOIN quiz_targets t ON t.id = r.target_id
         WHERE r.id = $1 AND r.user_id = $2
         """  # noqa: S608
         async with db_errors():
@@ -471,16 +471,16 @@ class PostgresBenchmarkRepository:
         user_id: UUID,
         target_slug: str | None = None,
         quiz_id: str | None = None,
-        mode: BenchmarkMode | None = None,
+        mode: QuizMode | None = None,
         provider: str | None = None,
         execution_status: ExecutionStatus | None = None,
         evaluation_status: EvaluationStatus | None = None,
         limit: int = 50,
-    ) -> Sequence[BenchmarkRunRecord]:
+    ) -> Sequence[QuizRunRecord]:
         sql = f"""
         SELECT {_RUN_COLS}
-        FROM benchmark_runs r
-        JOIN benchmark_targets t ON t.id = r.target_id
+        FROM quiz_runs r
+        JOIN quiz_targets t ON t.id = r.target_id
         WHERE r.user_id = $1
           AND ($2::text IS NULL OR t.slug = $2)
           AND ($3::text IS NULL OR r.quiz_id = $3)
@@ -505,22 +505,19 @@ class PostgresBenchmarkRepository:
             )
         return [_run_from_row(r) for r in rows]
 
-    async def cancel_run(
-        self, run_id: UUID, *, user_id: UUID, reason: str | None
-    ) -> BenchmarkRunRecord:
+    async def cancel_run(self, run_id: UUID, *, user_id: UUID, reason: str | None) -> QuizRunRecord:
         async with db_errors(), self._conn.transaction():
             row = await self._conn.fetchrow(
-                "SELECT execution_status FROM benchmark_runs "
-                "WHERE id = $1 AND user_id = $2 FOR UPDATE",
+                "SELECT execution_status FROM quiz_runs WHERE id = $1 AND user_id = $2 FOR UPDATE",
                 run_id,
                 user_id,
             )
             if row is None:
-                raise NotFoundError("benchmark run not found")
+                raise NotFoundError("quiz run not found")
             if row["execution_status"] in ("pending", "running"):
                 await self._conn.execute(
                     """
-                    UPDATE benchmark_runs
+                    UPDATE quiz_runs
                     SET execution_status = 'cancelled',
                         error_message = coalesce($3, error_message),
                         finished_at = coalesce(finished_at, now()),
@@ -533,54 +530,50 @@ class PostgresBenchmarkRepository:
                 )
             record = await self.get_run(run_id, user_id=user_id)
         if record is None:
-            raise NotFoundError("benchmark run not found")
+            raise NotFoundError("quiz run not found")
         return record
 
     async def _require_owned_run(self, run_id: UUID, *, user_id: UUID) -> None:
         exists = await self._conn.fetchval(
-            "SELECT 1 FROM benchmark_runs WHERE id = $1 AND user_id = $2", run_id, user_id
+            "SELECT 1 FROM quiz_runs WHERE id = $1 AND user_id = $2", run_id, user_id
         )
         if not exists:
-            raise NotFoundError("benchmark run not found")
+            raise NotFoundError("quiz run not found")
 
-    async def list_attempts(
-        self, run_id: UUID, *, user_id: UUID
-    ) -> Sequence[BenchmarkAttemptRecord]:
+    async def list_attempts(self, run_id: UUID, *, user_id: UUID) -> Sequence[QuizAttemptRecord]:
         async with db_errors():
             await self._require_owned_run(run_id, user_id=user_id)
             rows = await self._conn.fetch(
-                "SELECT * FROM benchmark_attempts WHERE run_id = $1 ORDER BY attempt_number ASC",
+                "SELECT * FROM quiz_attempts WHERE run_id = $1 ORDER BY attempt_number ASC",
                 run_id,
             )
         return [_attempt_from_row(r) for r in rows]
 
-    async def list_questions(
-        self, run_id: UUID, *, user_id: UUID
-    ) -> Sequence[BenchmarkQuestionRow]:
+    async def list_questions(self, run_id: UUID, *, user_id: UUID) -> Sequence[QuizQuestionRow]:
         async with db_errors():
             await self._require_owned_run(run_id, user_id=user_id)
             rows = await self._conn.fetch(
-                "SELECT * FROM benchmark_questions WHERE run_id = $1 ORDER BY question_index ASC",
+                "SELECT * FROM quiz_questions WHERE run_id = $1 ORDER BY question_index ASC",
                 run_id,
             )
         return [_question_from_row(r) for r in rows]
 
-    async def list_results(self, run_id: UUID, *, user_id: UUID) -> Sequence[BenchmarkResultRow]:
+    async def list_results(self, run_id: UUID, *, user_id: UUID) -> Sequence[QuizResultRow]:
         async with db_errors():
             await self._require_owned_run(run_id, user_id=user_id)
             rows = await self._conn.fetch(
-                "SELECT * FROM benchmark_results WHERE run_id = $1 ORDER BY question_index ASC",
+                "SELECT * FROM quiz_results WHERE run_id = $1 ORDER BY question_index ASC",
                 run_id,
             )
         return [_result_from_row(r) for r in rows]
 
     async def list_events(
         self, run_id: UUID, *, user_id: UUID, limit: int = 200
-    ) -> Sequence[BenchmarkEventRow]:
+    ) -> Sequence[QuizEventRow]:
         async with db_errors():
             await self._require_owned_run(run_id, user_id=user_id)
             rows = await self._conn.fetch(
-                "SELECT * FROM benchmark_events WHERE run_id = $1 "
+                "SELECT * FROM quiz_events WHERE run_id = $1 "
                 "ORDER BY created_at ASC, id ASC LIMIT $2",
                 run_id,
                 max(1, min(limit, 500)),
@@ -599,21 +592,21 @@ class PostgresBenchmarkRepository:
         progress: dict[str, Any] | None,
         metrics: dict[str, Any] | None,
         error_message: str | None,
-        questions: Sequence[BenchmarkQuestionRecord],
-        results: Sequence[BenchmarkQuestionResultIn],
-        events: Sequence[BenchmarkEventIn],
+        questions: Sequence[QuizQuestionRecord],
+        results: Sequence[QuizQuestionResultIn],
+        events: Sequence[QuizEventIn],
         raw_score: float | None,
         max_score: float | None,
-    ) -> tuple[BenchmarkRunRecord, int, int, int]:
+    ) -> tuple[QuizRunRecord, int, int, int]:
         async with db_errors(), self._conn.transaction():
             run_row = await self._conn.fetchrow(
-                "SELECT execution_status, evaluation_status FROM benchmark_runs "
+                "SELECT execution_status, evaluation_status FROM quiz_runs "
                 "WHERE id = $1 AND user_id = $2 FOR UPDATE",
                 run_id,
                 user_id,
             )
             if run_row is None:
-                raise NotFoundError("benchmark run not found")
+                raise NotFoundError("quiz run not found")
 
             cur_exec = ExecutionStatus(run_row["execution_status"])
             cur_eval = EvaluationStatus(run_row["evaluation_status"])
@@ -622,7 +615,7 @@ class PostgresBenchmarkRepository:
 
             attempt_id = await self._conn.fetchval(
                 """
-                INSERT INTO benchmark_attempts (
+                INSERT INTO quiz_attempts (
                     run_id, attempt_number, moodle_attempt_id, execution_status,
                     evaluation_status, raw_score, max_score, started_at
                 )
@@ -630,23 +623,23 @@ class PostgresBenchmarkRepository:
                 ON CONFLICT (run_id, attempt_number) DO UPDATE
                 SET moodle_attempt_id = coalesce(
                         EXCLUDED.moodle_attempt_id,
-                        benchmark_attempts.moodle_attempt_id
+                        quiz_attempts.moodle_attempt_id
                     ),
                     execution_status = EXCLUDED.execution_status,
                     evaluation_status = EXCLUDED.evaluation_status,
-                    raw_score = coalesce(EXCLUDED.raw_score, benchmark_attempts.raw_score),
-                    max_score = coalesce(EXCLUDED.max_score, benchmark_attempts.max_score),
+                    raw_score = coalesce(EXCLUDED.raw_score, quiz_attempts.raw_score),
+                    max_score = coalesce(EXCLUDED.max_score, quiz_attempts.max_score),
                     finished_at = CASE
                         WHEN EXCLUDED.execution_status IN (
                             'completed', 'partially_completed', 'failed', 'cancelled'
                         )
-                        THEN coalesce(benchmark_attempts.finished_at, now())
-                        ELSE benchmark_attempts.finished_at
+                        THEN coalesce(quiz_attempts.finished_at, now())
+                        ELSE quiz_attempts.finished_at
                     END,
                     graded_at = CASE
                         WHEN EXCLUDED.evaluation_status IN ('partially_graded', 'graded')
                         THEN now()
-                        ELSE benchmark_attempts.graded_at
+                        ELSE quiz_attempts.graded_at
                     END,
                     updated_at = now()
                 RETURNING id
@@ -665,13 +658,13 @@ class PostgresBenchmarkRepository:
             for q in questions:
                 await self._conn.execute(
                     """
-                    INSERT INTO benchmark_questions (
+                    INSERT INTO quiz_questions (
                         run_id, attempt_id, question_id, question_key, question_index,
                         question_type, content, options, has_images, remaining_ms, metadata
                     )
                     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11::jsonb)
                     ON CONFLICT (run_id, question_id) DO UPDATE
-                    SET attempt_id = coalesce(EXCLUDED.attempt_id, benchmark_questions.attempt_id),
+                    SET attempt_id = coalesce(EXCLUDED.attempt_id, quiz_questions.attempt_id),
                         question_key = EXCLUDED.question_key,
                         question_index = EXCLUDED.question_index,
                         question_type = EXCLUDED.question_type,
@@ -699,7 +692,7 @@ class PostgresBenchmarkRepository:
             for res in results:
                 await self._conn.execute(
                     """
-                    INSERT INTO benchmark_results (
+                    INSERT INTO quiz_results (
                         run_id, attempt_id, question_id, question_key, question_index,
                         question_type, is_visual, provider, model, raw_response,
                         selected, selected_option_keys, answer_text, answer_fields,
@@ -718,13 +711,13 @@ class PostgresBenchmarkRepository:
                         $37, $38, $39, $40::jsonb, $41, $42, $43
                     )
                     ON CONFLICT (run_id, question_id) DO UPDATE
-                    SET attempt_id = coalesce(EXCLUDED.attempt_id, benchmark_results.attempt_id),
+                    SET attempt_id = coalesce(EXCLUDED.attempt_id, quiz_results.attempt_id),
                         raw_response = coalesce(
-                            EXCLUDED.raw_response, benchmark_results.raw_response
+                            EXCLUDED.raw_response, quiz_results.raw_response
                         ),
                         selected = EXCLUDED.selected,
                         selected_option_keys = EXCLUDED.selected_option_keys,
-                        answer_text = coalesce(EXCLUDED.answer_text, benchmark_results.answer_text),
+                        answer_text = coalesce(EXCLUDED.answer_text, quiz_results.answer_text),
                         answer_fields = EXCLUDED.answer_fields,
                         extraction_ms = EXCLUDED.extraction_ms,
                         download_ms = EXCLUDED.download_ms,
@@ -739,36 +732,36 @@ class PostgresBenchmarkRepository:
                         error_code = EXCLUDED.error_code,
                         error_message = EXCLUDED.error_message,
                         input_tokens = coalesce(
-                            EXCLUDED.input_tokens, benchmark_results.input_tokens
+                            EXCLUDED.input_tokens, quiz_results.input_tokens
                         ),
                         output_tokens = coalesce(
-                            EXCLUDED.output_tokens, benchmark_results.output_tokens
+                            EXCLUDED.output_tokens, quiz_results.output_tokens
                         ),
                         image_tokens = coalesce(
-                            EXCLUDED.image_tokens, benchmark_results.image_tokens
+                            EXCLUDED.image_tokens, quiz_results.image_tokens
                         ),
                         estimated_cost_usd = coalesce(
-                            EXCLUDED.estimated_cost_usd, benchmark_results.estimated_cost_usd
+                            EXCLUDED.estimated_cost_usd, quiz_results.estimated_cost_usd
                         ),
-                        cost_source = coalesce(EXCLUDED.cost_source, benchmark_results.cost_source),
+                        cost_source = coalesce(EXCLUDED.cost_source, quiz_results.cost_source),
                         mcp_calls = EXCLUDED.mcp_calls,
                         image_count = EXCLUDED.image_count,
                         image_bytes = EXCLUDED.image_bytes,
                         cache_hits = EXCLUDED.cache_hits,
                         cache_misses = EXCLUDED.cache_misses,
-                        correct = coalesce(EXCLUDED.correct, benchmark_results.correct),
-                        score = coalesce(EXCLUDED.score, benchmark_results.score),
-                        max_score = coalesce(EXCLUDED.max_score, benchmark_results.max_score),
+                        correct = coalesce(EXCLUDED.correct, quiz_results.correct),
+                        score = coalesce(EXCLUDED.score, quiz_results.score),
+                        max_score = coalesce(EXCLUDED.max_score, quiz_results.max_score),
                         correct_answer = coalesce(
-                            EXCLUDED.correct_answer, benchmark_results.correct_answer
+                            EXCLUDED.correct_answer, quiz_results.correct_answer
                         ),
                         grading_source = coalesce(
-                            EXCLUDED.grading_source, benchmark_results.grading_source
+                            EXCLUDED.grading_source, quiz_results.grading_source
                         ),
                         grading_note = coalesce(
-                            EXCLUDED.grading_note, benchmark_results.grading_note
+                            EXCLUDED.grading_note, quiz_results.grading_note
                         ),
-                        graded_at = coalesce(EXCLUDED.graded_at, benchmark_results.graded_at),
+                        graded_at = coalesce(EXCLUDED.graded_at, quiz_results.graded_at),
                         updated_at = now()
                     """,
                     run_id,
@@ -821,7 +814,7 @@ class PostgresBenchmarkRepository:
             for ev in events:
                 inserted = await self._conn.fetchval(
                     """
-                    INSERT INTO benchmark_events (
+                    INSERT INTO quiz_events (
                         run_id, event_uid, event_type, payload, created_at
                     )
                     VALUES ($1, $2, $3, $4::jsonb, coalesce($5::timestamptz, now()))
@@ -839,7 +832,7 @@ class PostgresBenchmarkRepository:
 
             await self._conn.execute(
                 """
-                UPDATE benchmark_runs
+                UPDATE quiz_runs
                 SET execution_status = $3,
                     evaluation_status = $4,
                     progress = coalesce($5::jsonb, progress),
@@ -871,7 +864,7 @@ class PostgresBenchmarkRepository:
             )
             record = await self.get_run(run_id, user_id=user_id)
         if record is None:
-            raise NotFoundError("benchmark run not found")
+            raise NotFoundError("quiz run not found")
         return record, q_count, r_count, e_count
 
     async def apply_grades(
@@ -883,13 +876,13 @@ class PostgresBenchmarkRepository:
         source: GradingSource,
         evaluation_status: EvaluationStatus,
         metrics: dict[str, Any],
-    ) -> BenchmarkRunRecord:
+    ) -> QuizRunRecord:
         async with db_errors(), self._conn.transaction():
             await self._require_owned_run(run_id, user_id=user_id)
             for item in updates:
                 await self._conn.execute(
                     """
-                    UPDATE benchmark_results
+                    UPDATE quiz_results
                     SET correct = $3,
                         score = $4,
                         max_score = coalesce($5, max_score),
@@ -913,7 +906,7 @@ class PostgresBenchmarkRepository:
                 )
             await self._conn.execute(
                 """
-                UPDATE benchmark_runs
+                UPDATE quiz_runs
                 SET evaluation_status = $3,
                     metrics = $4::jsonb,
                     graded_at = CASE
@@ -930,5 +923,5 @@ class PostgresBenchmarkRepository:
             )
             record = await self.get_run(run_id, user_id=user_id)
         if record is None:
-            raise NotFoundError("benchmark run not found")
+            raise NotFoundError("quiz run not found")
         return record

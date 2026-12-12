@@ -1,4 +1,4 @@
-"""Benchmark control-plane business logic (ADR-0027)."""
+"""Quiz control-plane business logic (ADR-0027)."""
 
 from collections.abc import Sequence
 from contextlib import suppress
@@ -9,61 +9,15 @@ from ponki_api.errors import ApiError
 from ponki_api.repositories.errors import InvalidJobTransitionError, NotFoundError
 from ponki_api.repositories.interfaces import Repositories
 from ponki_api.repositories.records import (
-    BenchmarkAttemptRecord,
-    BenchmarkEventRow,
-    BenchmarkQuestionRow,
-    BenchmarkResultRow,
-    BenchmarkRunRecord,
-    BenchmarkTargetRecord,
-    BenchmarkUserDefaultsRecord,
     NewJob,
+    QuizAttemptRecord,
+    QuizEventRow,
+    QuizQuestionRow,
+    QuizResultRow,
+    QuizRunRecord,
+    QuizTargetRecord,
+    QuizUserDefaultsRecord,
     WorkerIdentity,
-)
-from ponki_contracts.benchmark_eval import (
-    compute_metrics,
-    derive_evaluation_status,
-    grade_result_with_key,
-)
-from ponki_contracts.benchmarks import (
-    AIProviderName,
-    BenchmarkAttemptView,
-    BenchmarkCancelRequest,
-    BenchmarkCompareResponse,
-    BenchmarkComparisonRow,
-    BenchmarkCreateRequest,
-    BenchmarkEventListResponse,
-    BenchmarkEventView,
-    BenchmarkExecutionConfig,
-    BenchmarkJobPayload,
-    BenchmarkMetricsConfig,
-    BenchmarkMetricsSummary,
-    BenchmarkMode,
-    BenchmarkMultimodalConfig,
-    BenchmarkProgress,
-    BenchmarkQuestionRecord,
-    BenchmarkQuestionResultView,
-    BenchmarkResolveUrlRequest,
-    BenchmarkResolveUrlResponse,
-    BenchmarkResultsResponse,
-    BenchmarkRunListResponse,
-    BenchmarkRunView,
-    BenchmarkSyncGradesPayload,
-    BenchmarkSyncGradesRequest,
-    BenchmarkSyncGradesResponse,
-    BenchmarkTargetCreateRequest,
-    BenchmarkTargetListResponse,
-    BenchmarkTargetStatusUpdateRequest,
-    BenchmarkTargetView,
-    BenchmarkUserDefaults,
-    BenchmarkUserDefaultsUpdateRequest,
-    BenchmarkWorkerSyncAck,
-    BenchmarkWorkerSyncRequest,
-    ContentBlock,
-    EvaluationStatus,
-    ExecutionStatus,
-    ManualAnswerKeyImportRequest,
-    ManualGradeUpdateRequest,
-    QuestionOption,
 )
 from ponki_contracts.errors import ErrorCode
 from ponki_contracts.jobs import JOB_HANDLERS, JobType
@@ -73,10 +27,56 @@ from ponki_contracts.moodle_url import (
     parse_moodle_quiz_url,
     select_target_for_url,
 )
+from ponki_contracts.quiz_eval import (
+    compute_metrics,
+    derive_evaluation_status,
+    grade_result_with_key,
+)
+from ponki_contracts.quizzes import (
+    AIProviderName,
+    ContentBlock,
+    EvaluationStatus,
+    ExecutionStatus,
+    ManualAnswerKeyImportRequest,
+    ManualGradeUpdateRequest,
+    QuestionOption,
+    QuizAttemptView,
+    QuizCancelRequest,
+    QuizCompareResponse,
+    QuizComparisonRow,
+    QuizCreateRequest,
+    QuizEventListResponse,
+    QuizEventView,
+    QuizExecutionConfig,
+    QuizJobPayload,
+    QuizMetricsConfig,
+    QuizMetricsSummary,
+    QuizMode,
+    QuizMultimodalConfig,
+    QuizProgress,
+    QuizQuestionRecord,
+    QuizQuestionResultView,
+    QuizResolveUrlRequest,
+    QuizResolveUrlResponse,
+    QuizResultsResponse,
+    QuizRunListResponse,
+    QuizRunView,
+    QuizSyncGradesPayload,
+    QuizSyncGradesRequest,
+    QuizSyncGradesResponse,
+    QuizTargetCreateRequest,
+    QuizTargetListResponse,
+    QuizTargetStatusUpdateRequest,
+    QuizTargetView,
+    QuizUserDefaults,
+    QuizUserDefaultsUpdateRequest,
+    QuizWorkerSyncAck,
+    QuizWorkerSyncRequest,
+)
 
 
-def _target_view(rec: BenchmarkTargetRecord) -> BenchmarkTargetView:
-    return BenchmarkTargetView(
+def _target_view(rec: QuizTargetRecord) -> QuizTargetView:
+    return QuizTargetView(
         id=rec.id,
         slug=rec.slug,
         label=rec.label,
@@ -96,21 +96,19 @@ def _target_view(rec: BenchmarkTargetRecord) -> BenchmarkTargetView:
     )
 
 
-def _run_view(rec: BenchmarkRunRecord) -> BenchmarkRunView:
-    progress = (
-        BenchmarkProgress.model_validate(rec.progress) if rec.progress else BenchmarkProgress()
-    )
+def _run_view(rec: QuizRunRecord) -> QuizRunView:
+    progress = QuizProgress.model_validate(rec.progress) if rec.progress else QuizProgress()
     metrics = (
-        BenchmarkMetricsSummary.model_validate(rec.metrics)
+        QuizMetricsSummary.model_validate(rec.metrics)
         if rec.metrics
-        else BenchmarkMetricsSummary(
+        else QuizMetricsSummary(
             provider=rec.provider,
             model=rec.model,
             mode=rec.mode.value,
             engine=rec.engine.value,
         )
     )
-    return BenchmarkRunView(
+    return QuizRunView(
         id=rec.id,
         job_id=rec.job_id,
         target_id=rec.target_id,
@@ -134,8 +132,8 @@ def _run_view(rec: BenchmarkRunRecord) -> BenchmarkRunView:
     )
 
 
-def _attempt_view(rec: BenchmarkAttemptRecord) -> BenchmarkAttemptView:
-    return BenchmarkAttemptView(
+def _attempt_view(rec: QuizAttemptRecord) -> QuizAttemptView:
+    return QuizAttemptView(
         id=rec.id,
         run_id=rec.run_id,
         attempt_number=rec.attempt_number,
@@ -150,8 +148,8 @@ def _attempt_view(rec: BenchmarkAttemptRecord) -> BenchmarkAttemptView:
     )
 
 
-def _question_view(rec: BenchmarkQuestionRow) -> BenchmarkQuestionRecord:
-    return BenchmarkQuestionRecord(
+def _question_view(rec: QuizQuestionRow) -> QuizQuestionRecord:
+    return QuizQuestionRecord(
         question_id=rec.question_id,
         question_key=rec.question_key,
         question_index=rec.question_index,
@@ -165,9 +163,9 @@ def _question_view(rec: BenchmarkQuestionRow) -> BenchmarkQuestionRecord:
 
 
 def _result_view(
-    rec: BenchmarkResultRow, question_map: dict[str, BenchmarkQuestionRecord] | None = None
-) -> BenchmarkQuestionResultView:
-    return BenchmarkQuestionResultView(
+    rec: QuizResultRow, question_map: dict[str, QuizQuestionRecord] | None = None
+) -> QuizQuestionResultView:
+    return QuizQuestionResultView(
         id=rec.id,
         run_id=rec.run_id,
         attempt_id=rec.attempt_id,
@@ -216,8 +214,8 @@ def _result_view(
     )
 
 
-def _event_view(rec: BenchmarkEventRow) -> BenchmarkEventView:
-    return BenchmarkEventView(
+def _event_view(rec: QuizEventRow) -> QuizEventView:
+    return QuizEventView(
         id=rec.id,
         run_id=rec.run_id,
         event_uid=rec.event_uid,
@@ -231,11 +229,11 @@ def _event_view(rec: BenchmarkEventRow) -> BenchmarkEventView:
 
 
 async def register_target(
-    repos: Repositories, *, user_id: UUID, request: BenchmarkTargetCreateRequest
-) -> BenchmarkTargetView:
+    repos: Repositories, *, user_id: UUID, request: QuizTargetCreateRequest
+) -> QuizTargetView:
     host = (urlparse(request.base_url).hostname or "").lower()
     hosts = sorted({h.lower() for h in [*request.allowed_hosts, host] if h})
-    rec = await repos.benchmarks.upsert_target(
+    rec = await repos.quizzes.upsert_target(
         user_id=user_id,
         slug=request.slug,
         label=request.label,
@@ -251,9 +249,9 @@ async def register_target(
     return _target_view(rec)
 
 
-async def list_targets(repos: Repositories, *, user_id: UUID) -> BenchmarkTargetListResponse:
-    items = await repos.benchmarks.list_targets(user_id=user_id)
-    return BenchmarkTargetListResponse(items=[_target_view(t) for t in items])
+async def list_targets(repos: Repositories, *, user_id: UUID) -> QuizTargetListResponse:
+    items = await repos.quizzes.list_targets(user_id=user_id)
+    return QuizTargetListResponse(items=[_target_view(t) for t in items])
 
 
 async def update_target_status(
@@ -261,9 +259,9 @@ async def update_target_status(
     *,
     user_id: UUID,
     slug: str,
-    request: BenchmarkTargetStatusUpdateRequest,
-) -> BenchmarkTargetView:
-    rec = await repos.benchmarks.update_target_status(
+    request: QuizTargetStatusUpdateRequest,
+) -> QuizTargetView:
+    rec = await repos.quizzes.update_target_status(
         slug,
         user_id=user_id,
         connection_status=request.connection_status,
@@ -273,26 +271,26 @@ async def update_target_status(
     return _target_view(rec)
 
 
-def _defaults_view(rec: BenchmarkUserDefaultsRecord | None) -> BenchmarkUserDefaults:
+def _defaults_view(rec: QuizUserDefaultsRecord | None) -> QuizUserDefaults:
     if rec is None:
-        return BenchmarkUserDefaults()
+        return QuizUserDefaults()
     cfg = rec.config or {}
     execution = (
-        BenchmarkExecutionConfig.model_validate(cfg["execution"])
+        QuizExecutionConfig.model_validate(cfg["execution"])
         if isinstance(cfg.get("execution"), dict)
-        else BenchmarkExecutionConfig()
+        else QuizExecutionConfig()
     )
     multimodal = (
-        BenchmarkMultimodalConfig.model_validate(cfg["multimodal"])
+        QuizMultimodalConfig.model_validate(cfg["multimodal"])
         if isinstance(cfg.get("multimodal"), dict)
-        else BenchmarkMultimodalConfig()
+        else QuizMultimodalConfig()
     )
     metrics = (
-        BenchmarkMetricsConfig.model_validate(cfg["metrics"])
+        QuizMetricsConfig.model_validate(cfg["metrics"])
         if isinstance(cfg.get("metrics"), dict)
-        else BenchmarkMetricsConfig()
+        else QuizMetricsConfig()
     )
-    return BenchmarkUserDefaults(
+    return QuizUserDefaults(
         default_target=rec.default_target,
         mode=rec.mode,
         engine=rec.engine,
@@ -305,16 +303,16 @@ def _defaults_view(rec: BenchmarkUserDefaultsRecord | None) -> BenchmarkUserDefa
     )
 
 
-async def get_user_defaults(repos: Repositories, *, user_id: UUID) -> BenchmarkUserDefaults:
-    rec = await repos.benchmarks.get_user_defaults(user_id=user_id)
+async def get_user_defaults(repos: Repositories, *, user_id: UUID) -> QuizUserDefaults:
+    rec = await repos.quizzes.get_user_defaults(user_id=user_id)
     return _defaults_view(rec)
 
 
 async def update_user_defaults(
-    repos: Repositories, *, user_id: UUID, request: BenchmarkUserDefaultsUpdateRequest
-) -> BenchmarkUserDefaults:
+    repos: Repositories, *, user_id: UUID, request: QuizUserDefaultsUpdateRequest
+) -> QuizUserDefaults:
     if request.default_target is not None:
-        target = await repos.benchmarks.get_target_by_slug(request.default_target, user_id=user_id)
+        target = await repos.quizzes.get_target_by_slug(request.default_target, user_id=user_id)
         if target is None or not target.enabled:
             raise ApiError(
                 ErrorCode.NOT_FOUND,
@@ -325,7 +323,7 @@ async def update_user_defaults(
         "multimodal": request.multimodal.model_dump(mode="json"),
         "metrics": request.metrics.model_dump(mode="json"),
     }
-    rec = await repos.benchmarks.upsert_user_defaults(
+    rec = await repos.quizzes.upsert_user_defaults(
         user_id=user_id,
         default_target=request.default_target,
         mode=request.mode,
@@ -338,21 +336,21 @@ async def update_user_defaults(
 
 
 async def resolve_moodle_url(
-    repos: Repositories, *, user_id: UUID, request: BenchmarkResolveUrlRequest
-) -> BenchmarkResolveUrlResponse:
+    repos: Repositories, *, user_id: UUID, request: QuizResolveUrlRequest
+) -> QuizResolveUrlResponse:
     try:
         parsed = parse_moodle_quiz_url(request.url)
     except MoodleUrlError as exc:
         raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc)) from None
 
     defaults = await get_user_defaults(repos, user_id=user_id)
-    targets = await repos.benchmarks.list_targets(user_id=user_id)
+    targets = await repos.quizzes.list_targets(user_id=user_id)
     selected, enabled_candidates, disabled_candidates = select_target_for_url(
         parsed, targets, preferred_slug=defaults.default_target
     )
     if selected is None and len(enabled_candidates) > 1:
         names = ", ".join(t.slug for t in enabled_candidates)
-        return BenchmarkResolveUrlResponse(
+        return QuizResolveUrlResponse(
             parsed=parsed,
             registered=True,
             target=None,
@@ -370,15 +368,15 @@ async def resolve_moodle_url(
             disabled_match = disabled_candidates[0]
             msg = (
                 f"La instancia Moodle '{disabled_match.slug}' ({parsed.host}) está deshabilitada. "
-                "Habilítala antes de ejecutar benchmarks."
+                "Habilítala antes de ejecutar cuestionarios."
             )
         else:
             msg = (
                 f"El dominio '{parsed.host}' no está registrado como conexión Moodle autorizada. "
                 "Registra primero la instancia en 'Conexiones Moodle' o con "
-                "`ponki benchmark targets add`."
+                "`ponki quiz targets add`."
             )
-        return BenchmarkResolveUrlResponse(
+        return QuizResolveUrlResponse(
             parsed=parsed,
             registered=False,
             target=None,
@@ -392,7 +390,7 @@ async def resolve_moodle_url(
 
     existing_run_id: UUID | None = None
     if parsed.attempt_id:
-        prior = await repos.benchmarks.find_run_by_moodle_attempt(
+        prior = await repos.quizzes.find_run_by_moodle_attempt(
             user_id=user_id,
             target_id=enabled_match.id,
             moodle_attempt_id=parsed.attempt_id,
@@ -400,7 +398,7 @@ async def resolve_moodle_url(
         if prior is not None:
             existing_run_id = prior.id
     if existing_run_id is None and parsed.quiz_id:
-        recent = await repos.benchmarks.list_runs(
+        recent = await repos.quizzes.list_runs(
             user_id=user_id,
             target_slug=enabled_match.slug,
             quiz_id=parsed.quiz_id,
@@ -428,7 +426,7 @@ async def resolve_moodle_url(
             f"Enlace de cuestionario {parsed.quiz_id or '—'} reconocido en '{enabled_match.slug}'."
         )
 
-    return BenchmarkResolveUrlResponse(
+    return QuizResolveUrlResponse(
         parsed=parsed,
         registered=True,
         target=_target_view(enabled_match),
@@ -443,12 +441,12 @@ async def resolve_moodle_url(
 # ---------------------------------------------------------------- runs
 
 
-async def create_benchmark(
-    repos: Repositories, *, user_id: UUID, request: BenchmarkCreateRequest
-) -> BenchmarkRunView:
+async def create_quiz_run(
+    repos: Repositories, *, user_id: UUID, request: QuizCreateRequest
+) -> QuizRunView:
     defaults = await get_user_defaults(repos, user_id=user_id)
 
-    target: BenchmarkTargetRecord | None = None
+    target: QuizTargetRecord | None = None
     quiz_id = request.quiz_id
     source_url: str | None = None
     moodle_attempt_id = request.moodle_attempt_id
@@ -460,7 +458,7 @@ async def create_benchmark(
         except MoodleUrlError as exc:
             raise ApiError(ErrorCode.VALIDATION_ERROR, str(exc)) from None
         source_url = parsed.normalized_url
-        targets = await repos.benchmarks.list_targets(user_id=user_id)
+        targets = await repos.quizzes.list_targets(user_id=user_id)
         preferred = request.target or defaults.default_target
         selected, enabled_candidates, disabled_candidates = select_target_for_url(
             parsed, targets, preferred_slug=preferred
@@ -503,7 +501,7 @@ async def create_benchmark(
             if parsed.quiz_id is not None:
                 quiz_id = parsed.quiz_id
             elif moodle_attempt_id is not None:
-                prior = await repos.benchmarks.find_run_by_moodle_attempt(
+                prior = await repos.quizzes.find_run_by_moodle_attempt(
                     user_id=user_id,
                     target_id=target.id,
                     moodle_attempt_id=moodle_attempt_id,
@@ -518,7 +516,7 @@ async def create_benchmark(
         slug = request.target or defaults.default_target
         if not slug:
             raise ApiError(ErrorCode.VALIDATION_ERROR, "target slug or moodle_url is required")
-        target = await repos.benchmarks.get_target_by_slug(slug, user_id=user_id)
+        target = await repos.quizzes.get_target_by_slug(slug, user_id=user_id)
         if target is None or not target.enabled:
             raise ApiError(
                 ErrorCode.NOT_FOUND,
@@ -547,7 +545,7 @@ async def create_benchmark(
     if start_page is not None:
         config["start_page"] = start_page
 
-    run = await repos.benchmarks.create_run(
+    run = await repos.quizzes.create_run(
         user_id=user_id,
         target_id=target.id,
         target_slug=target.slug,
@@ -558,8 +556,8 @@ async def create_benchmark(
         model=model,
         config=config,
     )
-    payload = BenchmarkJobPayload(
-        benchmark_run_id=run.id,
+    payload = QuizJobPayload(
+        quiz_run_id=run.id,
         target=target.slug,
         quiz_id=quiz_id,
         source_url=source_url,
@@ -573,11 +571,11 @@ async def create_benchmark(
         multimodal=multimodal,
         metrics=metrics,
     )
-    spec = JOB_HANDLERS[JobType.BENCHMARK_MOODLE]
+    spec = JOB_HANDLERS[JobType.QUIZ_MOODLE]
     outcome = await repos.jobs.create(
         NewJob(
             user_id=user_id,
-            type=JobType.BENCHMARK_MOODLE,
+            type=JobType.QUIZ_MOODLE,
             payload=payload.model_dump(mode="json"),
             required_capabilities=spec.required_capabilities,
             priority=request.priority,
@@ -587,23 +585,23 @@ async def create_benchmark(
             idempotency_key=request.idempotency_key,
         )
     )
-    run = await repos.benchmarks.attach_job(run.id, user_id=user_id, job_id=outcome.job.id)
+    run = await repos.quizzes.attach_job(run.id, user_id=user_id, job_id=outcome.job.id)
     return _run_view(run)
 
 
-async def list_benchmarks(
+async def list_quiz_runs(
     repos: Repositories,
     *,
     user_id: UUID,
     target_slug: str | None = None,
     quiz_id: str | None = None,
-    mode: BenchmarkMode | None = None,
+    mode: QuizMode | None = None,
     provider: str | None = None,
     execution_status: ExecutionStatus | None = None,
     evaluation_status: EvaluationStatus | None = None,
     limit: int = 50,
-) -> BenchmarkRunListResponse:
-    rows = await repos.benchmarks.list_runs(
+) -> QuizRunListResponse:
+    rows = await repos.quizzes.list_runs(
         user_id=user_id,
         target_slug=target_slug,
         quiz_id=quiz_id,
@@ -613,53 +611,49 @@ async def list_benchmarks(
         evaluation_status=evaluation_status,
         limit=limit,
     )
-    return BenchmarkRunListResponse(items=[_run_view(r) for r in rows])
+    return QuizRunListResponse(items=[_run_view(r) for r in rows])
 
 
-async def get_benchmark(
-    repos: Repositories, *, user_id: UUID, benchmark_id: UUID
-) -> BenchmarkRunView:
-    row = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+async def get_quiz_run(repos: Repositories, *, user_id: UUID, run_id: UUID) -> QuizRunView:
+    row = await repos.quizzes.get_run(run_id, user_id=user_id)
     if row is None:
-        raise NotFoundError("benchmark run not found")
+        raise NotFoundError("quiz run not found")
     return _run_view(row)
 
 
-async def cancel_benchmark(
+async def cancel_quiz_run(
     repos: Repositories,
     *,
     user_id: UUID,
-    benchmark_id: UUID,
-    request: BenchmarkCancelRequest | None,
-) -> BenchmarkRunView:
-    run = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+    run_id: UUID,
+    request: QuizCancelRequest | None,
+) -> QuizRunView:
+    run = await repos.quizzes.get_run(run_id, user_id=user_id)
     if run is None:
-        raise NotFoundError("benchmark run not found")
+        raise NotFoundError("quiz run not found")
     reason = request.reason if request else None
     if run.job_id is not None:
         with suppress(NotFoundError, InvalidJobTransitionError):
             await repos.jobs.cancel(run.job_id, user_id=user_id, reason=reason)
-    cancelled = await repos.benchmarks.cancel_run(benchmark_id, user_id=user_id, reason=reason)
+    cancelled = await repos.quizzes.cancel_run(run_id, user_id=user_id, reason=reason)
     return _run_view(cancelled)
 
 
-async def get_benchmark_results(
-    repos: Repositories, *, user_id: UUID, benchmark_id: UUID
-) -> BenchmarkResultsResponse:
-    run = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+async def get_quiz_results(
+    repos: Repositories, *, user_id: UUID, run_id: UUID
+) -> QuizResultsResponse:
+    run = await repos.quizzes.get_run(run_id, user_id=user_id)
     if run is None:
-        raise NotFoundError("benchmark run not found")
-    attempts = await repos.benchmarks.list_attempts(benchmark_id, user_id=user_id)
+        raise NotFoundError("quiz run not found")
+    attempts = await repos.quizzes.list_attempts(run_id, user_id=user_id)
     questions = [
-        _question_view(q)
-        for q in await repos.benchmarks.list_questions(benchmark_id, user_id=user_id)
+        _question_view(q) for q in await repos.quizzes.list_questions(run_id, user_id=user_id)
     ]
     q_map = {q.question_id: q for q in questions}
     results = [
-        _result_view(r, q_map)
-        for r in await repos.benchmarks.list_results(benchmark_id, user_id=user_id)
+        _result_view(r, q_map) for r in await repos.quizzes.list_results(run_id, user_id=user_id)
     ]
-    return BenchmarkResultsResponse(
+    return QuizResultsResponse(
         run=_run_view(run),
         attempts=[_attempt_view(a) for a in attempts],
         questions=questions,
@@ -667,22 +661,20 @@ async def get_benchmark_results(
     )
 
 
-async def get_benchmark_events(
-    repos: Repositories, *, user_id: UUID, benchmark_id: UUID, limit: int = 200
-) -> BenchmarkEventListResponse:
-    rows = await repos.benchmarks.list_events(benchmark_id, user_id=user_id, limit=limit)
-    return BenchmarkEventListResponse(items=[_event_view(e) for e in rows])
+async def get_quiz_events(
+    repos: Repositories, *, user_id: UUID, run_id: UUID, limit: int = 200
+) -> QuizEventListResponse:
+    rows = await repos.quizzes.list_events(run_id, user_id=user_id, limit=limit)
+    return QuizEventListResponse(items=[_event_view(e) for e in rows])
 
 
-async def get_benchmark_metrics(
-    repos: Repositories, *, user_id: UUID, benchmark_id: UUID
-) -> BenchmarkMetricsSummary:
-    run = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+async def get_quiz_metrics(
+    repos: Repositories, *, user_id: UUID, run_id: UUID
+) -> QuizMetricsSummary:
+    run = await repos.quizzes.get_run(run_id, user_id=user_id)
     if run is None:
-        raise NotFoundError("benchmark run not found")
-    results = [
-        _result_view(r) for r in await repos.benchmarks.list_results(benchmark_id, user_id=user_id)
-    ]
+        raise NotFoundError("quiz run not found")
+    results = [_result_view(r) for r in await repos.quizzes.list_results(run_id, user_id=user_id)]
     if results:
         return compute_metrics(
             results,
@@ -697,23 +689,23 @@ async def get_benchmark_metrics(
     return _run_view(run).metrics
 
 
-async def compare_benchmarks(
+async def compare_quizzes(
     repos: Repositories,
     *,
     user_id: UUID,
     quiz_id: str | None = None,
     target_slug: str | None = None,
     limit: int = 50,
-) -> BenchmarkCompareResponse:
-    runs = await repos.benchmarks.list_runs(
+) -> QuizCompareResponse:
+    runs = await repos.quizzes.list_runs(
         user_id=user_id, target_slug=target_slug, quiz_id=quiz_id, limit=limit
     )
-    rows: list[BenchmarkComparisonRow] = []
+    rows: list[QuizComparisonRow] = []
     for rec in runs:
         view = _run_view(rec)
         m = view.metrics
         rows.append(
-            BenchmarkComparisonRow(
+            QuizComparisonRow(
                 run_id=view.id,
                 target_slug=view.target_slug,
                 quiz_id=view.quiz_id,
@@ -737,7 +729,7 @@ async def compare_benchmarks(
                 created_at=view.created_at,
             )
         )
-    return BenchmarkCompareResponse(items=rows)
+    return QuizCompareResponse(items=rows)
 
 
 # ---------------------------------------------------------------- deferred evaluation
@@ -747,31 +739,31 @@ async def request_grade_sync(
     repos: Repositories,
     *,
     user_id: UUID,
-    benchmark_id: UUID,
-    request: BenchmarkSyncGradesRequest | None,
-) -> BenchmarkSyncGradesResponse:
+    run_id: UUID,
+    request: QuizSyncGradesRequest | None,
+) -> QuizSyncGradesResponse:
     """Queue an independent worker job to fetch Moodle grades without re-running the quiz."""
-    run = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+    run = await repos.quizzes.get_run(run_id, user_id=user_id)
     if run is None:
-        raise NotFoundError("benchmark run not found")
+        raise NotFoundError("quiz run not found")
     moodle_attempt_id = request.moodle_attempt_id if request else None
     if moodle_attempt_id is None:
-        attempts = await repos.benchmarks.list_attempts(benchmark_id, user_id=user_id)
+        attempts = await repos.quizzes.list_attempts(run_id, user_id=user_id)
         for att in reversed(attempts):
             if att.moodle_attempt_id:
                 moodle_attempt_id = att.moodle_attempt_id
                 break
-    payload = BenchmarkSyncGradesPayload(
-        benchmark_run_id=run.id,
+    payload = QuizSyncGradesPayload(
+        quiz_run_id=run.id,
         target=run.target_slug,
         quiz_id=run.quiz_id,
         moodle_attempt_id=moodle_attempt_id,
     )
-    spec = JOB_HANDLERS[JobType.BENCHMARK_SYNC_GRADES]
+    spec = JOB_HANDLERS[JobType.QUIZ_SYNC_GRADES]
     outcome = await repos.jobs.create(
         NewJob(
             user_id=user_id,
-            type=JobType.BENCHMARK_SYNC_GRADES,
+            type=JobType.QUIZ_SYNC_GRADES,
             payload=payload.model_dump(mode="json"),
             required_capabilities=spec.required_capabilities,
             priority=60,
@@ -781,7 +773,7 @@ async def request_grade_sync(
             idempotency_key=None,
         )
     )
-    return BenchmarkSyncGradesResponse(
+    return QuizSyncGradesResponse(
         run_id=run.id, job_id=outcome.job.id, status=outcome.job.status.value
     )
 
@@ -790,13 +782,13 @@ async def import_answer_keys(
     repos: Repositories,
     *,
     user_id: UUID,
-    benchmark_id: UUID,
+    run_id: UUID,
     request: ManualAnswerKeyImportRequest,
-) -> BenchmarkResultsResponse:
-    run = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+) -> QuizResultsResponse:
+    run = await repos.quizzes.get_run(run_id, user_id=user_id)
     if run is None:
-        raise NotFoundError("benchmark run not found")
-    rows = await repos.benchmarks.list_results(benchmark_id, user_id=user_id)
+        raise NotFoundError("quiz run not found")
+    rows = await repos.quizzes.list_results(run_id, user_id=user_id)
     views = [_result_view(r) for r in rows]
 
     by_key = {v.question_key: v for v in views}
@@ -804,10 +796,10 @@ async def import_answer_keys(
     by_idx = {v.question_index: v for v in views}
 
     updates: list[dict[str, object]] = []
-    updated_map: dict[str, BenchmarkQuestionResultView] = {v.question_id: v for v in views}
+    updated_map: dict[str, QuizQuestionResultView] = {v.question_id: v for v in views}
 
     for entry in request.entries:
-        target_res: BenchmarkQuestionResultView | None = None
+        target_res: QuizQuestionResultView | None = None
         if entry.question_key and entry.question_key in by_key:
             target_res = by_key[entry.question_key]
         elif entry.question_id and entry.question_id in by_id:
@@ -838,7 +830,7 @@ async def import_answer_keys(
             }
         )
 
-    recalculated_views: Sequence[BenchmarkQuestionResultView] = [
+    recalculated_views: Sequence[QuizQuestionResultView] = [
         updated_map[v.question_id] for v in views
     ]
     eval_status = derive_evaluation_status(recalculated_views, current=run.evaluation_status)
@@ -852,28 +844,28 @@ async def import_answer_keys(
             "engine": run.engine.value,
         },
     )
-    await repos.benchmarks.apply_grades(
-        benchmark_id,
+    await repos.quizzes.apply_grades(
+        run_id,
         user_id=user_id,
         updates=updates,
         source=request.source,
         evaluation_status=eval_status,
         metrics=metrics.model_dump(mode="json"),
     )
-    return await get_benchmark_results(repos, user_id=user_id, benchmark_id=benchmark_id)
+    return await get_quiz_results(repos, user_id=user_id, run_id=run_id)
 
 
 async def apply_manual_grades(
     repos: Repositories,
     *,
     user_id: UUID,
-    benchmark_id: UUID,
+    run_id: UUID,
     request: ManualGradeUpdateRequest,
-) -> BenchmarkResultsResponse:
-    run = await repos.benchmarks.get_run(benchmark_id, user_id=user_id)
+) -> QuizResultsResponse:
+    run = await repos.quizzes.get_run(run_id, user_id=user_id)
     if run is None:
-        raise NotFoundError("benchmark run not found")
-    rows = await repos.benchmarks.list_results(benchmark_id, user_id=user_id)
+        raise NotFoundError("quiz run not found")
+    rows = await repos.quizzes.list_results(run_id, user_id=user_id)
     views = [_result_view(r) for r in rows]
     updated_map = {v.question_id: v for v in views}
 
@@ -928,29 +920,29 @@ async def apply_manual_grades(
             "engine": run.engine.value,
         },
     )
-    await repos.benchmarks.apply_grades(
-        benchmark_id,
+    await repos.quizzes.apply_grades(
+        run_id,
         user_id=user_id,
         updates=updates,
         source=request.source,
         evaluation_status=eval_status,
         metrics=metrics.model_dump(mode="json"),
     )
-    return await get_benchmark_results(repos, user_id=user_id, benchmark_id=benchmark_id)
+    return await get_quiz_results(repos, user_id=user_id, run_id=run_id)
 
 
 # ---------------------------------------------------------------- worker sync
 
 
-async def worker_sync_benchmark(
+async def worker_sync_quiz(
     repos: Repositories,
     *,
     identity: WorkerIdentity,
-    benchmark_id: UUID,
-    request: BenchmarkWorkerSyncRequest,
-) -> BenchmarkWorkerSyncAck:
-    run, q_count, r_count, e_count = await repos.benchmarks.worker_sync(
-        benchmark_id,
+    run_id: UUID,
+    request: QuizWorkerSyncRequest,
+) -> QuizWorkerSyncAck:
+    run, q_count, r_count, e_count = await repos.quizzes.worker_sync(
+        run_id,
         user_id=identity.user_id,
         attempt_number=request.attempt_number,
         moodle_attempt_id=request.moodle_attempt_id,
@@ -967,7 +959,7 @@ async def worker_sync_benchmark(
     )
     # Recompute authoritative aggregate metrics whenever results are synced.
     if r_count > 0:
-        rows = await repos.benchmarks.list_results(benchmark_id, user_id=identity.user_id)
+        rows = await repos.quizzes.list_results(run_id, user_id=identity.user_id)
         views = [_result_view(r) for r in rows]
         eval_status = request.evaluation_status or derive_evaluation_status(
             views, current=run.evaluation_status
@@ -982,8 +974,8 @@ async def worker_sync_benchmark(
                 "engine": run.engine.value,
             },
         )
-        run, _, _, _ = await repos.benchmarks.worker_sync(
-            benchmark_id,
+        run, _, _, _ = await repos.quizzes.worker_sync(
+            run_id,
             user_id=identity.user_id,
             attempt_number=request.attempt_number,
             moodle_attempt_id=None,
@@ -998,7 +990,7 @@ async def worker_sync_benchmark(
             raw_score=None,
             max_score=None,
         )
-    return BenchmarkWorkerSyncAck(
+    return QuizWorkerSyncAck(
         run_id=run.id,
         execution_status=run.execution_status,
         evaluation_status=run.evaluation_status,

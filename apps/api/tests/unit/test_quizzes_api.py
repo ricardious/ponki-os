@@ -1,12 +1,12 @@
-"""Unit tests for Benchmark FastAPI endpoints, worker sync, deferred & manual grading."""
+"""Unit tests for Quiz FastAPI endpoints, worker sync, deferred & manual grading."""
 
 from ponki_contracts.jobs import Capability
 
 
-def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, make_worker):
+def test_quiz_full_lifecycle_deferred_and_manual_grading(client, admin, make_worker):
     # 1. Register authorized Moodle target
     resp = client.post(
-        "/api/v1/benchmarks/targets",
+        "/api/v1/quizzes/targets",
         json={
             "slug": "moodle-lab",
             "label": "Lab Moodle",
@@ -20,15 +20,15 @@ def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, mak
 
     # Unregistered target rejected
     bad = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={"target": "unknown-lab", "quiz_id": "42", "model": "gpt-4o-mini"},
         headers=admin,
     )
     assert bad.status_code == 404
 
-    # 2. Create benchmark run -> queues job
+    # 2. Create quiz run -> queues job
     created = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={
             "target": "moodle-lab",
             "quiz_id": "42",
@@ -47,7 +47,7 @@ def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, mak
     assert run["job_id"] is not None
 
     # 3. Worker syncs questions & results with deferred/unavailable grades (idempotent events)
-    worker = make_worker(capabilities=frozenset({Capability.BENCHMARK_MOODLE}))
+    worker = make_worker(capabilities=frozenset({Capability.QUIZ_MOODLE}))
     sync_payload = {
         "attempt_number": 1,
         "moodle_attempt_id": "att-999",
@@ -147,19 +147,19 @@ def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, mak
         ],
     }
     sync1 = client.post(
-        f"/api/v1/benchmarks/{run_id}/worker-sync", json=sync_payload, headers=worker.headers
+        f"/api/v1/quizzes/{run_id}/worker-sync", json=sync_payload, headers=worker.headers
     )
     assert sync1.status_code == 200, sync1.text
     assert sync1.json()["synced_events"] == 1
     # Replay same batch -> event deduplicated
     sync2 = client.post(
-        f"/api/v1/benchmarks/{run_id}/worker-sync", json=sync_payload, headers=worker.headers
+        f"/api/v1/quizzes/{run_id}/worker-sync", json=sync_payload, headers=worker.headers
     )
     assert sync2.status_code == 200
     assert sync2.json()["synced_events"] == 0
 
     # Verify execution=completed, evaluation=unavailable, accuracy=None (NOT 0!)
-    metrics = client.get(f"/api/v1/benchmarks/{run_id}/metrics", headers=admin).json()
+    metrics = client.get(f"/api/v1/quizzes/{run_id}/metrics", headers=admin).json()
     assert metrics["total_questions"] == 2
     assert metrics["graded_questions"] == 0
     assert metrics["pending_grading_questions"] == 2
@@ -169,7 +169,7 @@ def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, mak
 
     # 4. Import manual answer key for Q1 (by stable question_key + option_key) -> partially_graded
     imp = client.post(
-        f"/api/v1/benchmarks/{run_id}/answer-keys",
+        f"/api/v1/quizzes/{run_id}/answer-keys",
         json={
             "entries": [
                 {
@@ -188,7 +188,7 @@ def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, mak
 
     # 5. Manually grade Q2 with partial credit (0.5 / 1.0) -> graded
     mg = client.post(
-        f"/api/v1/benchmarks/{run_id}/grade",
+        f"/api/v1/quizzes/{run_id}/grade",
         json={
             "grades": [
                 {
@@ -212,32 +212,32 @@ def test_benchmark_full_lifecycle_deferred_and_manual_grading(client, admin, mak
     assert body["run"]["metrics"]["visual"]["score"] == 0.5
 
     # 6. Queue deferred Moodle grade sync job
-    sg = client.post(f"/api/v1/benchmarks/{run_id}/sync-grades", json={}, headers=admin)
+    sg = client.post(f"/api/v1/quizzes/{run_id}/sync-grades", json={}, headers=admin)
     assert sg.status_code == 202, sg.text
     assert sg.json()["run_id"] == run_id
 
     # 7. Compare endpoint & events endpoint
-    comp = client.get("/api/v1/benchmarks/compare?quiz_id=42", headers=admin)
+    comp = client.get("/api/v1/quizzes/compare?quiz_id=42", headers=admin)
     assert comp.status_code == 200
     assert len(comp.json()["items"]) == 1
-    evs = client.get(f"/api/v1/benchmarks/{run_id}/events", headers=admin)
+    evs = client.get(f"/api/v1/quizzes/{run_id}/events", headers=admin)
     assert evs.status_code == 200
     assert len(evs.json()["items"]) == 1
 
 
-def test_benchmark_cancel_cancels_linked_job(client, admin):
+def test_quiz_cancel_cancels_linked_job(client, admin):
     client.post(
-        "/api/v1/benchmarks/targets",
+        "/api/v1/quizzes/targets",
         json={"slug": "lab-c", "label": "Lab C", "base_url": "https://lab-c.example.edu"},
         headers=admin,
     )
     run = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={"target": "lab-c", "quiz_id": "7", "model": "gpt-4o-mini"},
         headers=admin,
     ).json()
     cancelled = client.post(
-        f"/api/v1/benchmarks/{run['id']}/cancel",
+        f"/api/v1/quizzes/{run['id']}/cancel",
         json={"reason": "user abort"},
         headers=admin,
     )
@@ -250,12 +250,12 @@ def test_benchmark_cancel_cancels_linked_job(client, admin):
 def test_moodle_url_resolution_creation_and_user_defaults(client, admin):
     # 1. Register two Moodle instances (including subpath disambiguation)
     client.post(
-        "/api/v1/benchmarks/targets",
+        "/api/v1/quizzes/targets",
         json={"slug": "campus-main", "label": "Main", "base_url": "https://campus.example.edu"},
         headers=admin,
     )
     client.post(
-        "/api/v1/benchmarks/targets",
+        "/api/v1/quizzes/targets",
         json={
             "slug": "campus-lab",
             "label": "Subpath Lab",
@@ -266,7 +266,7 @@ def test_moodle_url_resolution_creation_and_user_defaults(client, admin):
 
     # 2. Save user defaults
     put_def = client.put(
-        "/api/v1/benchmarks/defaults",
+        "/api/v1/quizzes/defaults",
         json={
             "default_target": "campus-lab",
             "mode": "mcp",
@@ -281,14 +281,14 @@ def test_moodle_url_resolution_creation_and_user_defaults(client, admin):
     assert put_def.status_code == 200, put_def.text
     assert put_def.json()["model"] == "llama3.2-vision"
 
-    got_def = client.get("/api/v1/benchmarks/defaults", headers=admin)
+    got_def = client.get("/api/v1/quizzes/defaults", headers=admin)
     assert got_def.status_code == 200
     assert got_def.json()["mode"] == "mcp"
     assert got_def.json()["execution"]["question_timeout_ms"] == 22000
 
     # 3. Unregistered domain -> resolve tells user to register first; create returns 404
     unreg_res = client.post(
-        "/api/v1/benchmarks/resolve-url",
+        "/api/v1/quizzes/resolve-url",
         json={"url": "https://unregistered.example.edu/mod/quiz/view.php?id=9"},
         headers=admin,
     )
@@ -297,7 +297,7 @@ def test_moodle_url_resolution_creation_and_user_defaults(client, admin):
     assert unreg_res.json()["recommended_action"] == "register_target"
 
     unreg_create = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={"moodle_url": "https://unregistered.example.edu/mod/quiz/view.php?id=9"},
         headers=admin,
     )
@@ -305,15 +305,15 @@ def test_moodle_url_resolution_creation_and_user_defaults(client, admin):
 
     # 4. SSRF URL rejected with validation error
     ssrf = client.post(
-        "/api/v1/benchmarks/resolve-url",
+        "/api/v1/quizzes/resolve-url",
         json={"url": "https://169.254.169.254/mod/quiz/view.php?id=1"},
         headers=admin,
     )
     assert ssrf.status_code == 422
 
-    # 5. Create benchmark passing ONLY a Moodle attempt URL -> resolves subpath target + defaults!
+    # 5. Create quiz run passing ONLY a Moodle attempt URL -> resolves subpath target + defaults!
     created = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={
             "moodle_url": "https://campus.example.edu/lab/mod/quiz/attempt.php?attempt=77&cmid=42&page=1"
         },
@@ -331,7 +331,7 @@ def test_moodle_url_resolution_creation_and_user_defaults(client, admin):
 
     # 6. Resolve review.php URL finds the existing run and recommends sync_grades
     rev = client.post(
-        "/api/v1/benchmarks/resolve-url",
+        "/api/v1/quizzes/resolve-url",
         json={"url": "https://campus.example.edu/lab/mod/quiz/review.php?attempt=77&cmid=42"},
         headers=admin,
     )
@@ -348,7 +348,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
         ("lab-acct-2", "Cuenta 2", "api_token"),
     ):
         r = client.post(
-            "/api/v1/benchmarks/targets",
+            "/api/v1/quizzes/targets",
             json={
                 "slug": slug,
                 "label": f"Lab {acct}",
@@ -363,7 +363,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
 
     # Resolving URL with multiple accounts and no default asks to select one
     amb = client.post(
-        "/api/v1/benchmarks/resolve-url",
+        "/api/v1/quizzes/resolve-url",
         json={"url": "https://multi.example.edu/mod/quiz/view.php?id=10"},
         headers=admin,
     )
@@ -374,7 +374,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
 
     # Creating without target returns 409 conflict listing accounts
     c_amb = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={"moodle_url": "https://multi.example.edu/mod/quiz/view.php?id=10"},
         headers=admin,
     )
@@ -382,7 +382,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
 
     # Explicit target disambiguates immediately
     c_ok = client.post(
-        "/api/v1/benchmarks",
+        "/api/v1/quizzes",
         json={
             "target": "lab-acct-2",
             "moodle_url": "https://multi.example.edu/mod/quiz/view.php?id=10",
@@ -394,7 +394,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
 
     # Marking lab-acct-1 as default auto-selects it for URLs without explicit target
     client.post(
-        "/api/v1/benchmarks/targets",
+        "/api/v1/quizzes/targets",
         json={
             "slug": "lab-acct-1",
             "label": "Lab Cuenta 1",
@@ -406,7 +406,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
         headers=admin,
     )
     res_def = client.post(
-        "/api/v1/benchmarks/resolve-url",
+        "/api/v1/quizzes/resolve-url",
         json={"url": "https://multi.example.edu/mod/quiz/view.php?id=10"},
         headers=admin,
     )
@@ -414,10 +414,10 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
     assert res_def.json()["target"]["slug"] == "lab-acct-1"
 
     # Admin & Worker status updates across all 7 canonical states
-    worker = make_worker(capabilities=frozenset({Capability.BENCHMARK_MOODLE}))
+    worker = make_worker(capabilities=frozenset({Capability.QUIZ_MOODLE}))
     for st in ("connected", "session_expired", "awaiting_manual_auth", "access_denied"):
         upd = client.post(
-            "/api/v1/benchmarks/targets/lab-acct-1/worker-status",
+            "/api/v1/quizzes/targets/lab-acct-1/worker-status",
             json={"connection_status": st, "status_detail": f"state={st}"},
             headers=worker.headers,
         )
@@ -425,7 +425,7 @@ def test_multi_account_same_domain_and_connection_statuses(client, admin, make_w
         assert upd.json()["connection_status"] == st
 
     adm_upd = client.post(
-        "/api/v1/benchmarks/targets/lab-acct-1/status",
+        "/api/v1/quizzes/targets/lab-acct-1/status",
         json={"connection_status": "quiz_unavailable", "status_detail": "closed"},
         headers=admin,
     )

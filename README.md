@@ -88,3 +88,7 @@ PONKI_DATABASE_URL=postgresql://ponki_app:app_local_only@127.0.0.1:55432/ponki_d
 ## Seguridad
 
 No versionar credenciales, tokens, sesiones de navegador ni material académico privado. Los secretos locales viven en `~/.config/ponki/` (`0600`). El worker nunca recibe acceso directo a PostgreSQL, y los agentes aislados nunca reciben tokens de Moodle ni credenciales del sistema.
+
+## Licencia
+
+Distribuido bajo licencia **MIT**. Ver [LICENSE](LICENSE). Los componentes adaptados de terceros conservan sus licencias originales (ver [`third_party/moodlesolver/LICENSE`](third_party/moodlesolver/LICENSE)).

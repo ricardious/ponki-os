@@ -9,7 +9,7 @@ Ejecuta en tu PC:
 ```bash
 uv run ponki doctor                  # permisos 0600, /health de la API, frescura UEDi, agentes y binarios
 uv run ponki status                  # estado de la API y base de datos
-systemctl --user status ponki-worker ponki-telegram-bot ponki-academic-sync.timer ponki-academic-alerts.timer
+systemctl --user status ponki-worker ponki-telegram-bot ponki-dashboard-bridge ponki-academic-sync.timer ponki-academic-alerts.timer
 ```
 
 `ponki doctor` devuelve código de salida `1` si detecta un fallo crítico (por ejemplo, un archivo de credenciales con permisos abiertos o la API caída). No realiza llamadas a modelos de IA.
@@ -58,7 +58,7 @@ uv run ponki backup verify ponki-data.tar.gz
 uv run ponki backup restore ponki-data.tar.gz --overwrite
 
 # 4. Reiniciar servicios y comprobar
-systemctl --user start ponki-worker ponki-telegram-bot
+systemctl --user start ponki-worker ponki-telegram-bot ponki-dashboard-bridge
 uv run ponki doctor
 ```
 
@@ -67,7 +67,8 @@ uv run ponki doctor
 - **PC apagada o reiniciada:** los trabajos encolados permanecen `QUEUED` en Neon; reservas expiradas se recuperan automáticamente. Al encender, `loginctl enable-linger` reinicia `ponki-worker` y `ponki-telegram-bot`.
 - **Token de UEDi caducado:** `ponki academic sync` avisa; vuelve a ejecutar `uv run ponki academic login`.
 - **Dashboard sin datos académicos:** comprueba que el puente local esté corriendo (`uv run ponki dashboard serve --origin https://ponki-dashboard.pages.dev`) y que el token coincida con `uv run ponki dashboard token`.
-- **Despliegue limpio de la API (Vercel):** desde una copia limpia (`git archive origin/main`), nunca desde un directorio con secretos locales. Ver [evidencia 0003](evidence/0003-vercel-validation.md) y [evidencia 0012](evidence/0012-dashboard-deploy.md).
+- **Despliegue de la API (Vercel):** automático con el workflow `API deploy` ([api-deploy.yml](../.github/workflows/api-deploy.yml)) en cada push a `main` que toque `apps/api/`, `packages/contracts/`, `pyproject.toml` o `uv.lock` (secretos `VERCEL_TOKEN`, `VERCEL_ORG_ID` y `VERCEL_PROJECT_ID`; los secretos de runtime siguen exclusivamente en Vercel). Despliegue manual de respaldo: `npx --yes vercel@68.2.0 deploy --prod --yes`.
+- **Migraciones en Neon:** siempre antes de desplegar cambios de esquema incompatibles, creando una rama temporal `pre-<rev>` y ejecutando `infrastructure/scripts/migrate.sh -x app_role=ponki_app upgrade head` (ver [migrations.md](../infrastructure/docs/migrations.md)).
 - **Despliegue del Dashboard (Cloudflare Pages):** automático con el workflow `Dashboard deploy` en cada push a `main` que toque `apps/dashboard/` (secretos `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`). Si el token caduca o se revoca, el workflow falla en «Check deploy secrets» o en el paso de `wrangler`; renuévalo y relanza con *Run workflow*. Despliegue manual de respaldo:
   ```bash
   cd apps/dashboard && npm ci && npm run build
@@ -84,11 +85,11 @@ uv run ponki doctor
 
 ## 5. Checklist de cierre para release estable (`v1.0.0`)
 
-- [x] CI verde en todos los módulos (`Lint/boundaries`, `Tests PostgreSQL 18`, `Cloudflare Worker bundle`, `Dashboard`).
+- [x] CI verde en todos los módulos (`Lint/boundaries`, `Tests PostgreSQL 18`, `Cloudflare Worker bundle`, `Dashboard`) y despliegue automático en `main` (`API deploy` + `Dashboard deploy`).
 - [x] Auditoría de seguridad y 0 vulnerabilidades en `npm audit` ([evidencia 0013](evidence/0013-security-and-readiness.md)).
 - [x] Herramientas locales de diagnóstico y respaldo verificado (`ponki doctor`, `ponki backup`).
-- [x] Dashboard desplegado en Cloudflare Pages con CORS estricto en Vercel ([evidencia 0012](evidence/0012-dashboard-deploy.md)).
-- [ ] Propietario: rotar token de Telegram (**S3**) y contraseña de `neondb_owner` (**S1**).
+- [x] Migración `0005` aplicada y verificada en Neon; API en Vercel y Dashboard en Cloudflare Pages sincronizados.
+- [ ] Propietario: rotar token de Telegram (**S3**), contraseña de `neondb_owner` (**S1**) y activar 2FA en Vercel.
 - [ ] Propietario: respaldar `~/.config/ponki-cloud/cloud.env` fuera de la PC y hacer el primer `ponki backup create` cifrado.
-- [ ] Propietario: medir 1 semana de consumo de Vercel y Neon (**D4**) y completar las validaciones reales pendientes en [PROGRESS.md](PROGRESS.md).
+- [ ] Propietario: actualizar servicios en la PC Fedora y completar las validaciones reales en [PROGRESS.md](PROGRESS.md).
 - [ ] Etiquetar `v1.0.0` con autorización explícita del propietario.

@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from ponki_contracts.auth import Role, token_role
 from ponki_contracts.workers import ECO_POLL_INTERVAL_SECONDS, MAX_POLL_INTERVAL_SECONDS
 from ponki_worker import __version__
+from ponki_worker.credentials import CredentialStore
 from ponki_worker.errors import ConfigurationError
 
 API_URL_ENV = "PONKI_API_URL"
@@ -56,8 +57,17 @@ def validate_api_url(url: str, *, allow_insecure_http: bool = False) -> str:
     return str(parsed).rstrip("/")
 
 
-def resolve_api_url(explicit: str | None = None, *, allow_insecure_http: bool = False) -> str:
-    raw = explicit or os.environ.get(API_URL_ENV) or DEFAULT_API_URL
+def resolve_api_url(
+    explicit: str | None = None,
+    *,
+    store: CredentialStore | None = None,
+    allow_insecure_http: bool = False,
+) -> str:
+    """Prefer explicit overrides, then the issuing API, then local development."""
+    raw = explicit or os.environ.get(API_URL_ENV)
+    if not raw:
+        creds = (store or CredentialStore()).load()
+        raw = creds.api_url if creds is not None else DEFAULT_API_URL
     return validate_api_url(raw, allow_insecure_http=allow_insecure_http)
 
 

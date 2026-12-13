@@ -199,7 +199,6 @@ from ponki_worker.settings import (
     ADMIN_TOKEN_ENV,
     ALLOW_INSECURE_HTTP_ENV,
     API_URL_ENV,
-    DEFAULT_API_URL,
     WorkerConfig,
     admin_token_from_env,
     parse_admin_token,
@@ -269,10 +268,18 @@ class CliState:
         config_dir = self.credential_store().directory
         return AgentPaths(config_dir, self.data_dir) if self.data_dir else AgentPaths(config_dir)
 
+    def resolved_api_url(self) -> str:
+        # Resolve once, on first network use. Offline commands need no readable worker file.
+        if self.api_url is None:
+            self.api_url = resolve_api_url(
+                store=self.credential_store(), allow_insecure_http=self.allow_insecure_http
+            )
+        return self.api_url
+
     def client(self, token: SecretStr | None, *, timeout: float = 10.0) -> PonkiClient:
-        if self.api_url is None:  # set by the root callback
-            raise ConfigurationError("API URL not configured")
-        return PonkiClient(self.api_url, token, timeout=timeout, transport=self.transport)
+        return PonkiClient(
+            self.resolved_api_url(), token, timeout=timeout, transport=self.transport
+        )
 
 
 def _state(ctx: typer.Context) -> CliState:
@@ -337,9 +344,10 @@ def main(
     ctx.obj = state
     state.allow_insecure_http = state.allow_insecure_http or allow_insecure_http
     try:
-        state.api_url = resolve_api_url(
-            api_url or state.api_url, allow_insecure_http=state.allow_insecure_http
-        )
+        if override := api_url or state.api_url:
+            state.api_url = validate_api_url(
+                override, allow_insecure_http=state.allow_insecure_http
+            )
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
 
@@ -438,7 +446,7 @@ def worker_register(
             worker_id=resp.worker.id,
             name=resp.worker.name,
             capabilities=resp.worker.capabilities,
-            api_url=state.api_url or "",
+            api_url=state.resolved_api_url(),
             token=SecretStr(resp.token),
             token_expires_at=resp.token_expires_at,
         )
@@ -480,7 +488,7 @@ def worker_start(
             raise ConfigurationError("worker not registered; run: ponki worker register")
         # Token pinning: never send the worker token to a different API than it was issued by.
         issued_for = validate_api_url(creds.api_url, allow_insecure_http=True)
-        if issued_for != state.api_url:
+        if issued_for != state.resolved_api_url():
             raise ConfigurationError(
                 f"credentials were issued for {issued_for}, not {state.api_url}; "
                 "register again for this API"
@@ -3006,16 +3014,9 @@ def doctor(
     """Check local security permissions (0600), API reachability, UEDi freshness and tools."""
     state = _state(ctx)
     paths = state.agent_paths()
-    target_url = state.api_url
-    if not os.environ.get(API_URL_ENV) and target_url == DEFAULT_API_URL:
-        with suppress(ConfigurationError):
-            if (creds := state.credential_store().load()) is not None:
-                target_url = creds.api_url
 
     async def check_api() -> bool:
-        if target_url is None:
-            raise ConfigurationError("API URL not configured")
-        async with PonkiClient(target_url, None, transport=state.transport) as client:
+        async with state.client(None) as client:
             health = await client.health()
         return health.status == "ok"
 

@@ -3,8 +3,15 @@
 #   infrastructure/scripts/install-user-units.sh [API_URL]
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-api_url="${1:-https://ponki-api.vercel.app}"
+default_url="https://ponki-api.vercel.app"
+api_url="${1:-${PONKI_API_URL:-$default_url}}"
+config_dir="${PONKI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/ponki}"
 case "$api_url" in https://*) ;; *) echo "API_URL must be https://" >&2; exit 1 ;; esac
+# Older updaters pass the project default even on a registered machine.
+# With no explicit override, let all services use the same worker profile as the CLI.
+if [[ -f "$config_dir/worker.json" && -z "${PONKI_API_URL:-}" && "$api_url" == "$default_url" ]]; then
+  api_url=""
+fi
 target="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$target"
 for unit in "$repo"/infrastructure/systemd/ponki-*; do

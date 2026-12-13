@@ -181,3 +181,80 @@ def test_worker_token_is_pinned_to_issuing_api(api, store):
     assert result.exit_code == 1
     assert "issued for" in result.output
     assert api.calls_to("worker_heartbeat") == []
+
+
+@pytest.mark.parametrize(
+    ("flags", "env", "expected"),
+    [
+        ([], {}, "https://api.ponki.test"),
+        ([], {"PONKI_API_URL": ""}, "https://api.ponki.test"),
+        ([], {"PONKI_API_URL": "https://env.example/"}, "https://env.example"),
+        (
+            ["--api-url", "http://127.0.0.1:8000"],
+            {"PONKI_API_URL": "https://env.example"},
+            "http://127.0.0.1:8000",
+        ),
+    ],
+)
+def test_fresh_shell_uses_registration_unless_overridden(api, store, flags, env, expected):
+    register(api, store)
+    before = store.path.read_bytes()
+    result = runner.invoke(
+        cli.app,
+        [*flags, "status"],
+        obj=cli.CliState(transport=api.transport()),
+        env={"PONKI_CONFIG_DIR": str(store.directory), **env},
+    )
+    assert result.exit_code == 0, result.output
+    assert str(api.calls_to("health")[0].url) == expected + "/health"
+    assert f"API reachable at {expected}" in result.output
+    assert store.path.read_bytes() == before
+    assert api.worker_token not in result.output
+
+
+def test_status_without_registration_keeps_local_development_default(api, store):
+    state = cli.CliState(transport=api.transport(), store=store)
+    result = runner.invoke(cli.app, ["status"], obj=state)
+    assert result.exit_code == 0, result.output
+    assert str(api.calls[0].url) == "http://127.0.0.1:8000/health"
+
+
+@pytest.mark.parametrize("bad_url", ["", "http://remote.example", "https://name:secret@api.test"])
+def test_unsafe_saved_url_does_not_send_requests(api, store, bad_url):
+    store.save(api.credentials(api_url=bad_url))
+    state = cli.CliState(transport=api.transport(), store=store)
+    result = runner.invoke(
+        cli.app, ["status"], obj=state, env={"PONKI_ADMIN_TOKEN": api.admin_token}
+    )
+    assert result.exit_code == 1
+    assert api.calls == []
+    assert "secret" not in result.output
+
+
+def test_corrupt_registration_does_not_redirect_or_block_offline_commands(api, store):
+    store.save(api.credentials())
+    store.path.write_text("{")
+    state = cli.CliState(transport=api.transport(), store=store)
+    result = runner.invoke(cli.app, ["status"], obj=state)
+    assert result.exit_code == 1
+    assert "unreadable or invalid" in result.output
+    assert api.calls == []
+    result = runner.invoke(cli.app, ["worker", "poke"], obj=state)
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_doctor_uses_same_api_as_status(api, store, tmp_path, monkeypatch, override):
+    store.save(api.credentials())
+    flags = ["--api-url", "http://127.0.0.1:8000"] if override else []
+    expected = "http://127.0.0.1:8000" if override else api.url
+
+    async def check_only_api(*args, check_api):
+        assert await check_api()
+        return []
+
+    monkeypatch.setattr(cli, "run_doctor", check_only_api)
+    state = cli.CliState(transport=api.transport(), store=store, data_dir=tmp_path / "data")
+    result = runner.invoke(cli.app, [*flags, "doctor"], obj=state)
+    assert result.exit_code == 0, result.output
+    assert str(api.calls[0].url) == expected + "/health"

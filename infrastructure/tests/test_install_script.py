@@ -160,3 +160,51 @@ def test_agy_setup_uses_dedicated_login_without_registering_worker(tmp_path: Pat
         "run --locked ponki agent login antigravity",
         "run --locked ponki agent status",
     ]
+
+
+def test_update_preserves_registered_api_without_reading_token(tmp_path: Path) -> None:
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, command in {
+        "git": 'test "$*" = "pull --ff-only"',
+        "systemctl": 'test "$2" != is-active',
+        "uv": 'echo "$PONKI_API_URL $*" >> "$HOME/calls"',
+    }.items():
+        tool = tools / name
+        tool.write_text(f"#!/bin/bash\n{command}\n")
+        tool.chmod(0o700)
+    config = tmp_path / ".config/ponki"
+    config.mkdir(parents=True)
+    worker = config / "worker.json"
+    worker.write_text('{"api_url":"https://custom.example","token":"test-marker"}')
+    env = {"HOME": str(tmp_path), "PATH": f"{tools}:/usr/bin:/bin"}
+
+    for flags, expected in [
+        ([], ""),
+        (["--api-url", "https://explicit.example"], "https://explicit.example"),
+    ]:
+        result = subprocess.run(  # noqa: S603
+            [str(INSTALL_SCRIPT), "--update", *flags], capture_output=True, text=True, env=env
+        )
+        assert result.returncode == 0, result.stderr
+        assert "test-marker" not in result.stdout + result.stderr
+        assert (tmp_path / "calls").read_text().splitlines()[-1] == f"{expected} run ponki doctor"
+        for service in ("worker", "telegram-bot", "dashboard-bridge"):
+            unit = tmp_path / f".config/systemd/user/ponki-{service}.service"
+            assert f"Environment=PONKI_API_URL={expected}" in unit.read_text().splitlines()
+            assert "test-marker" not in unit.read_text()
+
+    # During the first update, the old installer calls the new unit script
+    # with the previous project's default URL even for a custom instance.
+    result = subprocess.run(  # noqa: S603
+        [
+            str(REPO_ROOT / "infrastructure/scripts/install-user-units.sh"),
+            "https://ponki-api.vercel.app",
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    worker_unit = tmp_path / ".config/systemd/user/ponki-worker.service"
+    assert "Environment=PONKI_API_URL=" in worker_unit.read_text().splitlines()

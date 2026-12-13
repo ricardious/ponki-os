@@ -13,9 +13,9 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ponki"
+CONFIG_DIR="${PONKI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/ponki}"
 ATLAS_REPO="https://github.com/ricardious/ponki-atlas.git"
-NOTES_CONFIG="${PONKI_CONFIG_DIR:-$CONFIG_DIR}/notes.json"
+NOTES_CONFIG="$CONFIG_DIR/notes.json"
 DEFAULT_API_URL="https://ponki-api.vercel.app"
 API_URL="${PONKI_API_URL:-$DEFAULT_API_URL}"
 API_URL_EXPLICIT=0
@@ -96,6 +96,16 @@ case "$API_URL" in
     exit 1
     ;;
 esac
+
+# Registered machines already have a validated API in worker.json. Let the CLI
+# read it privately instead of copying credentials or URLs into the shell.
+if [[ "$API_URL_EXPLICIT" -eq 0 && -f "$CONFIG_DIR/worker.json" ]]; then
+  API_URL=""
+fi
+
+install_units() {
+  PONKI_API_URL="$API_URL" "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
+}
 
 # Helpers
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -259,7 +269,7 @@ run_check() {
   printf 'Sistema:    %s (gestor: %s)\n' "$os_name" "$mgr"
   printf 'Directorio: %s\n' "$REPO_ROOT"
   printf 'Config dir: %s\n' "$CONFIG_DIR"
-  printf 'API URL:    %s\n' "$API_URL"
+  printf 'API URL:    %s\n' "${API_URL:-guardada en worker.json}"
 
   check_tools "$os_name" "$mgr"
 
@@ -340,7 +350,7 @@ run_update() {
 
   if [[ "$use_systemd" -eq 1 ]]; then
     step "Actualizando unidades systemd de usuario"
-    "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
+    install_units
     systemctl --user reset-failed \
       ponki-worker.service ponki-telegram-bot.service ponki-dashboard-bridge.service \
       ponki-academic-sync.service ponki-academic-alerts.service 2>/dev/null || true
@@ -353,7 +363,7 @@ run_update() {
   fi
 
   step "Verificación rápida"
-  uv run ponki doctor || warn "ponki doctor reportó avisos (revisa arriba)"
+  PONKI_API_URL="$API_URL" uv run ponki doctor || warn "ponki doctor reportó avisos (revisa arriba)"
   ok "Actualización terminada."
 }
 
@@ -456,7 +466,7 @@ run_install() {
   step "PonkiOS — Instalador guiado ($os_name / gestor: $mgr)"
   cd "$REPO_ROOT"
 
-  if [[ "$API_URL_EXPLICIT" -eq 0 ]]; then
+  if [[ "$API_URL_EXPLICIT" -eq 0 && -n "$API_URL" ]]; then
     local custom_url=""
     read -r -p "URL HTTPS de tu API PonkiOS [$API_URL]: " custom_url || true
     if [[ -n "$custom_url" ]]; then
@@ -507,7 +517,7 @@ run_install() {
   ok "Entorno Python listo"
 
   # 3. Comprobar API
-  step "3/6 Comprobando conexión con la API ($API_URL)"
+  step "3/6 Comprobando conexión con la API (${API_URL:-registro del worker})"
   if PONKI_API_URL="$API_URL" uv run ponki status >/dev/null 2>&1; then
     ok "API responde correctamente"
   else
@@ -516,7 +526,7 @@ run_install() {
 
   # 4. Accesos locales (cada uno opcional / salta si ya existe)
   step "4/6 Accesos locales (todo se guarda en $CONFIG_DIR con permisos 0600)"
-  if [[ "$os_name" == linux && ! -f "${PONKI_CONFIG_DIR:-$CONFIG_DIR}/agents/primary" ]] &&
+  if [[ "$os_name" == linux && ! -f "$CONFIG_DIR/agents/primary" ]] &&
      ask_yes "¿Configurar Antigravity (agy) como agente principal con tu cuenta de Google?" "N"; then
     configure_antigravity || warn "Configuración incompleta. Para reintentar usa ./install.sh --agy"
   fi
@@ -562,7 +572,7 @@ run_install() {
   # 5. Servicios systemd y modo 24/7 (solo cuando systemd --user está disponible)
   step "5/6 Servicios automáticos"
   if has_systemd_user; then
-    "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
+    install_units
 
     if ask_yes "¿Activar ahora los servicios principales (worker, bot, puente web, sync y alertas)?" "S"; then
       systemctl --user enable --now \
@@ -597,7 +607,7 @@ run_install() {
 
   # 6. Diagnóstico final
   step "6/6 Diagnóstico final (ponki doctor)"
-  uv run ponki doctor || warn "Revisa los avisos de ponki doctor arriba"
+  PONKI_API_URL="$API_URL" uv run ponki doctor || warn "Revisa los avisos de ponki doctor arriba"
   printf '\n'
   ok "Instalación completada. Para actualizar en el futuro ejecuta: ./install.sh --update"
 }

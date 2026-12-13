@@ -8,11 +8,10 @@ Para configurar Moodle, Telegram o los servicios automáticos, sigue la [guía d
 
 ```bash
 uv sync --all-packages --all-groups
-export PONKI_API_URL=https://api.ejemplo.dev      # http solo para loopback en desarrollo
 
 # 1) Enrollment (una vez). El token admin se lee de PONKI_ADMIN_TOKEN o se pide oculto;
 #    nunca se acepta como argumento ni se guarda.
-uv run ponki worker register --name mi-pc
+uv run ponki --api-url https://api.ejemplo.dev worker register --name mi-pc
 
 # 2) Ejecutar el worker (Ctrl-C / SIGTERM = apagado ordenado)
 uv run ponki worker start --concurrency 1 --log-format console
@@ -24,6 +23,8 @@ uv run ponki jobs create -m "hola"
 uv run ponki jobs list --status QUEUED
 uv run ponki jobs show <job_id>
 ```
+
+El registro recuerda la API en `worker.json`. Puedes comprobarla con `uv run ponki status` al abrir otra terminal. Una opción `--api-url` explícita tiene prioridad sobre `PONKI_API_URL`, y ambas sobre la URL guardada.
 
 ## Diseño
 

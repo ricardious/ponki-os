@@ -79,6 +79,10 @@ export PONKI_API_URL=https://ponki-api.vercel.app
 uv run ponki worker register --name otra-pc   # pide el token admin (pka_…)
 ```
 
+El registro guarda la URL junto a las credenciales. En una terminal nueva, incluso después de reiniciar la PC, ejecuta `uv run ponki status`. La línea `API reachable at` indica qué instancia respondió. No necesitas exportar la URL en cada sesión.
+
+La CLI usa primero `--api-url`, luego `PONKI_API_URL` y después la URL registrada. Sin registro ni configuración explícita, la CLI conserva `http://127.0.0.1:8000` para desarrollo. Si habías exportado una URL temporal, usa `unset PONKI_API_URL` para volver a la registrada. El worker solo usa su token con la API que lo emitió.
+
 El token del worker queda en `~/.config/ponki/worker.json` (0600). Cada PC tiene su propio worker; no copies ese archivo de otra PC.
 
 ### 4. Accesos
@@ -257,6 +261,8 @@ Desde la raíz del repositorio, comprueba primero que no haya una sincronizació
 ```bash
 ./install.sh --update
 ```
+
+En una PC registrada, la actualización normal conserva la API del worker al regenerar las unidades de systemd. Para comprobarlo después de actualizar, ejecuta `uv run ponki status` en una terminal nueva.
 
 Si prefieres actualizar manualmente en Linux, detén los servicios antes de cambiar el código. Si usas Playwright, añade `--extra browser` al comando `uv sync`.
 

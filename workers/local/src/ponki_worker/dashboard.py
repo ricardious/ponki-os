@@ -19,6 +19,8 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from ponki_worker.academic.alerts import covered_by_uedi, kind_name, unmatched_notices, utcnow
 from ponki_worker.academic.session import SessionStore, write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore
@@ -33,17 +35,21 @@ from ponki_worker.notes import (
     format_weekly_plan,
     scan_course,
 )
+from ponki_worker.quizzes.practice import PracticeAnswer, QuizPracticeService
 from ponki_worker.telegram import load_config as load_telegram_config
 
 DEFAULT_BRIDGE_PORT = 8766
 TOKEN_FILE = "dashboard.token"  # noqa: S105 - file name, not a secret
 DEFAULT_ORIGINS = ("http://127.0.0.1:5173", "http://localhost:5173")
-BRIDGE_VERSION = "0.6.0"
+BRIDGE_VERSION = "0.7.0"
 
 _MAX_HEADER_BYTES = 8 * 1024
+_MAX_BODY_BYTES = 512 * 1024
 _ORIGIN_RE = re.compile(
     r"^(?:https://[A-Za-z0-9.-]+(?::\d{1,5})?|http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?)$"
 )
+_PRACTICE_ITEM_RE = re.compile(r"^/local/practice/([A-Za-z0-9_-]{1,80})$")
+_PRACTICE_ACTION_RE = re.compile(r"^/local/practice/([A-Za-z0-9_-]{1,80})/(draft|submit|reset)$")
 
 
 def validate_origin(origin: str) -> str:
@@ -98,14 +104,40 @@ class LocalAcademicData:
     def _notes_store(self) -> NotesStore:
         return NotesStore(self.config_dir, self.data_dir)
 
+    def _practice(self) -> QuizPracticeService:
+        return QuizPracticeService(self.data_dir, notes_store=self._notes_store(), now=self.now)
+
     def health(self) -> dict[str, Any]:
         snapshot = self._snapshot()
+        pending_practices = self._practice().list_worksheets()["pending_count"]
         return {
             "status": "ok",
             "version": BRIDGE_VERSION,
             "server_time": self.now().isoformat(),
             "snapshot_taken_at": snapshot.taken_at.isoformat() if snapshot else None,
+            "pending_practices": pending_practices,
         }
+
+    def practice_list(self) -> dict[str, Any]:
+        return self._practice().list_worksheets()
+
+    def practice_get(self, run_id: str) -> dict[str, Any] | None:
+        return self._practice().get_worksheet(run_id)
+
+    def practice_save_draft(
+        self, run_id: str, answers: dict[str, PracticeAnswer]
+    ) -> dict[str, Any]:
+        return self._practice().save_draft(run_id, answers)
+
+    def practice_submit(self, run_id: str, answers: dict[str, PracticeAnswer]) -> dict[str, Any]:
+        attempt = self._practice().submit_attempt(run_id, answers, source="web")
+        return {
+            "attempt": attempt.model_dump(mode="json"),
+            "worksheet": self._practice().get_worksheet(run_id),
+        }
+
+    def practice_reset(self, run_id: str) -> dict[str, Any]:
+        return self._practice().reset_draft(run_id)
 
     def courses(self) -> dict[str, Any]:
         now = self.now()
@@ -437,15 +469,38 @@ class DashboardBridgeServer:
         ]
         if preflight:
             headers += [
-                ("Access-Control-Allow-Methods", "GET, OPTIONS"),
-                ("Access-Control-Allow-Headers", "Authorization"),
+                ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+                ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
                 ("Access-Control-Allow-Private-Network", "true"),
                 ("Access-Control-Max-Age", "600"),
             ]
         return headers
 
+    @staticmethod
+    def _parse_practice_answers(body_bytes: bytes) -> dict[str, PracticeAnswer]:
+        try:
+            raw = json.loads(body_bytes.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, ValueError):
+            raise ConfigurationError("invalid JSON body") from None
+        if not isinstance(raw, dict):
+            raise ConfigurationError("body must be a JSON object")
+        answers_obj = raw.get("answers", {})
+        if not isinstance(answers_obj, dict):
+            raise ConfigurationError("'answers' must be an object")
+        parsed: dict[str, PracticeAnswer] = {}
+        for qid, val in answers_obj.items():
+            try:
+                parsed[str(qid)] = PracticeAnswer.model_validate(val)
+            except ValidationError:
+                raise ConfigurationError(f"invalid answer payload for {qid}") from None
+        return parsed
+
     async def handle_request(
-        self, method: str, path: str, headers: dict[str, str]
+        self,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        body_bytes: bytes = b"",
     ) -> tuple[int, list[tuple[str, str]], bytes]:
         host = headers.get("host", "")
         if host not in self._allowed_hosts():
@@ -458,17 +513,39 @@ class DashboardBridgeServer:
         if method == "OPTIONS":
             return 204, self._cors_headers(origin, preflight=True), b""
 
-        if method != "GET":
-            return 405, self._cors_headers(origin), b'{"error":"method not allowed"}'
+        clean_path = path.split("?", 1)[0]
+        cors = self._cors_headers(origin)
+        action_match = _PRACTICE_ACTION_RE.fullmatch(clean_path)
+
+        if method == "POST":
+            if action_match is None:
+                return 405, cors, b'{"error":"method not allowed"}'
+        elif method != "GET":
+            return 405, cors, b'{"error":"method not allowed"}'
 
         auth = headers.get("authorization", "")
         if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:].strip(), self.token):
-            return 401, self._cors_headers(origin), b'{"error":"unauthorized"}'
+            return 401, cors, b'{"error":"unauthorized"}'
 
-        clean_path = path.split("?", 1)[0]
-        cors = self._cors_headers(origin)
+        if method == "POST" and action_match is not None:
+            run_id, action = action_match.group(1), action_match.group(2)
+            try:
+                if action == "reset":
+                    payload: Any = self.data.practice_reset(run_id)
+                else:
+                    answers = self._parse_practice_answers(body_bytes)
+                    if action == "draft":
+                        payload = self.data.practice_save_draft(run_id, answers)
+                    else:
+                        payload = self.data.practice_submit(run_id, answers)
+            except ConfigurationError as exc:
+                code = 404 if "unknown practice run" in str(exc) else 400
+                err = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
+                return code, cors, err
+            return 200, cors, json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
         if clean_path == "/local/health":
-            payload: Any = self.data.health()
+            payload = self.data.health()
         elif clean_path == "/local/courses":
             payload = self.data.courses()
         elif clean_path == "/local/tasks":
@@ -479,6 +556,13 @@ class DashboardBridgeServer:
             payload = self.data.knowledge()
         elif clean_path == "/local/integrations":
             payload = await self.data.integrations()
+        elif clean_path == "/local/practice":
+            payload = self.data.practice_list()
+        elif (item_match := _PRACTICE_ITEM_RE.fullmatch(clean_path)) is not None:
+            found = self.data.practice_get(item_match.group(1))
+            if found is None:
+                return 404, cors, b'{"error":"practice run not found"}'
+            payload = found
         else:
             return 404, cors, b'{"error":"not found"}'
 
@@ -507,7 +591,26 @@ class DashboardBridgeServer:
             if ":" in item:
                 k, v = item.split(":", 1)
                 headers[k.strip().lower()] = v.strip()
-        status, extra_headers, body = await self.handle_request(method, path, headers)
+        body_bytes = b""
+        if method == "POST":
+            raw_len = headers.get("content-length", "0").strip()
+            try:
+                content_length = int(raw_len)
+            except ValueError:
+                await self._write_response(writer, 400, [], b'{"error":"invalid content-length"}')
+                return
+            if content_length < 0 or content_length > _MAX_BODY_BYTES:
+                await self._write_response(writer, 413, [], b'{"error":"payload too large"}')
+                return
+            if content_length > 0:
+                try:
+                    body_bytes = await asyncio.wait_for(
+                        reader.readexactly(content_length), timeout=5.0
+                    )
+                except (asyncio.IncompleteReadError, TimeoutError, OSError):
+                    writer.close()
+                    return
+        status, extra_headers, body = await self.handle_request(method, path, headers, body_bytes)
         await self._write_response(writer, status, extra_headers, body)
 
     async def _write_response(

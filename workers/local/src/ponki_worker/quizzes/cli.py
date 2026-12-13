@@ -46,6 +46,7 @@ from ponki_worker.integrations.moodle.session import (
     MoodleTargetStore,
 )
 from ponki_worker.integrations.moodle.vision import tesseract_available
+from ponki_worker.notes import NotesStore
 from ponki_worker.providers.base import ProviderConfigStore
 from ponki_worker.quizzes.exporter import (
     export_csv_bytes,
@@ -53,6 +54,7 @@ from ponki_worker.quizzes.exporter import (
     export_json_bytes,
     export_zip_bundle_bytes,
 )
+from ponki_worker.quizzes.practice import QuizPracticeService
 from ponki_worker.quizzes.runner import QuizRunner
 from ponki_worker.quizzes.storage import LocalQuizStore
 from ponki_worker.settings import ADMIN_TOKEN_ENV, admin_token_from_env, parse_admin_token
@@ -72,9 +74,14 @@ defaults_app = typer.Typer(
     help="Manage per-user default quiz settings (mode, provider, model, timeouts).",
     no_args_is_help=True,
 )
+practice_app = typer.Typer(
+    help="Nightly answer-hidden self-assessment worksheets from saved local quizzes.",
+    no_args_is_help=True,
+)
 quiz_app.add_typer(targets_app, name="targets")
 quiz_app.add_typer(targets_app, name="connections")
 quiz_app.add_typer(defaults_app, name="defaults")
+quiz_app.add_typer(practice_app, name="practice")
 
 
 def _abort(message: str, code: int = 1) -> typer.Exit:
@@ -944,3 +951,104 @@ def quiz_doctor(
     console.print(table)
     if any(s == "FAIL" for _, s, _ in checks):
         raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------- ponki quiz practice ...
+
+
+def _practice_service(ctx: typer.Context) -> QuizPracticeService:
+    paths = _root_state(ctx).agent_paths()
+    return QuizPracticeService(
+        paths.data_dir, notes_store=NotesStore(paths.config_dir, paths.data_dir)
+    )
+
+
+@practice_app.command("list")
+def quiz_practice_list(ctx: typer.Context) -> None:
+    """List pending and completed practice worksheets from local quizzes."""
+    svc = _practice_service(ctx)
+    listing = svc.list_worksheets()
+    items = listing["items"]
+    if not items:
+        console.print("No local quizzes available for practice yet.")
+        return
+    table = Table(
+        title=(
+            f"Practice Worksheets (pending: {listing['pending_count']}, "
+            f"completed: {listing['completed_count']}, "
+            f"nightly reminder: {listing['nightly_reminder_hour']:02d}:00)"
+        )
+    )
+    for col in ("Run ID", "Quiz", "Target", "Questions", "Status", "Best Score"):
+        table.add_column(col)
+    for item in items:
+        score = (
+            f"{item['best_correct']}/{item['best_gradable']} "
+            f"({round((item['best_accuracy'] or 0) * 100)}%)"
+            if item["best_correct"] is not None and item["best_gradable"]
+            else ("manual review" if item["attempts_count"] else "—")
+        )
+        table.add_row(
+            str(item["run_id"])[:12],
+            str(item["quiz_id"]),
+            Text(str(item["target_slug"])),
+            str(item["question_count"]),
+            str(item["status"]),
+            score,
+        )
+    console.print(table)
+
+
+@practice_app.command("export")
+def quiz_practice_export(
+    ctx: typer.Context,
+    run_id: Annotated[
+        str, typer.Argument(help="Run ID (or prefix) from: ponki quiz practice list")
+    ],
+    output: Annotated[Path, typer.Option("--output", "-o", help="Output HTML file path.")],
+) -> None:
+    """Export an offline self-contained HTML practice worksheet with hidden answers."""
+    svc = _practice_service(ctx)
+    full_id = _resolve_practice_run_id(svc, run_id)
+    try:
+        html_doc = svc.export_offline_html(full_id)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    output.write_text(html_doc, encoding="utf-8")
+    console.print(f"[green]✓[/] Offline practice worksheet written to {output}", markup=False)
+
+
+@practice_app.command("reset")
+def quiz_practice_reset(
+    ctx: typer.Context,
+    run_id: Annotated[str, typer.Argument(help="Run ID (or prefix) to clear draft answers.")],
+) -> None:
+    """Clear saved partial draft answers so you can retake a practice from scratch."""
+    svc = _practice_service(ctx)
+    full_id = _resolve_practice_run_id(svc, run_id)
+    try:
+        svc.reset_draft(full_id)
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print(f"[green]✓[/] Draft cleared for {full_id}. Past scores are kept.")
+
+
+@practice_app.command("reminder-hour")
+def quiz_practice_reminder_hour(
+    ctx: typer.Context,
+    hour: Annotated[int, typer.Argument(min=0, max=23, help="Local hour (0-23), e.g. 20.")],
+) -> None:
+    """Set the evening hour (Guatemala local time) for nightly practice reminders."""
+    svc = _practice_service(ctx)
+    state = svc.practice_store.load()
+    svc.practice_store.save(state.model_copy(update={"nightly_reminder_hour": hour}))
+    console.print(f"[green]✓[/] Nightly practice reminder hour set to {hour:02d}:00.")
+
+
+def _resolve_practice_run_id(svc: QuizPracticeService, token: str) -> str:
+    low = token.strip().lower()
+    for item in svc.list_worksheets()["items"]:
+        rid = str(item["run_id"])
+        if rid.lower() == low or rid.lower().startswith(low):
+            return rid
+    raise _abort(f"unknown practice run: {token}")

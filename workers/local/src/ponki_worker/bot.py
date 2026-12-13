@@ -34,6 +34,7 @@ from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.notes import NotesStore, format_weekly_plan
+from ponki_worker.quizzes.practice import QuizPracticeTelegramController
 from ponki_worker.quizzes.telegram_control import QuizTelegramController, TelegramReply
 from ponki_worker.telegram import Fmt, TelegramError, TelegramSender, format_ai_reply
 
@@ -72,6 +73,10 @@ def format_help(*, html: bool = False) -> str:
             "• /borradores — borradores listos y recientes\n"
             f"• {fmt.code('/entregar CÓDIGO')} · {fmt.code('/cancelar CÓDIGO')} · "
             f"{fmt.code('/repasar CÓDIGO')}",
+            f"{fmt.b('Prácticas nocturnas')}\n"
+            "• /practicar [N] — practicar un cuestionario con respuestas ocultas\n"
+            f"• {fmt.code('/responder <resp>')} · {fmt.code('/saltar')} · "
+            f"{fmt.code('/finalizar')} · {fmt.code('/salir')}",
             f"{fmt.b('Cuestionarios IA (Moodle Lab)')}\n"
             "• /quiz — menú interactivo con botones inline\n"
             f"• {fmt.code('/quiz crear <target> <quiz_id> [modo] [proveedor] [modelo]')}\n"
@@ -302,6 +307,7 @@ class Bot:
         notes: NotesStore | None = None,
         quizzes: QuizTelegramController | None = None,
         autosubmit: AutoSubmitTelegramController | None = None,
+        practice: QuizPracticeTelegramController | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self.sender, self.store, self.snapshots = sender, store, snapshots
@@ -310,6 +316,7 @@ class Bot:
         self.approver, self.inbox = approver, inbox
         self.quizzes = quizzes
         self.autosubmit = autosubmit
+        self.practice = practice
         self.state = store.load()
 
     async def _deliver_reply(self, reply: TelegramReply) -> None:
@@ -431,6 +438,12 @@ class Bot:
                     f"{fmt.i('(ADR-0028)')}."
                 )
             return await self.autosubmit.handle_command(text, html=html)
+        if command in QuizPracticeTelegramController.COMMANDS:
+            if self.practice is None:
+                return "Las prácticas de cuestionarios no están disponibles en esta sesión."
+            return await self.practice.handle_command(
+                text, sender=self.sender if html else None, html=html
+            )
         if command in ("/quiz", "/quizzes"):
             if self.quizzes is None:
                 return "Los controles de cuestionarios por Telegram no están activados en la PC."

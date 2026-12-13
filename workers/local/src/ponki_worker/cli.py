@@ -61,6 +61,7 @@ from ponki_worker.academic import (
     synchronize,
 )
 from ponki_worker.academic.alerts import (
+    LOCAL,
     AlertStore,
     Pending,
     covered_by_uedi,
@@ -70,6 +71,7 @@ from ponki_worker.academic.alerts import (
     is_quiet,
     iso_week,
     plan_due,
+    practice_reminder_due,
     reminders,
     still_pending,
     summary_due,
@@ -175,6 +177,11 @@ from ponki_worker.notes import (
 from ponki_worker.ops import create_backup, restore_backup, run_doctor, verify_backup
 from ponki_worker.quizzes.cli import quiz_app
 from ponki_worker.quizzes.dispatcher import make_api_sync_callback
+from ponki_worker.quizzes.practice import (
+    QuizPracticeService,
+    QuizPracticeTelegramController,
+    format_practice_reminder,
+)
 from ponki_worker.quizzes.telegram_control import (
     QuizApiBridge,
     QuizNotificationInbox,
@@ -1001,11 +1008,18 @@ def academic_alerts(
     weekly_plan: Annotated[
         bool, typer.Option("--plan", help="Send the weekly study plan now (ADR-0023).")
     ] = False,
+    practice: Annotated[
+        bool,
+        typer.Option(
+            "--practice", help="Send the nightly practice reminder now if any are pending."
+        ),
+    ] = False,
 ) -> None:
-    """Telegram reminders 24 h and 3 h before, daily summary and Sunday study plan."""
+    """Telegram reminders 24 h and 3 h before, daily summary, Sunday plan & nightly practice."""
     state = _state(ctx)
+    paths = state.agent_paths()
     sessions, _ = _academic_stores(state)
-    store = AlertStore(state.agent_paths().data_dir)
+    store = AlertStore(paths.data_dir)
     snapshot, alert_state, now = _snapshot(state), store.load(), utcnow()
     notices = _notices(state)
     due = reminders(snapshot, alert_state, now, notices)
@@ -1040,6 +1054,14 @@ def academic_alerts(
                 snapshot, now, notices=notices, store=_notes_store(state), html=as_html
             )
         )
+    practice_svc = QuizPracticeService(paths.data_dir, notes_store=_notes_store(state))
+    pending_practices = practice_svc.pending_worksheets()
+    reminder_hour = practice_svc.practice_store.load().nightly_reminder_hour
+    send_practice = bool(pending_practices) and (
+        practice or practice_reminder_due(alert_state, now, hour=reminder_hour)
+    )
+    if send_practice:
+        messages.append(format_practice_reminder(pending_practices, html=as_html))
     if dry_run:
         for text in messages:
             console.print(text, markup=False, highlight=False)
@@ -1058,10 +1080,13 @@ def academic_alerts(
         alert_state.summary_day = now.astimezone().date()
     if send_plan:
         alert_state.plan_week = iso_week(now)
+    if send_practice:
+        alert_state.practice_reminder_day = now.astimezone(LOCAL).date()
     store.save(alert_state, now)
     extras = [
         *(("the summary",) if send_summary else ()),
         *(("the weekly plan",) if send_plan else ()),
+        *(("the nightly practice reminder",) if send_practice else ()),
     ]
     tail = f" and {' and '.join(extras)}" if extras else ""
     console.print(f"{len(items)} reminder(s){tail} sent.")
@@ -2593,6 +2618,9 @@ def _bot(state: CliState) -> Bot:
         notes=_notes_store(state),
         quizzes=_quiz_telegram(state),
         autosubmit=_autosubmit_telegram(state),
+        practice=QuizPracticeTelegramController(
+            QuizPracticeService(paths.data_dir, notes_store=_notes_store(state))
+        ),
     )
 
 

@@ -138,6 +138,14 @@ uv run ponki quiz export <RUN_ID> --format zip --output evidencia.zip
 
 También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/quiz` o mensaje normal) y en la ventana `q:quizzes` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
 
+4. **Prácticas nocturnas (autoevaluación personal sin respuestas visibles):** cada cuestionario guardado localmente aparece automáticamente en la ventana `p:practica` del dashboard web (vía puente local `127.0.0.1`) y en Telegram (`/practicar`) con las respuestas ocultas hasta que entregues tu intento; además `ponki academic alerts` te recuerda cada noche a las 20:00 (configurable con `ponki quiz practice reminder-hour <HORA>`) mientras tengas prácticas pendientes, sin bloquear ninguna otra función:
+
+```bash
+uv run ponki quiz practice list                               # pendientes, completadas y tu mejor nota
+uv run ponki quiz practice export <RUN_ID> -o practica.html   # hoja HTML offline con imágenes embebidas
+uv run ponki quiz practice reminder-hour 20                   # hora local del recordatorio nocturno
+```
+
 ## 9. Borrador automático y respaldo de entregas (opcional, ADR-0028)
 
 Desactivado por defecto hasta que lo preautorices localmente en `~/.config/ponki/auto_submit.json` (`0600`). Cuando está activo:

@@ -1,18 +1,32 @@
 # PonkiOS — Operaciones, copias de seguridad y recuperación
 
-Guía operativa para mantener PonkiOS en producción (Vercel + Neon + Cloudflare Pages + PC Linux).
+[Inicio](../README.md) · [Instalación y actualización](SETUP.md) · [Política de seguridad](../SECURITY.md)
+
+| ¿Qué necesitas hacer? | Por dónde empezar |
+|---|---|
+| Comprobar si todo funciona | [Diagnóstico diario](#1-monitoreo-y-diagnóstico-diario) |
+| Cambiar de PC | [Crear y verificar una copia](#crear-y-verificar-un-respaldo) y [restaurarla](#restaurar-un-respaldo) |
+| Recuperar la conexión o los datos del panel | [Fallos frecuentes](#3-recuperación-ante-fallos) |
+| Responder a una credencial expuesta | [Rotación y respuesta a incidentes](#4-rotación-de-credenciales-y-respuesta-a-incidentes) |
 
 ## 1. Monitoreo y diagnóstico diario
 
-Ejecuta en tu PC:
+Desde la raíz del repositorio, empieza por estas dos comprobaciones. Ninguna llama a modelos de IA.
 
 ```bash
-uv run ponki doctor                  # permisos 0600, /health de la API, frescura UEDi, agentes y binarios
-uv run ponki status                  # estado de la API y base de datos
-systemctl --user status ponki-worker ponki-telegram-bot ponki-dashboard-bridge ponki-academic-sync.timer ponki-academic-alerts.timer
+uv run ponki doctor
+uv run ponki status
 ```
 
-`ponki doctor` devuelve código de salida `1` si detecta un fallo crítico (por ejemplo, un archivo de credenciales con permisos abiertos o la API caída). No realiza llamadas a modelos de IA.
+- **`doctor`** revisa permisos, herramientas, la conexión a la API y la antigüedad de la última sincronización. Sale con código `1` si detecta un fallo crítico.
+- **`status`** muestra si la API responde y el estado del worker local. Los detalles del servidor y la base de datos requieren el token de administrador.
+
+Si la API responde pero faltan alertas o datos, revisa los servicios locales en Linux.
+
+```bash
+systemctl --user status ponki-worker ponki-telegram-bot ponki-dashboard-bridge
+systemctl --user status ponki-academic-sync.timer ponki-academic-alerts.timer
+```
 
 ### Revisión de cuotas (planes gratuitos)
 

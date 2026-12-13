@@ -1,105 +1,71 @@
 # PonkiOS
 
-**Personal Orchestration Network for Knowledge and Intelligence**
+**¿Qué vence esta semana y qué necesito repasar?** PonkiOS reúne las tareas de UEDi (Moodle), los recordatorios de Telegram y tus apuntes de Obsidian en un sistema personal de estudio.
 
-*Your academic life, orchestrated.*
+[Instalar en mi PC](docs/SETUP.md) · [Abrir el panel](https://ponki-dashboard.pages.dev) · [Resolver problemas](docs/OPERATIONS.md#3-recuperación-ante-fallos) · [Desarrollar en local](docs/DEVELOPMENT.md)
 
-PonkiOS es un sistema académico personal con arquitectura híbrida: **plano de control en la nube** (FastAPI en Vercel + PostgreSQL en Neon + Dashboard en Cloudflare Pages) y **ejecución privada en tu PC Linux** (worker local, UEDi/Moodle, agentes aislados, Obsidian y bot de Telegram).
+## Una semana con PonkiOS
 
-## Estado actual
+Imagina que el viernes tienes que entregar un informe. Así puedes organizarte con las integraciones configuradas.
 
-En producción y en uso diario:
-
-- **API (Vercel):** `https://ponki-api.vercel.app` — despliegue automático en cada push a `main` ([api-deploy.yml](.github/workflows/api-deploy.yml)).
-- **Base de datos (Neon):** PostgreSQL 18 en revisión Alembic `0005`.
-- **Dashboard web (Cloudflare Pages):** `https://ponki-dashboard.pages.dev` — despliegue automático en cada push a `main` ([dashboard-deploy.yml](.github/workflows/dashboard-deploy.yml)).
-- **PC local (Linux / Fedora):** worker `ponki`, sincronización UEDi, bot y alertas en Telegram, respaldo automático de tareas/cuestionarios, práctica nocturna, puente local del dashboard (`127.0.0.1:8766`), notas para Obsidian, clases de Meet, `ponki doctor` y `ponki backup`.
-
-## Qué incluye hoy
-
-- **Sincronización y alertas de UEDi** ([ADR-0011](docs/decisions/0011-academic-access-and-data.md), [ADR-0014](docs/decisions/0014-telegram-academic-alerts.md)): cursos, tareas, fechas, calificaciones, materiales y recordatorios en Telegram (24 h, 3 h, resumen diario y plan semanal).
-- **Entregas confirmadas y respaldo automático a `T - 10 min`** ([ADR-0012](docs/decisions/0012-assignment-submissions.md), [ADR-0028](docs/decisions/0028-auto-draft-and-deadline-fallback-submission.md)):
-  - Tareas (`mod_assign`): borrador aislado + guía de aprendizaje separada (`study_guide.md`, guardada en Obsidian y nunca subida a Moodle), revisión en Telegram (`/borradores`, `/entregar`, `/cancelar`, `/repasar`) y respaldo automático si no respondes antes de `T - 10 min` sin actividad tuya en Moodle.
-  - Cuestionarios (`mod_quiz`): aviso previo sin abrir intento (`/quizzespendientes`, `/cancelarquiz`, `/correrquiz`) y respaldo opcional en `T - 10 min`.
-- **Motor de cuestionarios IA en Moodle + práctica nocturna** ([ADR-0027](docs/decisions/0027-local-multimodal-ai-quiz-engine-with-mcp.md)): modos Direct, MCP y Browser con soporte multimodal, evaluación diferida y **hojas de práctica nocturna** con respuestas ocultas (`p:practica` en la web, `/practicar` en Telegram, recordatorio nocturno a las 20:00 y resumen de errores en Obsidian).
-- **Notas de estudio, clases de Meet y base de conocimiento en Obsidian** ([ADR-0013](docs/decisions/0013-study-notes.md), [ADR-0018](docs/decisions/0018-class-transcripts-from-drive.md)–[ADR-0023](docs/decisions/0023-weekly-study-plan-and-dedupe.md)): PDFs, grabaciones de Drive vía `rclone` de solo lectura, subtítulos en vivo (`apps/meet-captions`), fechas anunciadas en clase deduplicadas y mapas por prerrequisitos.
-- **Agentes aislados y aprobaciones** ([ADR-0009](docs/decisions/0009-agent-isolation.md), [ADR-0010](docs/decisions/0010-agent-jobs-approvals-artifacts.md), [ADR-0015](docs/decisions/0015-telegram-bot-with-ai.md), [ADR-0016](docs/decisions/0016-telegram-approvals.md)): Codex y OpenCode en sandbox (`bwrap` + `pasta`) sin acceso a credenciales de Moodle ni PostgreSQL.
-- **Dashboard híbrido** ([ADR-0025](docs/decisions/0025-hybrid-dashboard.md)): plano de control cloud (`overview`, `approvals`, `agents`, `workers`, `activity`, `q:quizzes`) + datos privados locales por puente `127.0.0.1` (`courses`, `tasks`, `calendar`, `knowledge`, `integrations`, `p:practica`).
-
-## Arquitectura
-
-```mermaid
-flowchart LR
-    WEB[Dashboard Web\nCloudflare Pages] -->|HTTPS + Token| API[FastAPI\nVercel Functions]
-    WEB -.->|127.0.0.1 + Token local| BRIDGE[Puente local\nponki dashboard serve]
-    API -->|TLS + asyncpg| PG[(PostgreSQL 18\nNeon)]
-    PC[Worker + Bot + Timers\nPC Linux / systemd] -->|HTTPS saliente| API
-    PC --> AG[Codex / OpenCode\nbwrap + pasta]
-    PC --> MOODLE[UEDi / Moodle]
-    PC --> TG[Telegram privado]
-    PC --> OBS[Bóveda Obsidian]
-```
-
-| Componente | Tecnología |
+| Momento | Qué puedes hacer |
 |---|---|
-| Backend | Python 3.14 + FastAPI + Pydantic en Vercel Functions ([ADR-0008](docs/decisions/0008-vercel-hosting-and-eco-polling.md)) |
-| Base de datos | PostgreSQL 18 en Neon, acceso parametrizado con `asyncpg` y migraciones Alembic |
-| Worker y CLI | Python + HTTPX + asyncio + Typer + Rich + Playwright opcional |
-| Dashboard | React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query en Cloudflare Pages |
-| Agentes | Codex + OpenCode aislados (`bwrap` + `pasta`) |
-| Calidad y CI/CD | uv, Ruff, Pytest, Vitest, GitHub Actions (`CI`, `API deploy`, `Dashboard deploy`) |
+| El lunes, al planificar | Abre el calendario del panel para ver el informe junto a los demás vencimientos de Moodle. |
+| Después de clase | Convierte un PDF o una grabación de Drive en apuntes para tu bóveda de Obsidian. |
+| Antes de la entrega | Recibe avisos en Telegram cuando falten 24 horas y 3 horas. Si preparaste un borrador, revísalo con `/borradores` y decide si lo entregas o lo cancelas. |
+| Al estudiar | Usa `/practicar` en Telegram para repasar preguntas con las respuestas ocultas. Consulta después tus errores en Obsidian. |
 
-Cuando la PC está apagada, los trabajos encolados permanecen en Neon hasta que vuelva el worker; las acciones locales (sincronización, alertas, bot y respaldos automáticos) requieren que la PC esté encendida (ver guía para PC de escritorio Fedora en [SETUP.md](docs/SETUP.md)).
+> [!IMPORTANT]
+> **Tú decides qué se envía a Moodle.** Las entregas requieren confirmación. Si preautorizas el [envío automático de respaldo](docs/decisions/0028-auto-draft-and-deadline-fallback-submission.md) en tu PC, PonkiOS puede actuar sin otra confirmación cuando falten 10 minutos. Los cuestionarios se habilitan por separado. La guía de estudio queda fuera de la entrega.
 
-## Documentación
+**Estado del proyecto** · La API y el panel están en producción. Aún falta validar en uso real las entregas, los cuestionarios, la práctica nocturna y los subtítulos de Meet. Consulta los [pendientes](docs/PROGRESS.md#pendientes-reales) antes de depender de estas funciones.
 
-- [Instalar y operar en una PC Linux (Fedora)](docs/SETUP.md)
-- [Operaciones, copias de seguridad y recuperación](docs/OPERATIONS.md)
-- [Registro de progreso](docs/PROGRESS.md) y [Roadmap](docs/ROADMAP.md)
-- [Especificación del sistema](docs/PROJECT_SPEC.md)
-- [Base de datos](docs/DATABASE.md) y [Contratos de la API](docs/CONTRACTS.md)
-- [Decisiones arquitectónicas (ADRs)](docs/decisions/README.md)
-- [Política de seguridad](SECURITY.md) y [Instrucciones para agentes](AGENTS.md)
+## Primeros pasos
 
-## Instalación rápida (Linux / macOS)
+Para conectar una PC necesitas Git y acceso a una instancia de PonkiOS. El registro pide un token de administrador. Si solo quieres explorar el código, sigue la [guía de desarrollo](docs/DEVELOPMENT.md).
 
 ```bash
 git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
 cd ~/ponki-os
-./install.sh                  # detecta dnf/apt/pacman/zypper/brew, uv sync, accesos y systemd
-./install.sh --update         # actualización segura en 1 comando
+./install.sh --check
 ```
 
-Más detalle paso a paso en [docs/SETUP.md](docs/SETUP.md).
+La comprobación muestra qué herramientas faltan sin modificar el equipo. Continúa con `./install.sh` para la instalación guiada en Linux o macOS. La [guía de instalación](docs/SETUP.md) explica cómo elegir otra API y qué funciones requieren Linux.
 
-## Desarrollo local
+En una PC ya configurada, ejecuta `uv run ponki doctor` para detectar problemas o [actualiza la instalación](docs/SETUP.md#actualizar).
 
-Requisitos: [uv](https://docs.astral.sh/uv/), Docker (para pruebas con PostgreSQL 18) y Node.js 22 (para el dashboard).
+## ¿Por qué hace falta la PC?
 
-```bash
-uv sync --locked --all-packages --all-groups
-uv run ruff check . && uv run ruff format --check .
-uv run python infrastructure/scripts/check_dependency_boundaries.py
-docker compose up -d --wait postgres
-PONKI_TEST_DATABASE_URL=postgresql://ponki:ponki_local_only@127.0.0.1:55432/ponki_test uv run pytest
+La nube guarda la cola de trabajos. El **worker** es el programa que corre en tu PC, recoge esos trabajos y los ejecuta. Para ver cursos, tareas y apuntes, el navegador se conecta a un **puente local** en esa misma PC.
 
-# Dashboard
-cd apps/dashboard && npm ci && npm run typecheck && npm test && npm run build
+```mermaid
+flowchart LR
+    Web["Panel web"] -->|Trabajos y aprobaciones| API["API en Vercel"]
+    API --> DB[("PostgreSQL en Neon")]
+    subgraph PC["Tu PC"]
+        Worker["Worker local"]
+        Bridge["Puente local"] --> Data["Datos académicos"]
+        Worker --> Data
+    end
+    Web -.->|127.0.0.1:8766| Bridge
+    Worker -->|HTTPS| API
+    Worker <--> Moodle["UEDi / Moodle"]
 ```
 
-Levantar la API en local (CPython):
+**Si apagas la PC**, los trabajos en cola esperan. La sincronización, el bot, los recordatorios y los envíos automáticos se detienen. Si vence un plazo durante ese tiempo, la cola no garantiza la entrega.
 
-```bash
-export PONKI_MIGRATIONS_DATABASE_URL=postgresql://ponki_migrator:migrator_local_only@127.0.0.1:55432/ponki_dev
-infrastructure/scripts/migrate.sh -x app_role=ponki_app upgrade head
-PONKI_DATABASE_URL=postgresql://ponki_app:app_local_only@127.0.0.1:55432/ponki_dev \
-  uv run uvicorn ponki_api.asgi:create_local_app --factory
-```
+## Privacidad
 
-## Seguridad
+Guarda los tokens y las sesiones en tu equipo. No compartas el contenido de `~/.config/ponki/` ni subas materiales académicos al repositorio. Antes de activar una integración, revisa qué información envía a Telegram o al proveedor de IA.
 
-No versionar credenciales, tokens, sesiones de navegador ni material académico privado. Los secretos locales viven en `~/.config/ponki/` (`0600`). El worker nunca recibe acceso directo a PostgreSQL, y los agentes aislados nunca reciben tokens de Moodle ni credenciales del sistema.
+## Para profundizar
 
-## Licencia
+| Quiero… | Dónde empezar |
+|---|---|
+| Configurar el panel o usar la terminal | [Dashboard](apps/dashboard/README.md) · [Worker y CLI](workers/local/README.md) |
+| Proteger mis datos | [Copias y recuperación](docs/OPERATIONS.md) · [Seguridad](SECURITY.md) |
+| Entender la arquitectura | [Especificación](docs/PROJECT_SPEC.md) · [Decisiones técnicas](docs/decisions/README.md) |
+| Trabajar con la API | [Contratos](docs/CONTRACTS.md) · [PostgreSQL](docs/DATABASE.md) · [Infraestructura](infrastructure/README.md) |
+| Seguir el proyecto | [Hoja de ruta](docs/ROADMAP.md) · [Progreso](docs/PROGRESS.md) · [Instrucciones para agentes](AGENTS.md) |
 
-Distribuido bajo licencia **MIT**. Ver [LICENSE](LICENSE).
+PonkiOS significa *Personal Orchestration Network for Knowledge and Intelligence*. Se distribuye bajo la [licencia MIT](LICENSE).

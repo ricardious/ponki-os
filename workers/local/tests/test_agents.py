@@ -398,7 +398,10 @@ def test_antigravity_session_and_permissions(paths, tmp_path, monkeypatch):
     assert agent.parse(lines({"event": "step_update", "text_delta": "unfinished"})) is None
 
 
-async def test_antigravity_in_real_sandbox_with_simulated_cli(paths, tmp_path, monkeypatch):
+@pytest.mark.parametrize("unified", [False, True])
+async def test_antigravity_in_real_sandbox_with_simulated_cli(
+    paths, tmp_path, monkeypatch, unified
+):
     from ponki_worker.agents import AntigravityAdapter
 
     if reason := await check_isolation():
@@ -415,18 +418,24 @@ async def test_antigravity_in_real_sandbox_with_simulated_cli(paths, tmp_path, m
     }
     cli.write_text(
         "#!/usr/bin/bash\nset -eu\n"
-        'test -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"\n'
+        'token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"\n'
+        'if test -f "$HOME/.gemini/antigravity-unified-session"; then token="$token-unified"; fi\n'
+        'test -s "$token"\n'
+        'printf refreshed > "$token"\n'
         'read -r prompt\necho "$prompt" > /workspace/out.txt\n'
         f"echo '{json.dumps(event)}'\n"
     )
     cli.chmod(0o755)
     monkeypatch.setattr(agent, "binary", lambda: cli)
     agent.auth_file.parent.mkdir(parents=True)
+    if unified:
+        (paths.session("antigravity") / ".gemini/antigravity-unified-session").touch()
     base.write_private(agent.auth_file, SECRET.encode())
     monkeypatch.setattr(base, "run_sandboxed", run_sandboxed)
     context = ctx()
     result = await AgentRunner(agent, paths)(payload(mode="workspace_write"), context)
     assert result.summary == "ok"
+    assert agent.auth_file.read_bytes() == b"refreshed"
     assert result.usage.input_tokens == 15
     assert "private prompt" not in (paths.logs / f"{context.job_id}.log").read_text()
 
@@ -466,3 +475,20 @@ else:
             assert result.summary == "answer"
     finally:
         await provider.close()
+
+
+def test_antigravity_unified_session_discovery(paths):
+    from ponki_worker.agents import AntigravityAdapter
+
+    adapter = AntigravityAdapter(paths)
+    legacy = adapter.auth_file
+    legacy.parent.mkdir(parents=True)
+    unified = legacy.with_name("antigravity-oauth-token-unified")
+    unified.touch()
+    assert adapter.auth_file == unified
+    legacy.touch()
+    assert adapter.auth_file == legacy
+    (paths.session("antigravity") / ".gemini/antigravity-unified-session").touch()
+    assert adapter.auth_file == unified
+    unified.unlink()
+    assert adapter.auth_file == unified  # Never fall back to a different account.

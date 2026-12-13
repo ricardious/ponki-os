@@ -155,11 +155,12 @@ Desactivado por defecto hasta que lo preautorices localmente en `~/.config/ponki
 - Si no respondes y faltan `10 min` para el cierre (`T - 10 min`), verifica en vivo que no hayas subido nada tú en Moodle y entrega el borrador como respaldo (aceptando la declaración de autoría por defecto).
 
 ```bash
-uv run ponki academic autosubmit enable --agent opencode      # activa con valores por defecto (0600)
-uv run ponki academic autosubmit status                       # revisa configuración y borradores
-uv run ponki academic autosubmit run --dry-run                # prueba sin llamar IA ni escribir en Moodle
-systemctl --user enable --now ponki-academic-autosubmit.timer # activa el sondeo ligero cada 5 min
-uv run ponki academic autosubmit disable                      # apaga borradores y entregas de respaldo
+uv run ponki academic autosubmit enable --agent opencode                  # tareas con valores por defecto (0600)
+uv run ponki academic autosubmit enable --agent opencode --auto-quiz      # también incluye respaldo de cuestionarios
+uv run ponki academic autosubmit status                                   # revisa configuración, borradores y quizzes
+uv run ponki academic autosubmit run --dry-run                            # prueba sin llamar IA ni escribir en Moodle
+systemctl --user enable --now ponki-academic-autosubmit.timer             # activa el sondeo ligero cada 5 min
+uv run ponki academic autosubmit disable                                  # apaga borradores y respaldos
 ```
 
 ## Actualizar

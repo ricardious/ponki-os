@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Proposed** (2026-12-06). Implementado con pruebas unitarias, de integración (PostgreSQL 18 real, MCP STDIO/IPC, Telegram, Dashboard Vitest) y migraciones Alembic `0004` y `0005`; pendiente de validación contra una instancia Moodle de laboratorio real del propietario antes de desplegar.
+**Proposed** (2026-12-06); ampliado por [ADR-0028](0028-auto-draft-and-deadline-fallback-submission.md) con respaldo programado opcional y práctica nocturna (`p:practica`). Implementado con pruebas unitarias, de integración (PostgreSQL 18 real, MCP STDIO/IPC, Telegram, Dashboard Vitest) y migraciones Alembic `0004` y `0005`; pendiente de validación contra una instancia Moodle real del propietario antes de desplegar.
 
 ## Contexto
 

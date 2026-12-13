@@ -32,7 +32,11 @@ class AntigravityAdapter:
     job_type: ClassVar[JobType] = JobType.AGENT_ANTIGRAVITY
     capability: ClassVar[Capability] = Capability.AGENT_ANTIGRAVITY
 
-    def __init__(self, paths: AgentPaths) -> None:
+    def __init__(
+        self, paths: AgentPaths, *, model: str | None = None, effort: str | None = None
+    ) -> None:
+        self._model = model
+        self._effort = effort
         self._home = paths.session(self.name)
 
     @staticmethod
@@ -51,6 +55,8 @@ class AntigravityAdapter:
         return legacy
 
     def model(self) -> str | None:
+        if self._model:
+            return self._model
         path = self._home / "model"
         if not path.exists():
             return None
@@ -129,6 +135,7 @@ class AntigravityAdapter:
                 "--settings",
                 json.dumps(settings),
                 *(("--model", model) if model else ()),
+                *(("--effort", self._effort) if self._effort else ()),
                 "--input-format",
                 "stream-json",
                 "--output-format",

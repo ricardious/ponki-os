@@ -107,6 +107,7 @@ from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.antigravity import MODEL_ID, AntigravityAdapter
 from ponki_worker.agents.artifacts import verify
 from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text, write_private
+from ponki_worker.agents.menu import COMMANDS, ChatMenu
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
@@ -820,6 +821,38 @@ class AgentName(StrEnum):
 def _primary_agent(paths: AgentPaths) -> AgentName:
     path = paths.config_dir / "agents" / "primary"
     return AgentName(path.read_text().strip()) if path.exists() else AgentName.OPENCODE
+
+
+@agent_app.command("menu")
+def agent_menu(ctx: typer.Context) -> None:
+    """Choose the Telegram chat provider, model, effort or inspect usage."""
+    paths = _state(ctx).agent_paths()
+    menu = ChatMenu(paths)
+    while True:
+        console.print("IA del chat · 1 Proveedor · 2 Modelo · 3 Esfuerzo · 4 Consumo · 0 Salir")
+        index = typer.prompt("Opción", type=int, default=0)
+        if index == 0:
+            return
+        if index not in range(1, 5):
+            continue
+        command = COMMANDS[index - 1]
+        screen = menu.screen(command)
+        console.print(screen.text, markup=False, highlight=False)
+        if command == "usage":
+            state = BotStore(paths.data_dir).load()
+            console.print(state.usage(utcnow()))
+        if not screen.options:
+            continue
+        for n, option in enumerate(screen.options, 1):
+            console.print(f"{n} · {option}", markup=False)
+        value = typer.prompt("Número o identificador (0 para volver)", default="0")
+        if value == "0":
+            continue
+        if value.isdecimal():
+            if not 1 <= int(value) <= len(screen.options):
+                continue
+            value = screen.options[int(value) - 1]
+        console.print(menu.screen(command, value).text, markup=False, highlight=False)
 
 
 @agent_app.command("primary")
@@ -2794,13 +2827,6 @@ def _bot(state: CliState) -> Bot:
     config = load_config(paths.config_dir)
     if config is None:
         raise ConfigurationError("Telegram is not configured on this PC (see ADR-0014)")
-    adapter = next(a for a in adapters(paths) if a.name == _primary_agent(paths).value)
-
-    async def ask(prompt: str) -> AgentOutput:
-        if problem := (await agent_problems(paths))[adapter.name]:
-            raise ConfigurationError(f"{adapter.name}: {problem}")
-        return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=300)
-
     sessions, snapshots = _academic_stores(state)
 
     async def live(ids: list[int]) -> dict[int, bool | None]:
@@ -2813,7 +2839,7 @@ def _bot(state: CliState) -> Bot:
         sender,
         BotStore(paths.data_dir),
         snapshots,
-        ask,
+        menu=ChatMenu(paths),
         live=live,
         approver=_approver(state),
         inbox=ApprovalInbox(paths.data_dir),

@@ -89,6 +89,7 @@ uv run ponki agent login codex                 # sesión separada de ~/.codex
 uv run ponki agent configure-opencode --model proveedor/modelo --host api.proveedor.com
 uv run ponki agent login opencode
 uv run ponki agent status                      # no llama a ningún modelo
+uv run ponki agent menu                        # IA del chat y consumo diario
 uv run ponki worker register --name mi-pc --force   # concede las capacidades de los agentes listos
 
 uv run ponki agent run codex -p "..."          # consume tu suscripción; el prompt se guarda en Neon

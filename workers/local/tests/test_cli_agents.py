@@ -138,3 +138,15 @@ def test_antigravity_login_selects_primary_without_inheriting_credentials(
     assert (home / "model").read_text() == "test-model"
     assert invoke("agent", "primary", "opencode").exit_code == 0
     assert (home.parent / "primary").read_text() == "opencode"
+
+
+def test_interactive_chat_preferences(invoke, monkeypatch, tmp_path):
+    from ponki_worker.agents import CodexAdapter
+    from ponki_worker.agents.menu import ChatMenu
+
+    monkeypatch.setattr(CodexAdapter, "problem", lambda self: None)
+    result = invoke("agent", "menu", stdin="1\n3\n2\ntest-1\n3\n4\n4\n0\n")
+    assert result.exit_code == 0, result.output
+    assert "Preguntas del bot hoy" in result.output
+    saved = ChatMenu(cli.AgentPaths(tmp_path / "config", tmp_path / "data")).load()
+    assert (saved.agent, saved.model, saved.effort) == ("codex", "test-1", "high")

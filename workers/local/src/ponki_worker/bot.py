@@ -11,6 +11,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -27,12 +28,14 @@ from ponki_worker.academic.alerts import (
 from ponki_worker.academic.autosubmit import AutoSubmitTelegramController
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
-from ponki_worker.agents.base import AgentOutput
+from ponki_worker.agents.base import AgentOutput, AgentRunner
+from ponki_worker.agents.menu import COMMANDS, ChatMenu
 from ponki_worker.approvals import ApprovalInbox, Approver, code, describe
 from ponki_worker.classes.notices import Notice
 from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
+from ponki_worker.isolation import check_isolation
 from ponki_worker.notes import NotesStore, format_weekly_plan
 from ponki_worker.quizzes.autoquiz import AutoQuizTelegramController
 from ponki_worker.quizzes.practice import QuizPracticeTelegramController
@@ -67,6 +70,11 @@ def format_help(*, html: bool = False) -> str:
             "• /plan — plan de estudio semanal\n"
             "• /olvidar — borra la conversación reciente\n"
             "• /ayuda — muestra este mensaje",
+            f"{fmt.b('IA del chat')}\n"
+            "• /provider — proveedor\n"
+            "• /model — modelo\n"
+            "• /effort — razonamiento\n"
+            "• /usage — consumo y cuota",
             f"{fmt.b('Aprobaciones')}\n"
             "• /pendientes — resultados de agentes por aprobar\n"
             f"• {fmt.code('/aprobar CÓDIGO')} · {fmt.code('/rechazar CÓDIGO')}",
@@ -123,6 +131,19 @@ class BotState(BaseModel):
     history: list[Turn] = []
     day: date | None = None
     asked: int = 0
+    provider: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def usage(self, now: datetime) -> str:
+        today = self.day == now.astimezone().date()
+        line = f"Preguntas del bot hoy · {self.asked if today else 0}/{DAILY_LIMIT}"
+        if today and (self.input_tokens or self.output_tokens):
+            line += (
+                f"\nTokens reportados por los agentes · {self.input_tokens} de entrada"
+                f" y {self.output_tokens} de salida"
+            )
+        return line
 
 
 class BotStore:
@@ -301,8 +322,9 @@ class Bot:
         sender: TelegramSender,
         store: BotStore,
         snapshots: SnapshotStore,
-        ask: Ask,
+        ask: Ask | None = None,
         *,
+        menu: ChatMenu | None = None,
         live: Live | None = None,
         approver: Approver | None = None,
         inbox: ApprovalInbox | None = None,
@@ -318,6 +340,7 @@ class Bot:
         self.notices, self.notes = notices, notes
         self.ask, self.live, self.now = ask, live, now
         self.approver, self.inbox = approver, inbox
+        self.menu = menu
         self.quizzes = quizzes
         self.autosubmit = autosubmit
         self.autoquiz = autoquiz
@@ -335,20 +358,25 @@ class Bot:
         paid question (at most once)."""
         await self.announce()
         updates = await self.sender.updates(
-            self.state.offset, wait=wait, include_callbacks=self.quizzes is not None
+            self.state.offset,
+            wait=wait,
+            include_callbacks=self.quizzes is not None or self.menu is not None,
         )
         stale = 0
         for update in sorted(updates, key=lambda u: int(u.get("update_id", 0))):
             self.state.offset = int(update["update_id"]) + 1
             self.store.save(self.state)
-            if (
-                self.quizzes is not None
-                and (cb := owner_callback(update, self.sender.chat_id)) is not None
-            ):
+            if (cb := owner_callback(update, self.sender.chat_id)) is not None:
                 cb_id = str(cb.get("id") or "")
                 cb_data = str(cb.get("data") or "")
                 try:
-                    toast, reply = await self.quizzes.handle_callback(cb_data, html=True)
+                    if self.menu and cb_data.startswith("ai:"):
+                        result = await asyncio.to_thread(self.menu.click, cb_data)
+                        toast, reply = "IA", TelegramReply(text=Fmt(html=True).esc(result.text))
+                    elif self.quizzes:
+                        toast, reply = await self.quizzes.handle_callback(cb_data, html=True)
+                    else:
+                        continue
                 except PonkiError as exc:
                     toast, reply = (
                         "Error",
@@ -368,6 +396,13 @@ class Bot:
                 stale += 1
                 continue
             text = message.get("text")
+            if (
+                self.menu
+                and isinstance(text, str)
+                and (reply := await self._menu_reply(text, html=True))
+            ):
+                await self._deliver_reply(reply)
+                continue
             if self.quizzes is not None and isinstance(text, str):
                 reply = await self._try_quiz_text(text, html=True)
                 if reply is not None:
@@ -400,11 +435,33 @@ class Bot:
             )
         return None
 
+    async def _menu_reply(self, text: str, *, html: bool) -> TelegramReply | None:
+        parts = text.strip().split(maxsplit=1)
+        if not self.menu or not parts or not parts[0].startswith("/"):
+            return None
+        command = parts[0][1:].split("@")[0].lower()
+        if command not in COMMANDS:
+            return None
+        screen = await asyncio.to_thread(
+            self.menu.screen, command, parts[1] if len(parts) > 1 else ""
+        )
+        body = screen.text
+        if command == "usage":
+            body += "\n" + self.state.usage(self.now())
+        rows = self.menu.buttons(command, screen)
+        if not html and screen.options:
+            body += "\n" + " · ".join(screen.options)
+        return TelegramReply(
+            text=Fmt(html=html).esc(body), reply_markup={"inline_keyboard": rows} if rows else None
+        )
+
     async def answer(self, text: object, *, html: bool = False) -> str:
         fmt = Fmt(html=html)
         if not isinstance(text, str) or not text.strip():
             return "Por ahora solo entiendo mensajes de texto."
         text = text.strip()
+        if reply := await self._menu_reply(text, html=html):
+            return reply.text
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else None
         now = self.now()
         snapshot = self._snapshot()
@@ -573,6 +630,7 @@ class Bot:
         today = now.astimezone().date()
         if self.state.day != today:
             self.state.day, self.state.asked = today, 0
+            self.state.input_tokens = self.state.output_tokens = 0
         if self.state.asked >= DAILY_LIMIT:
             return f"Llegué al límite de {DAILY_LIMIT} preguntas a la IA por hoy."
         self.state.asked += 1
@@ -580,10 +638,28 @@ class Bot:
         with suppress(TelegramError):
             await self.sender.typing()
         snapshot = await self._refresh(snapshot, now)
-        prompt = build_prompt(question, snapshot, self.state.history, now, self._notices())
+
         typing = asyncio.create_task(self._typing())
         try:
-            raw_reply = clean_answer(await self.ask(prompt))
+            ask = self.ask
+            if self.menu:
+                provider, adapter = self.menu.current()
+                if await asyncio.to_thread(adapter.problem) or await check_isolation():
+                    raise ConfigurationError("Chat agent unavailable")
+                if provider != self.state.provider:
+                    self.state.history = []
+                    self.state.provider = provider
+                runner = AgentRunner(adapter, self.menu.paths)
+
+                ask = partial(runner.run_local, timeout_seconds=300)
+            if ask is None:
+                raise ConfigurationError("No chat agent configured")
+            prompt = build_prompt(question, snapshot, self.state.history, now, self._notices())
+            output = await ask(prompt)
+            if output.usage:
+                self.state.input_tokens += output.usage.input_tokens
+                self.state.output_tokens += output.usage.output_tokens
+            raw_reply = clean_answer(output)
         except (HandlerFailedError, PonkiError) as exc:
             logger.warning("agent failed: %s", exc)
             return "⚠️ No pude responder ahora: la IA falló. Inténtalo de nuevo en un rato."

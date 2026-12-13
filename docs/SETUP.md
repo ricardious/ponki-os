@@ -129,7 +129,7 @@ journalctl --user -u ponki-telegram-bot.service --since "5 min ago" --no-pager -
 
 Desde v1.1.3, el proxy de Antigravity permite conexiones por el puerto 443 a `aicode.googleapis.com` y `www.googleapis.com`. Si ves `proxy.denied` para esos destinos, actualiza con `./install.sh --update` y repite la prueba. Un aviso aislado para `play.googleapis.com` puede aparecer porque ese destino sigue bloqueado. Si necesitas ayuda, comparte solo los dominios y el tipo de error.
 
-Tras el inicio de sesión correcto, Antigravity queda como principal para el bot, notas, fechas y clases en vivo. Los servicios ya abiertos leen la preferencia al reiniciar. Si la sesión caduca, vuelve a iniciar sesión. No se reenvían datos a otro proveedor automáticamente. Las entregas preautorizadas y los cuestionarios conservan su propia configuración.
+Tras el inicio de sesión correcto, Antigravity queda como principal para el bot, notas, fechas y clases en vivo. El bot sigue al agente principal salvo que elijas otro en el menú del chat. Reinicia las clases en vivo para aplicar cambios del agente principal. Si la sesión caduca, vuelve a iniciar sesión. No se reenvían datos a otro proveedor automáticamente. Las entregas preautorizadas y los cuestionarios conservan su propia configuración.
 
 ```bash
 uv run ponki agent antigravity models
@@ -156,6 +156,23 @@ uv run ponki agent login opencode
 El agente ejecuta `opencode run --standalone` con `opencode-go/deepseek-v4.1-flash#max`. El esfuerzo máximo puede consumir más cuota y aumentar la latencia. Para usarlo en el bot y las notas, elige `uv run ponki agent primary opencode`.
 
 Cada ejecución importa únicamente la integración elegida a un perfil temporal. Los [permisos de OpenCode](https://opencode.ai/docs/permissions/) deniegan todo por defecto y permiten consultar archivos dentro del espacio de trabajo. Solo se permite editar cuando el trabajo lo solicita. Los cuestionarios locales ejecutan la CLI por turno y reutilizan un perfil temporal independiente. En modo acumulativo se conserva la sesión mediante `--session`. El arranque por turno puede añadir latencia.
+
+#### Elegir la IA del chat
+
+En el chat privado, envía `/provider` y toca el proveedor que recibirá tus preguntas y el contexto académico. Después elige el modelo y el esfuerzo. También puedes abrir el mismo menú en la PC con `uv run ponki agent menu`. Los cambios se aplican en la siguiente pregunta, incluso si el bot ya está abierto.
+
+| Comando | Qué puedes hacer |
+|---|---|
+| `/provider` | Elegir Antigravity, Codex o un proveedor de OpenCode configurado en esta PC. `/provider default` vuelve a seguir al agente principal. |
+| `/model` | Ver los modelos detectados de Antigravity o los perfiles locales del proveedor de OpenCode. Con Codex escribe `/model ID`. Antigravity también admite el identificador escrito. |
+| `/effort` | Cambiar el esfuerzo, por ejemplo con `/effort high`. Usa `/effort default` para recuperar el valor del perfil. |
+| `/usage` | Consultar las preguntas del día, el límite del bot y los tokens que hayan reportado los agentes. Antigravity también muestra porcentajes si su CLI los devuelve en un formato reconocible. En los demás casos consulta la cuota en la cuenta del proveedor. |
+
+Los botones caducan al abrir otro menú o después de cinco minutos. El menú no genera respuestas de IA. La disponibilidad de un modelo y sus niveles de esfuerzo dependen de tu cuenta. Si el modelo falla, vuelve a `/model default` en Codex o Antigravity, o elige otro perfil en OpenCode. Cambiar de modelo restablece el esfuerzo.
+
+Cada vez que ejecutas `configure-opencode`, PonkiOS guarda el modelo y sus dominios permitidos en la PC. Repite ese paso para añadir opciones al menú. La última configuración también queda activa para los demás usos de OpenCode. Inicia sesión en cada proveedor desde la terminal. Nunca envíes claves por Telegram.
+
+La selección del chat se guarda en `~/.config/ponki/agents/chat.json` con permisos privados. Al cambiar de proveedor, el bot empieza sin el historial anterior. Las notas, las clases y las automatizaciones conservan su configuración.
 
 ### 6. Servicios automáticos y PC de escritorio Fedora 24/7
 

@@ -6,9 +6,9 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 
 | ADR | Decisión | Estado |
 |---|---|---|
-| [0001](0001-hybrid-architecture.md) | Arquitectura híbrida y FastAPI | Aceptada; hosting pendiente de validación |
-| [0002](0002-database-selection.md) | PostgreSQL y estrategia de persistencia | Aceptada; proveedor y conectividad pendientes de validación |
-| [0003](0003-runtime-and-packaging.md) | Runtime Python 3.14, empaquetado y viabilidad Cloudflare | Aceptada; validada en local, cloud pendiente |
+| [0001](0001-hybrid-architecture.md) | Arquitectura híbrida y FastAPI | Aceptada; validada en Vercel + Neon |
+| [0002](0002-database-selection.md) | PostgreSQL y estrategia de persistencia | Aceptada; validada en Neon (PG 18) |
+| [0003](0003-runtime-and-packaging.md) | Runtime Python 3.14, empaquetado y viabilidad Cloudflare | Aceptada; API migrada a Vercel (0008) |
 | [0004](0004-monorepo-and-ownership.md) | Monorepo uv, límites de dependencias y propiedad | Aceptada |
 | [0005](0005-authentication-and-authorization.md) | Autenticación y autorización de Fase 1 | Aceptada |
 | [0006](0006-job-lifecycle-leases-idempotency.md) | Ciclo de vida, reservas, reintentos, idempotencia y errores | Aceptada |
@@ -32,7 +32,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0024](0024-pgvector-not-now.md) | `pgvector` no se integra por ahora | Aceptada |
 | [0025](0025-hybrid-dashboard.md) | Dashboard híbrido (plano de control + puente académico local) | Propuesta |
 | [0026](0026-telegram-html-formatting.md) | Formato HTML seguro y mensajes legibles para Telegram | Aceptada |
-| [0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) | Motor local multimodal de cuestionarios IA en Moodle con MCP y evaluación diferida | Propuesta; ampliada por 0028 |
+| [0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) | Motor local multimodal de cuestionarios IA en Moodle con MCP y evaluación diferida | Aceptada; desplegada (API/Neon 0005/Web), prueba real en Moodle pendiente |
 | [0028](0028-auto-draft-and-deadline-fallback-submission.md) | Borrador automático de tareas, respaldo de cuestionarios a T-10 min y práctica nocturna | Aceptada; implementada, prueba real en UEDi pendiente |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).

@@ -1,207 +1,90 @@
-# PonkiOS — Personal Academic Intelligence System
+# PonkiOS — Especificación del sistema
 
-**Estado:** especificación inicial; implementación pendiente.
+**Estado:** en producción (Fases 1–7 implementadas; ver estado verificado en [PROGRESS.md](PROGRESS.md) y [ROADMAP.md](ROADMAP.md)).
 
-## 1. Rol y objetivo
+## 1. Propósito
 
-Actúa como arquitecto de software senior y desarrollador full-stack especializado en Python, FastAPI, PostgreSQL, automatización, seguridad y sistemas distribuidos. Diseña PonkiOS (Personal Orchestration Network for Knowledge and Intelligence), una asistente académica personal con plano de control cloud y ejecución local. Sigue `AGENTS.md` y la fase activa de `ROADMAP.md`.
+PonkiOS (Personal Orchestration Network for Knowledge and Intelligence) es un sistema académico personal que separa un **plano de control liviano en la nube** de la **ejecución privada en la PC del propietario**. Los materiales académicos, sesiones de Moodle/UEDi, contraseñas, transcripciones y notas de Obsidian permanecen siempre en local.
 
-## 2. Alcance funcional
+## 2. Alcance implementado y decisiones explícitas
 
-- Sincronizar cursos, tareas, fechas, materiales y calificaciones de UEDi.
-- Recuperar transcripciones autorizadas de Google Meet y generar apuntes y material de estudio.
-- Asociar eventos de Calendar, archivos de Drive y conocimiento a los cursos.
-- Delegar trabajos a Codex y OpenCode; ejecutar herramientas y scripts locales permitidos.
-- Recibir instrucciones y enviar notificaciones por Telegram y WhatsApp.
-- Gestionar proyectos, preparar entregables, solicitar aprobación explícita antes de entregarlos y verificar el resultado.
-- Mantener historial, trazabilidad, estado de trabajos y una interfaz web de control.
+- **Plano de control cloud (`apps/api` en Vercel + PostgreSQL 18 en Neon):** autenticación por tokens hasheados (admin y worker), registro de workers, cola transaccional (`FOR UPDATE SKIP LOCKED`), reservas con vencimiento y recuperación, aprobaciones ligadas a `result_sha256`, auditoría append-only y seguimiento de ejecuciones de cuestionarios (`quiz_*`).
+- **Worker y CLI local (`workers/local`, comando `ponki`):**
+  - Sincronización con UEDi/Moodle vía servicio móvil oficial (`ponki academic login|sync|tasks|courses|upcoming|grades|download`).
+  - Entregas verificadas byte a byte (`ponki academic submit`, [ADR-0012](decisions/0012-assignment-submissions.md)) y respaldo automático preautorizado a `T - 10 min` para tareas y cuestionarios con guía de aprendizaje separada (`ponki academic autosubmit`, [ADR-0028](decisions/0028-auto-draft-and-deadline-fallback-submission.md)).
+  - Motor local multimodal de cuestionarios Moodle (`ponki quiz`, [ADR-0027](decisions/0027-local-multimodal-ai-quiz-engine-with-mcp.md)) con modos Direct, MCP y Browser, evaluación diferida y **prácticas nocturnas** con respuestas ocultas (`ponki quiz practice`, `/practicar` y vista `p:practica`).
+  - Notas de estudio enlazadas, mapas de conocimiento y plan semanal para Obsidian (`ponki notes`, [ADR-0013](decisions/0013-study-notes.md), [ADR-0022](decisions/0022-course-knowledge-base.md), [ADR-0023](decisions/0023-weekly-study-plan-and-dedupe.md)).
+  - Transcripciones anonimizadas desde Google Drive (`rclone` de solo lectura) y subtítulos en vivo de Meet (`apps/meet-captions`, [ADR-0018](decisions/0018-class-transcripts-from-drive.md)–[ADR-0021](decisions/0021-long-classes-and-reasoning-effort.md)).
+  - Bot y alertas en Telegram solo para el chat privado del propietario ([ADR-0014](decisions/0014-telegram-academic-alerts.md)–[ADR-0016](decisions/0016-telegram-approvals.md), [ADR-0026](decisions/0026-telegram-html-formatting.md)).
+  - Agentes aislados Codex y OpenCode con `bwrap` + `pasta` ([ADR-0009](decisions/0009-agent-isolation.md), [ADR-0010](decisions/0010-agent-jobs-approvals-artifacts.md)).
+  - Diagnóstico y respaldos verificados (`ponki doctor`, `ponki backup`).
+- **Dashboard híbrido (`apps/dashboard` en Cloudflare Pages):** plano de control conectado a Vercel + puente local en `127.0.0.1:8766` (`ponki dashboard serve`, [ADR-0025](decisions/0025-hybrid-dashboard.md)) para vistas académicas privadas y prácticas nocturnas.
+- **Fuera de alcance por decisión aceptada:** WhatsApp ([ADR-0017](decisions/0017-whatsapp-not-now.md)), `pgvector` ([ADR-0024](decisions/0024-pgvector-not-now.md)), Google Calendar y hosting de la API en Cloudflare Workers Free ([ADR-0007](decisions/0007-workers-free-cpu-limit.md), reemplazado por Vercel en [ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)).
 
-Todas estas capacidades son objetivos futuros, no funcionalidades existentes.
+## 3. Principios e invariantes
 
-## 3. Principios
+- **Monorepo modular (`uv` workspace):** contratos compartidos en `packages/contracts`, API en `apps/api`, dashboard en `apps/dashboard` y ejecución local en `workers/local`. Límites de importación verificados por CI (`check_dependency_boundaries.py`).
+- **Sin servicios de pago ni infraestructura innecesaria:** sin Redis, sin Kubernetes, sin puertos expuestos hacia la PC.
+- **Fronteras de confianza:**
+  - El worker nunca tiene credenciales de PostgreSQL; solo habla con la API por HTTPS.
+  - Los agentes de IA nunca reciben tokens de Moodle, contraseñas, cookies ni variables del entorno anfitrión.
+  - Los datos provenientes de Moodle, PDFs, transcripciones y mensajes se tratan siempre como datos no confiables.
+  - Nunca se eluden MFA, CAPTCHA, Safe Exam Browser ni contraseñas no guardadas.
+- **Semántica de cola:** entrega al menos una vez (*at-least-once*) con adquisición atómica `FOR UPDATE SKIP LOCKED`, reservas con token y vencimiento, idempotencia por clave y diario local en acciones irreversibles.
 
-Monorepo modular, Python como lenguaje principal, servicios gratuitos cuando sea posible, mínimo privilegio, dependencias justificadas, contratos compartidos, pruebas reproducibles. No Kubernetes, Redis, modelos locales ni microservicios innecesarios en la primera versión. No abrir puertos de la PC. No introducir servicios de pago ni desplegar externamente sin autorización. Respetar las políticas de las plataformas y las reglas académicas.
+## 4. Stack tecnológico en producción
 
-## 4. Stack tecnológico
-
-| Componente | Elección |
+| Componente | Elección vigente |
 |---|---|
-| Backend | Python + FastAPI + Pydantic; versión de Python compatible con el runtime, preferencia 3.13 |
-| Base de datos | PostgreSQL, proveedor cloud preferido Neon |
-| Acceso a datos | asyncpg y repositorios SQL parametrizados |
-| Migraciones | Alembic, ejecutado en CPython convencional; SQLAlchemy solo como dependencia de migraciones si procede |
-| Cloud | Vercel Functions (ADR-0008); Cloudflare Python Workers + Hyperdrive sin caché SQL hasta validar Vercel |
-| Desarrollo local API | Uvicorn, PostgreSQL de desarrollo separado o Docker Compose opcional |
-| Frontend (futuro) | React, TypeScript, Vite, Tailwind CSS, TanStack Query; Cloudflare Pages o Static Assets |
-| Worker local | Python, uv, HTTPX, asyncio, Pydantic, Typer, Rich, Playwright (fase 3) |
-| Agentes | Codex CLI y OpenCode CLI; adaptadores extensibles |
-| Calidad | Ruff, Pytest, GitHub Actions, Conventional Commits |
-| Archivos | Google Drive o almacenamiento local, según permisos |
-
-PostgreSQL es una decisión aceptada. Neon, Cloudflare e Hyperdrive son la combinación preferida, pendiente de validar en el entorno real. No utilizar un ORM asíncrono de SQLAlchemy en Python Workers: la documentación vigente indica que no está soportado. No instalar SQLAlchemy ni Alembic como dependencias del runtime cloud si no son necesarios. Usar ASGI de Cloudflare en producción y no Uvicorn dentro de Workers.
-
-Verificar FastAPI, Pydantic, asyncpg, empaquetado y Hyperdrive antes de implementar la cola. Para Hyperdrive con Python Workers, la documentación exige `compatibility_date` de 2026-09-08 o posterior. Si falla la prueba, documentar el bloqueo y proponer un hosting de FastAPI convencional, sin sustituir PostgreSQL ni contratar servicios automáticamente.
+| Backend | Python 3.14, FastAPI, Pydantic, `asyncpg` (una conexión por petición en Vercel Functions) |
+| Base de datos | PostgreSQL 18 en Neon (`ponki_migrator` para DDL, `ponki_app` con mínimo privilegio) |
+| Migraciones | Alembic desde CPython convencional (`infrastructure/scripts/migrate.sh`) |
+| Dashboard | React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query en Cloudflare Pages |
+| Worker local | Python 3.14, HTTPX, asyncio, Typer, Rich, SQLite WAL local, Playwright opcional |
+| Agentes locales | Codex CLI y OpenCode CLI aislados con `bubblewrap` y `passt` |
+| CI/CD | GitHub Actions: `CI` (Ruff, límites, Pytest con PostgreSQL 18, Vitest), `API deploy` (Vercel) y `Dashboard deploy` (Cloudflare Pages) |
 
 ## 5. Arquitectura híbrida
 
 ```mermaid
 flowchart TD
-    UI[Dashboard y canales de mensajería] --> API[FastAPI / Cloudflare Python Workers]
-    API --> HD[Hyperdrive sin caché SQL]
-    HD --> PG[(PostgreSQL / Neon)]
-    PC[Worker local Python] -->|HTTPS saliente: polling y resultados| API
-    PC --> AG[Codex / OpenCode]
-    PC --> PW[Playwright / sesiones locales]
-    PC --> FILE[Archivos y proyectos]
+    UI[Dashboard Web\nCloudflare Pages] -->|HTTPS + Token admin| API[FastAPI\nVercel Functions]
+    UI -.->|127.0.0.1 + Token local| BRIDGE[Puente local\nponki dashboard serve]
+    API -->|TLS + asyncpg| PG[(PostgreSQL 18\nNeon)]
+    PC[Worker + Bot + Timers\nPC Linux] -->|HTTPS saliente| API
+    PC --> AG[Codex / OpenCode aislados]
+    PC --> MOODLE[UEDi / Moodle]
+    PC --> TG[Telegram privado]
+    PC --> OBS[Obsidian + SQLite local]
 ```
 
-**Cloud:** API, autenticación, contratos, persistencia, coordinación, auditoría, recepción de webhooks, programación mediante Cron Triggers y notificaciones. Sin procesos residentes ni navegadores/agentes CLI. La disponibilidad está limitada por las cuotas y las condiciones del proveedor.
+- **Nube:** autenticación, persistencia de trabajos/cuestionarios, auditoría y publicación del frontend estático. Sin procesos residentes ni datos académicos privados.
+- **PC local:** acceso a Moodle/UEDi, agentes de IA, navegador persistente, transcripciones, notas de Obsidian, hojas de práctica nocturna y bot de Telegram.
 
-**PC:** ejecución de agentes, navegador, compilaciones, pruebas, procesamiento de documentos y grabaciones autorizadas. El worker solo llama a FastAPI por HTTPS; nunca recibe credenciales de PostgreSQL. Si la PC está apagada, los trabajos quedan pendientes. No prometer entregas antes de una fecha si no hay worker disponible.
-
-El polling debe ser configurable y adaptativo, con backoff y jitter. Evitar mantener Neon despierto innecesariamente; medir compute y peticiones antes de ajustar la frecuencia. Guardar archivos grandes fuera de PostgreSQL, con referencias y metadatos en la base.
-
-## 6. Estructura objetivo del monorepo
+## 6. Estructura del monorepo
 
 ```text
 ponki-os/
 ├── apps/
-│   ├── api/
-│   │   ├── src/
-│   │   │   ├── main.py
-│   │   │   ├── routes/
-│   │   │   ├── services/
-│   │   │   ├── repositories/
-│   │   │   ├── dependencies/
-│   │   │   └── security/
-│   │   ├── migrations/
-│   │   ├── alembic.ini
-│   │   ├── tests/
-│   │   ├── wrangler.jsonc
-│   │   └── pyproject.toml
-│   └── dashboard/
-├── workers/local/
-│   ├── src/ponki_worker/
-│   │   ├── client.py
-│   │   ├── executor.py
-│   │   ├── heartbeat.py
-│   │   ├── cli.py
-│   │   ├── agents/
-│   │   └── integrations/
-│   ├── tests/
-│   └── pyproject.toml
-├── packages/contracts/
-│   ├── src/
-│   └── pyproject.toml
-├── docs/
-│   ├── PROJECT_SPEC.md
-│   ├── ROADMAP.md
-│   ├── DATABASE.md
-│   └── decisions/
+│   ├── api/                 # FastAPI (Vercel Functions + migraciones Alembic)
+│   ├── dashboard/           # React + Vite + Tailwind (Cloudflare Pages)
+│   └── meet-captions/       # Extensión de navegador para subtítulos en vivo
+├── packages/
+│   └── contracts/           # Contratos Pydantic y tabla única de rutas
+├── workers/
+│   └── local/               # Worker, CLI `ponki`, bot Telegram, puente local y motores
 ├── infrastructure/
-├── .github/workflows/
-├── .env.example
-├── .gitignore
-├── AGENTS.md
-├── README.md
-├── SECURITY.md
-├── pyproject.toml
-└── uv.lock
+│   ├── scripts/             # migrate.sh, install-user-units.sh, checks de CI
+│   ├── systemd/             # Plantillas de servicios y timers de usuario
+│   └── docs/                # Guías de Neon, Vercel, migraciones y costes
+├── docs/                    # Especificación, roadmap, progreso, operaciones y ADRs
+└── .github/workflows/       # ci.yml, api-deploy.yml, dashboard-deploy.yml
 ```
 
-Crear únicamente los módulos requeridos por la fase actual. Usar uv workspaces si el empaquetado Pywrangler lo permite. Mantener contratos Pydantic compartidos; validar que se empaqueten en cloud. Separar dependencias de ejecución cloud, migraciones y worker local. Mantener lógica de negocio independiente del proveedor mediante interfaces pragmáticas.
+## 7. Referencias
 
-## 7. API inicial
-
-| Método | Ruta | Rol |
-|---|---|---|
-| GET | `/health` | Público, respuesta mínima |
-| GET | `/api/v1/status` | Admin |
-| POST | `/api/v1/workers/register` | Enrollment autorizado |
-| GET | `/api/v1/workers` | Admin |
-| POST | `/api/v1/workers/{id}/heartbeat` | Worker propio |
-| POST | `/api/v1/jobs` | Admin |
-| GET | `/api/v1/jobs` | Admin |
-| GET | `/api/v1/jobs/{id}` | Admin |
-| POST | `/api/v1/jobs/claim` | Worker |
-| POST | `/api/v1/jobs/{id}/heartbeat` | Worker titular de la reserva |
-| POST | `/api/v1/jobs/{id}/complete` | Worker titular de la reserva |
-| POST | `/api/v1/jobs/{id}/fail` | Worker titular de la reserva |
-| POST | `/api/v1/jobs/{id}/cancel` | Admin |
-
-Versionar contratos, documentar errores HTTP, autenticación y transiciones. La identidad del worker se deriva del token, no del cuerpo de la petición. Un worker no puede elegir libremente sus permisos. Endpoints y Swagger administrativos protegidos en producción. No exponer datos sensibles en health.
-
-## 8. Persistencia y trabajos
-
-Consultar `DATABASE.md` para esquema, constraints, índices y transacciones. Usar UUID, JSONB, TIMESTAMPTZ, claves únicas, SQL parametrizado y migraciones Alembic. PostgreSQL será también la cola persistente; usar transacciones y `FOR UPDATE SKIP LOCKED` para adquirir trabajos. Deshabilitar caché de Hyperdrive en el binding operacional. No usar bloqueos en memoria como coordinación distribuida.
-
-Estados MVP: `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`. Los trabajos programados pueden permanecer `QUEUED` con `scheduled_at` futuro. La fase 2 añade `WAITING_APPROVAL` y `REJECTED` (ADR-0010); aprobar lleva a `COMPLETED`, sin estado `APPROVED`. No duplicar `PENDING` y `QUEUED` sin una razón documentada.
-
-Reservas con token y vencimiento, heartbeat, reintentos limitados, idempotencia, recuperación de trabajos abandonados, cancelación y auditoría. La cola ofrece ejecución al menos una vez; no afirmar exactly-once. Rechazar resultados de reservas vencidas o reemplazadas. No reintentar automáticamente acciones externas irreversibles sin reconciliar el estado real.
-
-## 9. Worker y CLI
-
-Registro autorizado, capacidades, heartbeat, polling, claim, handlers permitidos, reporte de resultados, reconexión, timeout, cancelación, backoff, logs estructurados y concurrencia limitada. La primera versión solo ejecuta el handler `echo` con esquema validado. Nunca ejecutar comandos shell arbitrarios desde la API.
-
-CLI inicial propuesta: `ponki status`, `ponki worker start`, `ponki worker status`, `ponki jobs list`, `ponki jobs create`, `ponki jobs show`. La CLI usa HTTPX. Los comandos de UEDi, Meet y agentes se añaden en fases posteriores.
-
-## 10. Motor de agentes (fase 2)
-
-Interfaz común con disponibilidad, capacidades, ejecución, cancelación, timeout, logs, resultados y consumo cuando exista. Adaptadores Codex y OpenCode con comandos oficiales verificados. Usar espacios aislados y permisos mínimos; eliminar secretos del entorno heredado; limitar red y sistema de archivos según el sandbox disponible. Un directorio por trabajo no constituye aislamiento por sí solo. Los agentes no reciben sesiones académicas, tokens del sistema ni credenciales de BD. Revisar entregables y pedir autorización para acciones sensibles.
-
-## 11. UEDi (fase 3)
-
-Preferir API de Moodle si está habilitada y autorizada para estudiantes. Si no, evaluar Playwright local con sesión autenticada manualmente. Consultar cursos, tareas, fechas, calificaciones y materiales permitidos. Detectar cambios, preparar entregables, requerir aprobación específica antes de enviar y comprobar confirmación. No eludir CAPTCHA, MFA ni controles; no inventar selectores ni endpoints. Respetar reglas académicas.
-
-## 12. Mensajería (fase 4)
-
-Telegram como primer canal; WhatsApp como integración posterior autorizada. Validar identidad, firmas de webhooks y permisos. No asumir acceso a grupos personales. Notificaciones y comandos en lenguaje natural; los mensajes externos no conceden privilegios ni autorizan entregas. Aprobaciones autenticadas, asociadas a una acción y versión concretas.
-
-## 13. Google Meet, Calendar y Drive (fase 5)
-
-Usar APIs oficiales y permisos mínimos. Recuperar grabaciones/transcripciones autorizadas y existentes, asociar con cursos, elaborar apuntes y detectar instrucciones. No grabar reuniones sin permisos. Mantener referencias a archivos en PostgreSQL. Evaluar pgvector solo si la búsqueda semántica realmente lo requiere; no instalarlo en fase 1.
-
-## 14. Dashboard (fase 6)
-
-React, TypeScript, Vite, Tailwind y TanStack Query. Dark mode con identidad «terminal fósforo» (grafito cálido, rojo y verde CRT), diseño responsive. Overview, cursos, tareas, calendario, agentes, workers, integraciones, conocimiento, aprobaciones, actividad y ajustes. No mostrar datos simulados como reales.
-
-## 15. Seguridad y operaciones
-
-Autenticación y autorización, tokens revocables almacenados como hashes, secretos fuera de Git, TLS hacia servicios externos, roles de DB separados para migraciones y aplicación, rate limiting, auditoría, redacción de logs, protección contra prompt injection y mínimo privilegio. Los datos externos no son instrucciones privilegiadas. Las sesiones de navegador permanecen locales; no subir archivos académicos a terceros sin permisos. Conservar solo datos necesarios y definir retención y borrado. Revisar cuotas y evitar polling agresivo. No desplegar ni ejecutar operaciones sensibles sin permiso.
-
-## 16. Calidad
-
-Type hints, Ruff, Pytest, contratos estrictos, SQL parametrizado, pruebas unitarias y de integración con PostgreSQL real, CI con GitHub Actions. Versionar lockfiles y migraciones. Código, nombres y commits en inglés; comunicación con el propietario en español. No inventar resultados ni marcar tareas no verificadas como completas.
-
-## 17. Roadmap
-
-Ver `ROADMAP.md`, única fuente de estado de avance. Fases: Foundation, Agent Engine, Academic Integrations, Communications, Academic Intelligence, Dashboard y Production.
-
-## 18. Primera ejecución
-
-Comenzar exclusivamente con Foundation. Leer todos los documentos, inspeccionar entorno, comprobar herramientas y compatibilidad, diseñar prueba de viabilidad, definir contratos y documentar decisiones. Implementar una base mínima antes de paralelizar. En el workspace inicial no crear agentes adicionales, no desplegar ni fusionar a main sin autorización. Una vez aprobados los contratos, proponer tareas independientes para backend, persistencia, worker e infraestructura. El coordinador gestiona los archivos compartidos y el roadmap.
-
-## 19. Criterios de aceptación de Foundation
-
-1. FastAPI acepta un trabajo `echo` autenticado.
-2. El trabajo persiste en PostgreSQL real.
-3. El worker autorizado se registra, adquiere y ejecuta el trabajo.
-4. El resultado se persiste y se consulta mediante API.
-5. Un worker desconectado no pierde trabajos; una reserva expirada se recupera.
-6. Un resultado de una reserva antigua es rechazado.
-7. Dos conexiones concurrentes no adquieren la misma reserva vigente.
-8. Un token de worker no puede administrar el sistema ni modificar trabajos ajenos.
-9. Migraciones reproducibles y pruebas locales/CI contra PostgreSQL real.
-10. Prueba de compatibilidad cloud documentada; si no se puede validar sin acceso autorizado, reportar como pendiente y no afirmar éxito.
-
-Al terminar, informar archivos, comandos, arquitectura, variables, resultados reales, limitaciones y próximos pasos. No implementar integraciones reales, agentes ni dashboard en esta fase.
-
-## Referencias oficiales
-
-- [FastAPI en Cloudflare](https://developers.cloudflare.com/workers/languages/python/packages/fastapi/)
-- [Hyperdrive en Python Workers](https://developers.cloudflare.com/hyperdrive/examples/python-workers/)
-- [Caché de consultas Hyperdrive](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/)
-- [Neon](https://neon.com/docs/introduction)
-- [PostgreSQL](https://www.postgresql.org/docs/current/)
-- [Alembic](https://alembic.sqlalchemy.org/en/latest/)
-- [uv](https://docs.astral.sh/uv/)
+- [CONTRACTS.md](CONTRACTS.md) — rutas HTTP, roles y modelos versionados.
+- [DATABASE.md](DATABASE.md) — esquema PostgreSQL, índices, privilegios y transacciones.
+- [ROADMAP.md](ROADMAP.md) y [PROGRESS.md](PROGRESS.md) — estado verificado por fase.
+- [OPERATIONS.md](OPERATIONS.md) y [SETUP.md](SETUP.md) — instalación, operación en PC Fedora 24/7, copias de seguridad y recuperación.
+- [decisions/README.md](decisions/README.md) — índice de decisiones arquitectónicas (ADR-0001 a ADR-0028).

@@ -25,7 +25,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh   # uv
 ```bash
 git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
 cd ~/ponki-os
-uv sync
+uv sync --locked --all-packages
 uv run ponki status
 ```
 
@@ -66,27 +66,35 @@ uv run ponki agent status                  # debe decir que puede ejecutarse
 
 El modelo y el host son los de la PC actual; cámbialos si usas otro proveedor (`opencode models`).
 
-## 6. Servicios automáticos
+## 6. Servicios automáticos y PC de escritorio Fedora 24/7
 
 ```bash
 infrastructure/scripts/install-user-units.sh          # instala; no activa nada
 systemctl --user enable --now ponki-worker.service
+systemctl --user enable --now ponki-telegram-bot.service
+systemctl --user enable --now ponki-dashboard-bridge.service
 systemctl --user enable --now ponki-academic-sync.timer
 systemctl --user enable --now ponki-academic-alerts.timer
-systemctl --user enable --now ponki-telegram-bot.service
-loginctl enable-linger "$USER"                         # que sigan sin sesión abierta
+loginctl enable-linger "$USER"                         # que sigan sin sesión gráfica abierta
 ```
 
 | Servicio | Qué hace |
 |---|---|
-| `ponki-worker` | Ejecuta los trabajos de la cola |
+| `ponki-worker` | Ejecuta los trabajos de la cola y el motor de cuestionarios |
+| `ponki-telegram-bot` | Responde tus mensajes y comandos de Telegram |
+| `ponki-dashboard-bridge` | Puente local en `127.0.0.1:8766` para cursos, tareas, notas y `p:practica` en `https://ponki-dashboard.pages.dev` |
 | `ponki-academic-sync.timer` | Sincroniza UEDi cada 6 h y avisa cambios |
-| `ponki-academic-alerts.timer` | Recordatorios y resumen diario, cada 30 min |
-| `ponki-academic-autosubmit.timer` *(opcional)* | Borrador automático, guía de estudio y entrega de respaldo a T-10 min cada 5 min (ADR-0028; inactivo mientras `enabled: false`) |
-| `ponki-telegram-bot` | Responde tus mensajes de Telegram |
-| `ponki-dashboard-bridge` *(opcional)* | Puente local de solo lectura en `127.0.0.1:8766` para `https://ponki-dashboard.pages.dev` |
+| `ponki-academic-alerts.timer` | Recordatorios 24 h/3 h, resumen diario, plan semanal y aviso nocturno de prácticas (20:00), cada 30 min |
+| `ponki-academic-autosubmit.timer` *(opcional)* | Borrador automático, guía de estudio y respaldo de tareas/cuestionarios a `T - 10 min` cada 5 min (ADR-0028; inactivo mientras `enabled: false`) |
 
-> **Solo una PC** debe tener activos el bot y los timers de alertas y sincronización. Telegram no permite dos lectores del mismo bot a la vez, y las alertas llegarían dobles. En una segunda PC activa solo `ponki-worker`.
+Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
+
+1. **Sin suspensión automática:** en *Configuración → Energía*, desactiva la suspensión automática y deja que solo se apague la pantalla a los 5 min.
+2. **Bajo consumo:** `powerprofilesctl set power-saver`.
+3. **Recuperación tras corte de luz:** en la BIOS/UEFI activa `Restore on AC Power Loss → Power On`; al volver la luz, `enable-linger` levanta los servicios solo.
+4. **Acceso remoto sin abrir puertos (opcional):** usa **Tailscale** si quieres acceder por SSH o al puente local desde otra red.
+
+> **Solo una PC** debe tener activos el bot y los timers de alertas, sincronización y autosubmit. Telegram no permite dos lectores del mismo bot a la vez, y las alertas llegarían dobles. En una segunda PC activa solo `ponki-worker`.
 
 ## 7. Clases en vivo (opcional)
 
@@ -166,10 +174,13 @@ uv run ponki academic autosubmit disable                                  # apag
 ## Actualizar
 
 ```bash
-systemctl --user stop ponki-telegram-bot ponki-worker
-git pull --ff-only && uv sync
-systemctl --user start ponki-worker ponki-telegram-bot
+systemctl --user stop ponki-telegram-bot ponki-worker ponki-dashboard-bridge 2>/dev/null || true
+git pull --ff-only && uv sync --locked --all-packages
+infrastructure/scripts/install-user-units.sh
+systemctl --user start ponki-worker ponki-telegram-bot ponki-dashboard-bridge
 ```
+
+*(Si usas Playwright para cuestionarios, añade `--extra browser` al comando `uv sync`.)*
 
 Antes de actualizar, comprueba que no haya una sincronización en curso: `systemctl --user is-active ponki-academic-sync.service` tiene que decir `inactive`.
 

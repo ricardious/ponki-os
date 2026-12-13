@@ -61,6 +61,17 @@ Cuando la PC está apagada, los trabajos encolados permanecen en Neon hasta que 
 - [Decisiones arquitectónicas (ADRs)](docs/decisions/README.md)
 - [Política de seguridad](SECURITY.md) y [Instrucciones para agentes](AGENTS.md)
 
+## Instalación rápida (PC Linux / Fedora)
+
+```bash
+git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
+cd ~/ponki-os
+./install.sh                  # instalador guiado (paquetes, uv sync, accesos y systemd 24/7)
+./install.sh --update         # actualización segura en 1 comando
+```
+
+Más detalle paso a paso en [docs/SETUP.md](docs/SETUP.md).
+
 ## Desarrollo local
 
 Requisitos: [uv](https://docs.astral.sh/uv/), Docker (para pruebas con PostgreSQL 18) y Node.js 22 (para el dashboard).
@@ -91,4 +102,4 @@ No versionar credenciales, tokens, sesiones de navegador ni material académico 
 
 ## Licencia
 
-Distribuido bajo licencia **MIT**. Ver [LICENSE](LICENSE). Los componentes adaptados de terceros conservan sus licencias originales (ver [`third_party/moodlesolver/LICENSE`](third_party/moodlesolver/LICENSE)).
+Distribuido bajo licencia **MIT**. Ver [LICENSE](LICENSE).

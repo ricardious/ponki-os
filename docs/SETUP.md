@@ -1,8 +1,21 @@
 # Instalar PonkiOS en una PC
 
-Guía para poner en marcha la parte local de PonkiOS (worker, bot, alertas y clases) en una PC con Linux. La API y la base de datos ya están en la nube (Vercel y Neon) y no se reinstalan.
+Guía para poner en marcha la parte local de PonkiOS (worker, bot, alertas, puente web y clases) en una PC con Linux (Fedora). La API y la base de datos ya están en la nube (Vercel y Neon) y no se reinstalan.
 
-Está escrita a partir de la PC actual (Fedora); todavía no se ha seguido en una PC nueva. En otra distribución cambian los nombres de los paquetes.
+## Instalación rápida en 1 comando (recomendado)
+
+```bash
+git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
+cd ~/ponki-os
+./install.sh                # instalación guiada paso a paso
+```
+
+El instalador revisa e instala paquetes faltantes (`dnf` + `uv`), corre `uv sync --locked --all-packages` (con opción de Playwright/Chromium), te ayuda a registrar el worker, UEDi, Telegram y Obsidian, instala y activa los servicios `systemd --user` y configura el modo 24/7 (`enable-linger` + `power-saver`).
+
+- Comprobar requisitos sin cambiar nada: `./install.sh --check`
+- Actualizar una PC ya instalada en 1 comando: `./install.sh --update`
+
+Si prefieres hacerlo manualmente paso a paso, sigue las secciones de abajo.
 
 ## 1. Programas
 
@@ -172,6 +185,14 @@ uv run ponki academic autosubmit disable                                  # apag
 ```
 
 ## Actualizar
+
+Forma rápida en 1 comando:
+
+```bash
+./install.sh --update
+```
+
+O manualmente:
 
 ```bash
 systemctl --user stop ponki-telegram-bot ponki-worker ponki-dashboard-bridge 2>/dev/null || true

@@ -108,6 +108,15 @@ uv run ponki agent status
 
 Abre el enlace de Google y pega el código únicamente en la terminal que lo solicitó. PonkiOS usa un directorio exclusivo en `~/.config/ponki/agents/antigravity/` y mantiene el llavero de escritorio fuera del proceso. Si no se guarda una sesión privada o falla el aislamiento, el worker no ofrece el agente.
 
+**Si v1.1.0 mostró `Signed in` y después `login did not finish`**, actualiza a v1.1.1 o posterior. El aviso del llavero puede aparecer porque el perfil está aislado. Prueba primero a seleccionar la sesión que Google ya guardó.
+
+```bash
+uv run ponki agent primary antigravity
+uv run ponki agent status
+```
+
+Si ves `antigravity: ready`, conserva la sesión. Si falta o caducó, vuelve a ejecutar `./install.sh --agy`. No renombres los archivos de sesión ni compartas códigos de autorización.
+
 Tras el inicio de sesión correcto, Antigravity queda como principal para el bot, notas, fechas y clases en vivo. Los servicios ya abiertos leen la preferencia al reiniciar. Si la sesión caduca, vuelve a iniciar sesión. No se reenvían datos a otro proveedor automáticamente. Las entregas preautorizadas y los cuestionarios conservan su propia configuración.
 
 ```bash

@@ -102,8 +102,9 @@ def test_agent_status_reports_missing_sessions(invoke):
     assert "ready" not in output
 
 
+@pytest.mark.parametrize("unified", [False, True])
 def test_antigravity_login_selects_primary_without_inheriting_credentials(
-    invoke, monkeypatch, tmp_path
+    invoke, monkeypatch, tmp_path, unified
 ):
     from types import SimpleNamespace
 
@@ -117,7 +118,11 @@ def test_antigravity_login_selects_primary_without_inheriting_credentials(
         assert env["HOME"] == str(home)
         assert cwd == str(home)
         assert "PONKI_ADMIN_TOKEN" not in env
-        (home / ".gemini/antigravity-cli/antigravity-oauth-token").write_text("fake")
+        token = home / ".gemini/antigravity-cli/antigravity-oauth-token"
+        if unified:
+            (home / ".gemini/antigravity-unified-session").touch()
+            token = token.with_name(token.name + "-unified")
+        token.write_text("fake")
         return SimpleNamespace(returncode=0)
 
     async def ready(paths):

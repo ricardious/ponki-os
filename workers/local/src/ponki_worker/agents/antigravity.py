@@ -14,12 +14,16 @@ from ponki_worker.agents.base import (
     is_elf,
     json_events,
     read_auth,
+    write_private,
 )
 from ponki_worker.agents.codex import make_usage
 from ponki_worker.isolation import Mount, SandboxSpec
 
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 PROFILE = ".gemini/antigravity-cli"
+LEGACY_FILENAME = "antigravity-oauth-token"
+UNIFIED_FILENAME = LEGACY_FILENAME + "-unified"
+UNIFIED_MARKER = ".gemini/antigravity-unified-session"
 NO_KEYRING = "unix:path=/nonexistent/ponki-dbus"
 
 
@@ -38,7 +42,13 @@ class AntigravityAdapter:
 
     @property
     def auth_file(self) -> Path:
-        return self._home / PROFILE / "antigravity-oauth-token"
+        profile = self._home / PROFILE
+        legacy = profile / LEGACY_FILENAME
+        unified = profile / UNIFIED_FILENAME
+        # agy selects the unified profile by marker, even if a legacy token remains.
+        if (self._home / UNIFIED_MARKER).exists() or (not legacy.exists() and unified.exists()):
+            return unified
+        return legacy
 
     def model(self) -> str | None:
         path = self._home / "model"
@@ -71,7 +81,8 @@ class AntigravityAdapter:
             self.model()
         except (ValueError, OSError):
             return "invalid Antigravity model configuration"
-        if not read_auth(self.auth_file, opaque=True) or self.auth_file.stat().st_mode & 0o077:
+        auth = self.auth_file
+        if not read_auth(auth, opaque=True) or auth.stat().st_mode & 0o077:
             return "no private session; run: ponki agent login antigravity"
         try:
             subprocess.run(  # noqa: S603
@@ -102,6 +113,16 @@ class AntigravityAdapter:
             deny.append("write_file(*)")
         settings = {"permissions": {"allow": allow, "deny": deny}}
         message = {"event": "user", "message": {"content": payload.prompt}}
+        mounts = [
+            Mount(binary, "/opt/agy"),
+            Mount(state, f"/home/agent/{PROFILE}", writable=True),
+        ]
+        # The sandbox has a fresh HOME. Only marker presence matters to agy 1.5.30.
+        # Use the filename copied under the session lock, never mount the real HOME.
+        if (state / UNIFIED_FILENAME).is_file():
+            marker = state / "unified-marker"
+            write_private(marker, b"")
+            mounts.append(Mount(marker, f"/home/agent/{UNIFIED_MARKER}"))
         return SandboxSpec(
             argv=(
                 "/opt/agy",
@@ -127,10 +148,7 @@ class AntigravityAdapter:
                     "antigravity.googleapis.com",
                 }
             ),
-            mounts=(
-                Mount(binary, "/opt/agy"),
-                Mount(state, f"/home/agent/{PROFILE}", writable=True),
-            ),
+            mounts=tuple(mounts),
             env={"DBUS_SESSION_BUS_ADDRESS": NO_KEYRING},
             stdin=(json.dumps(message) + "\n").encode(),
         )

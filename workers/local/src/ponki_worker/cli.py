@@ -884,9 +884,12 @@ def agent_login(ctx: typer.Context, name: AgentName) -> None:
         raise _abort(f"{name.value} is not installed") from None
     if done.returncode == 0 and isinstance(adapter, OpenCodeAdapter) and not adapter.save_login():
         raise _abort("could not save the OpenCode integration")
-    if done.returncode != 0 or not adapter.auth_file.exists():
+    if done.returncode != 0:
         raise _abort("login did not finish")
-    adapter.auth_file.chmod(0o600)
+    auth = adapter.auth_file
+    if auth.is_symlink() or not auth.is_file():
+        raise _abort(f"{name.value} exited successfully but no private session file was found")
+    auth.chmod(0o600)
     if name is AgentName.ANTIGRAVITY:
         agent_primary(ctx, name)
     console.print(f"[green]✓[/] {name.value} session saved for PonkiOS.")

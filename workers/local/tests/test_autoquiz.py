@@ -1,0 +1,543 @@
+"""Tests for ADR-0028 automatic quiz fallback, guardrails, Telegram controls & practice link."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from pydantic import SecretStr
+from rich.console import Console
+from typer.testing import CliRunner
+
+from ponki_contracts.quizzes import (
+    ContentBlock,
+    EvaluationStatus,
+    ExecutionStatus,
+    MoodleAuthMode,
+    QuestionOption,
+    QuestionStatus,
+    QuestionType,
+    QuizJobPayload,
+    QuizJobResult,
+    QuizQuestionRecord,
+    QuizQuestionResultIn,
+)
+from ponki_worker import cli
+from ponki_worker.academic import (
+    DEFAULT_SITE,
+    AcademicSession,
+    Course,
+    MoodleClient,
+    SessionStore,
+    Snapshot,
+    SnapshotStore,
+)
+from ponki_worker.academic.autosubmit import AutoSubmitConfig, AutoSubmitConfigStore
+from ponki_worker.agents.base import AgentOutput
+from ponki_worker.bot import Bot, BotStore
+from ponki_worker.credentials import CredentialStore
+from ponki_worker.integrations.moodle.session import MoodleLabTarget, MoodleTargetStore
+from ponki_worker.quizzes.autoquiz import (
+    AutoQuizCoordinator,
+    AutoQuizStore,
+    AutoQuizTelegramController,
+    evaluate_quiz_trigger,
+    record_quiz_first_seen,
+)
+from ponki_worker.quizzes.practice import QuizPracticeService
+from ponki_worker.quizzes.storage import LocalQuizStore
+from ponki_worker.telegram import TelegramConfig, TelegramSender
+
+TOKEN = "d4" * 16
+BOT_TOKEN = "123456:" + "Q" * 35
+OWNER_CHAT = 42
+
+
+class FakeQuizMoodle:
+    def __init__(self, *, timeclose: datetime, timeopen: datetime | None = None) -> None:
+        self.calls: list[str] = []
+        self.timeopen = timeopen
+        self.timeclose = timeclose
+        self.timelimit = 1200
+        self.has_password = False
+        self.browser_security = "-"
+        self.attempts: list[dict[str, Any]] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        assert form["wstoken"] == TOKEN
+        fn = form["wsfunction"]
+        self.calls.append(fn)
+        if fn == "mod_quiz_get_quizzes_by_courses":
+            return httpx.Response(
+                200,
+                json={
+                    "quizzes": [
+                        {
+                            "id": 501,
+                            "course": 7,
+                            "coursemodule": 88,
+                            "name": "Corto 3 — Paginación",
+                            "intro": "<p>Evaluación corta.</p>",
+                            "timeopen": int(self.timeopen.timestamp()) if self.timeopen else 0,
+                            "timeclose": int(self.timeclose.timestamp()),
+                            "timelimit": self.timelimit,
+                            "attempts": 1,
+                            "haspassword": 1 if self.has_password else 0,
+                            "browsersecurity": self.browser_security,
+                        }
+                    ]
+                },
+            )
+        if fn == "mod_quiz_get_user_attempts":
+            return httpx.Response(200, json={"attempts": list(self.attempts)})
+        raise AssertionError(f"unexpected wsfunction: {fn}")
+
+
+def _seed_target(
+    cfg_dir: Path, *, slug: str = "uedi", quiz_passwords: dict[str, SecretStr] | None = None
+) -> None:
+    store = MoodleTargetStore(cfg_dir)
+    store.save(
+        MoodleLabTarget(
+            slug=slug,
+            label="UEDi",
+            base_url=DEFAULT_SITE,
+            auth_mode=MoodleAuthMode.API_TOKEN,
+            rest_token=SecretStr(TOKEN),
+            is_default=True,
+            quiz_passwords=quiz_passwords or {},
+        )
+    )
+
+
+def _snapshot(now: datetime) -> Snapshot:
+    return Snapshot(taken_at=now, courses=[Course(id=7, name="SO2 - Sistemas Operativos 2")])
+
+
+@pytest.fixture(autouse=True)
+def _no_moodle_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ponki_worker.academic.moodle.PAUSE_SECONDS", 0)
+
+
+def test_quiz_trigger_rules_margin_short_window_and_filters(tmp_path: Path) -> None:
+    now = datetime(2026, 5, 10, 18, 0, tzinfo=UTC)
+    cfg = AutoSubmitConfig(enabled=True, auto_quiz_enabled=True, active_hours=(8, 19))
+    state = AutoQuizStore(tmp_path).load()
+    course = Course(id=7, name="SO2 - Sistemas Operativos 2")
+
+    raw_soon = {
+        "id": 1,
+        "course": 7,
+        "coursemodule": 88,
+        "name": "Corto 3",
+        "timeopen": 0,
+        "timeclose": int((now + timedelta(minutes=45)).timestamp()),
+    }
+    # Disabled auto_quiz never triggers
+    assert (
+        evaluate_quiz_trigger(
+            AutoSubmitConfig(enabled=True, auto_quiz_enabled=False),
+            state,
+            course,
+            raw_soon,
+            now=now,
+        )
+        is None
+    )
+    # Rule A (<= 60 min)
+    assert evaluate_quiz_trigger(cfg, state, course, raw_soon, now=now) == "margin"
+
+    # Rule B (short window <= 120 min waits 10 min grace)
+    raw_short = {
+        "id": 2,
+        "course": 7,
+        "coursemodule": 89,
+        "name": "Corto relámpago",
+        "timeopen": 0,
+        "timeclose": int((now + timedelta(minutes=110)).timestamp()),
+    }
+    assert record_quiz_first_seen(state, [(course, raw_short)], now) is True
+    assert evaluate_quiz_trigger(cfg, state, course, raw_short, now=now) is None
+    assert (
+        evaluate_quiz_trigger(cfg, state, course, raw_short, now=now + timedelta(minutes=9)) is None
+    )
+    assert (
+        evaluate_quiz_trigger(cfg, state, course, raw_short, now=now + timedelta(minutes=10))
+        == "short_window"
+    )
+
+    # Course deny filter respected
+    assert (
+        evaluate_quiz_trigger(
+            cfg.model_copy(update={"deny_courses": ["so2"]}), state, course, raw_soon, now=now
+        )
+        is None
+    )
+
+
+async def test_full_autoquiz_lifecycle_notifies_executes_once_and_feeds_nightly_practice(
+    tmp_path: Path,
+) -> None:
+    now = datetime.now(UTC)
+    close_at = now + timedelta(minutes=45)
+    moodle = FakeQuizMoodle(timeclose=close_at)
+
+    cfg_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    _seed_target(cfg_dir)
+    config_store = AutoSubmitConfigStore(cfg_dir)
+    config_store.save(AutoSubmitConfig(enabled=True, auto_quiz_enabled=True))
+    quiz_store = AutoQuizStore(data_dir)
+    coord = AutoQuizCoordinator(
+        config_dir=cfg_dir, config_store=config_store, quiz_store=quiz_store
+    )
+
+    sent_texts: list[str] = []
+
+    def handle_tg(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        sent_texts.append(payload["text"])
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(handle_tg),
+    )
+
+    executed_payloads: list[QuizJobPayload] = []
+
+    async def fake_run_quiz(payload: QuizJobPayload) -> QuizJobResult:
+        executed_payloads.append(payload)
+        assert payload.quiz_id == "88"  # cmid!
+        # Simulate QuizRunner saving questions & results locally -> feeds p:practica!
+        local_db = LocalQuizStore(data_dir)
+        rid = str(payload.quiz_run_id)
+        local_db.save_run(
+            run_id=rid,
+            target_slug=payload.target,
+            quiz_id=payload.quiz_id,
+            mode=payload.mode.value,
+            engine=payload.engine.value,
+            provider=payload.provider.value,
+            model=payload.model,
+            config={},
+            execution_status=ExecutionStatus.COMPLETED,
+            evaluation_status=EvaluationStatus.PENDING,
+        )
+        local_db.save_question(
+            rid,
+            QuizQuestionRecord(
+                question_id="q1",
+                question_key="qk_auto0001",
+                question_index=0,
+                question_type=QuestionType.SINGLE_CHOICE,
+                content=[ContentBlock(type="text", value="¿Qué es una página en SO?")],
+                options=[
+                    QuestionOption(
+                        id=0,
+                        option_key="opt_auto0001",
+                        content=[ContentBlock(type="text", value="Bloque de memoria fija")],
+                    )
+                ],
+            ),
+        )
+        local_db.save_result(
+            rid,
+            QuizQuestionResultIn(
+                question_id="q1",
+                question_key="qk_auto0001",
+                question_index=0,
+                question_type=QuestionType.SINGLE_CHOICE,
+                provider=payload.provider.value,
+                model=payload.model,
+                selected=[0],
+                extraction_ms=10,
+                inference_ms=20,
+                submission_ms=10,
+                total_ms=40,
+                status=QuestionStatus.ANSWERED,
+            ),
+        )
+        return QuizJobResult(
+            quiz_run_id=payload.quiz_run_id,
+            execution_status=ExecutionStatus.COMPLETED,
+            evaluation_status=EvaluationStatus.PENDING,
+            questions_total=1,
+            questions_answered=1,
+            duration_ms=40,
+        )
+
+    snap = _snapshot(now)
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        # Tick 1 (T - 45 min): schedules & warns Telegram, DOES NOT execute yet!
+        t1 = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=snap,
+            run_quiz=fake_run_quiz,
+            site_url=DEFAULT_SITE,
+            now=now,
+            sender=sender,
+        )
+        assert len(t1.scheduled) == 1
+        assert executed_payloads == []
+        code = t1.scheduled[0].code
+        assert f"/cancelarquiz {code}" in sent_texts[0]
+        assert f"/correrquiz {code}" in sent_texts[0]
+
+        # Tick 2 (T - 20 min): still before T - 10 min -> nothing runs
+        t2 = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=snap,
+            run_quiz=fake_run_quiz,
+            site_url=DEFAULT_SITE,
+            now=close_at - timedelta(minutes=20),
+            sender=sender,
+        )
+        assert not t2.executed_fallback
+        assert executed_payloads == []
+
+        # Tick 3 (T - 9 min): executes once, notifies Telegram, and feeds p:practica automatically!
+        t3 = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=snap,
+            run_quiz=fake_run_quiz,
+            site_url=DEFAULT_SITE,
+            now=close_at - timedelta(minutes=9),
+            sender=sender,
+        )
+        assert len(t3.executed_fallback) == 1
+        assert t3.executed_fallback[0].status == "completed_fallback"
+        assert len(executed_payloads) == 1
+        assert "p:practica" in sent_texts[-1]
+
+        # Nightly practice worksheet is ALREADY pending automatically!
+        practice_list = QuizPracticeService(data_dir).list_worksheets()
+        assert practice_list["pending_count"] == 1
+        assert practice_list["items"][0]["quiz_id"] == "88"
+
+        # Tick 4 (T - 5 min): idempotent, never re-executes!
+        t4 = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=snap,
+            run_quiz=fake_run_quiz,
+            site_url=DEFAULT_SITE,
+            now=close_at - timedelta(minutes=5),
+            sender=sender,
+        )
+        assert not t4.executed_fallback
+        assert len(executed_payloads) == 1
+
+
+async def test_autoquiz_aborts_if_owner_starts_attempt_before_fallback(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    close_at = now + timedelta(minutes=40)
+    moodle = FakeQuizMoodle(timeclose=close_at)
+
+    cfg_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    _seed_target(cfg_dir)
+    config_store = AutoSubmitConfigStore(cfg_dir)
+    config_store.save(AutoSubmitConfig(enabled=True, auto_quiz_enabled=True))
+    coord = AutoQuizCoordinator(
+        config_dir=cfg_dir, config_store=config_store, quiz_store=AutoQuizStore(data_dir)
+    )
+
+    called = False
+
+    async def fail_if_called(_payload: QuizJobPayload) -> QuizJobResult:
+        nonlocal called
+        called = True
+        raise AssertionError("must not run when owner already started attempt")
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=_snapshot(now),
+            run_quiz=fail_if_called,
+            site_url=DEFAULT_SITE,
+            now=now,
+        )
+        # Owner logs into Moodle and starts an attempt before T - 10 min
+        moodle.attempts = [{"id": 9001, "state": "inprogress"}]
+
+        res = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=_snapshot(now),
+            run_quiz=fail_if_called,
+            site_url=DEFAULT_SITE,
+            now=close_at - timedelta(minutes=8),
+        )
+        assert len(res.aborted) == 1
+        assert res.aborted[0].status == "aborted_owner_activity"
+        assert called is False
+
+
+@pytest.mark.parametrize(
+    ("mutate", "seed_target", "expected_bucket"),
+    [
+        (lambda m: setattr(m, "browser_security", "securewindow"), True, "rejected"),
+        (lambda m: setattr(m, "has_password", True), True, "rejected"),
+        (lambda m: setattr(m, "attempts", [{"id": 1, "state": "finished"}]), True, "aborted"),
+        (lambda _m: None, False, "rejected"),
+    ],
+)
+async def test_autoquiz_hard_rejections_and_existing_attempt(
+    tmp_path: Path, mutate: Any, seed_target: bool, expected_bucket: str
+) -> None:
+    now = datetime.now(UTC)
+    moodle = FakeQuizMoodle(timeclose=now + timedelta(minutes=30))
+    mutate(moodle)
+
+    cfg_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    if seed_target:
+        _seed_target(cfg_dir)
+    config_store = AutoSubmitConfigStore(cfg_dir)
+    config_store.save(AutoSubmitConfig(enabled=True, auto_quiz_enabled=True))
+    coord = AutoQuizCoordinator(
+        config_dir=cfg_dir, config_store=config_store, quiz_store=AutoQuizStore(data_dir)
+    )
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        res = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=_snapshot(now),
+            site_url=DEFAULT_SITE,
+            now=now,
+        )
+    assert not res.scheduled
+    if expected_bucket == "aborted":
+        assert len(res.aborted) == 1
+    else:
+        assert len(res.rejected) == 1
+
+
+async def test_telegram_cancelarquiz_correrquiz_and_cli_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    close_at = now + timedelta(minutes=40)
+    moodle = FakeQuizMoodle(timeclose=close_at)
+    moodle.has_password = True  # allowed when password IS saved locally!
+
+    cfg_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    _seed_target(cfg_dir, quiz_passwords={"88": SecretStr("clave123")})
+    config_store = AutoSubmitConfigStore(cfg_dir)
+    config_store.save(AutoSubmitConfig(enabled=True, auto_quiz_enabled=True))
+    quiz_store = AutoQuizStore(data_dir)
+    SnapshotStore(data_dir).save(_snapshot(now))
+    coord = AutoQuizCoordinator(
+        config_dir=cfg_dir, config_store=config_store, quiz_store=quiz_store
+    )
+
+    @asynccontextmanager
+    async def client_factory() -> Any:
+        async with MoodleClient(
+            DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+        ) as client:
+            yield client, 7, DEFAULT_SITE
+
+    async def fake_run(payload: QuizJobPayload) -> QuizJobResult:
+        return QuizJobResult(
+            quiz_run_id=payload.quiz_run_id,
+            execution_status=ExecutionStatus.COMPLETED,
+            evaluation_status=EvaluationStatus.PENDING,
+            questions_total=3,
+            questions_answered=3,
+            duration_ms=90,
+        )
+
+    async with client_factory() as (client, uid, site):
+        t1 = await coord.tick(
+            client=client, user_id=uid, snapshot=_snapshot(now), site_url=site, now=now
+        )
+    assert len(t1.scheduled) == 1
+    code = t1.scheduled[0].code
+
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(200, json={"ok": True, "result": True})
+        ),
+    )
+    ctrl = AutoQuizTelegramController(
+        config_dir=cfg_dir,
+        config_store=config_store,
+        quiz_store=quiz_store,
+        client_factory=client_factory,
+        run_quiz=fake_run,
+        now=lambda: now,
+    )
+
+    async def fail_chat(_prompt: str) -> AgentOutput:
+        raise AssertionError("chat AI must not be called")
+
+    bot = Bot(sender, BotStore(data_dir), SnapshotStore(data_dir), fail_chat, autoquiz=ctrl)
+
+    listed = await bot.answer("/quizzespendientes", html=True)
+    assert code in listed
+
+    # Cancel via Telegram prevents fallback at T - 10 min
+    cancelled = await bot.answer(f"/cancelarquiz {code}", html=True)
+    assert "cancelado" in cancelled.lower()
+    async with client_factory() as (client, uid, site):
+        t2 = await coord.tick(
+            client=client,
+            user_id=uid,
+            snapshot=_snapshot(now),
+            run_quiz=fake_run,
+            site_url=site,
+            now=close_at - timedelta(minutes=5),
+        )
+    assert not t2.executed_fallback
+
+    # Reset to scheduled and run immediately with /correrquiz
+    st = quiz_store.load()
+    st.quizzes["88"] = st.quizzes["88"].model_copy(update={"status": "scheduled"})
+    quiz_store.save(st)
+    ran = await bot.answer(f"/correrquiz {code}", html=True)
+    assert "Cuestionario ejecutado" in ran
+    assert "3/3" in ran
+
+    # CLI flags: enable --auto-quiz --quiz-target uedi --quiz-fallback 12
+    monkeypatch.setattr(cli, "console", Console(width=200, color_system=None))
+    monkeypatch.setattr(cli, "err_console", Console(width=200, color_system=None, stderr=True))
+    SessionStore(cfg_dir).save(AcademicSession(site=DEFAULT_SITE, user_id=7, token=TOKEN))
+    runner = CliRunner()
+    cli_state = cli.CliState(store=CredentialStore(cfg_dir), data_dir=data_dir)
+    res_en = runner.invoke(
+        cli.app,
+        [
+            "academic",
+            "autosubmit",
+            "enable",
+            "--auto-quiz",
+            "--quiz-target",
+            "uedi",
+            "--quiz-fallback",
+            "12",
+        ],
+        obj=cli_state,
+    )
+    assert res_en.exit_code == 0, res_en.output
+    res_st = runner.invoke(cli.app, ["academic", "autosubmit", "status"], obj=cli_state)
+    assert res_st.exit_code == 0, res_st.output
+    assert "Auto-quiz fallback" in res_st.output
+    assert "T - 12 min" in res_st.output

@@ -34,6 +34,7 @@ from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.notes import NotesStore, format_weekly_plan
+from ponki_worker.quizzes.autoquiz import AutoQuizTelegramController
 from ponki_worker.quizzes.practice import QuizPracticeTelegramController
 from ponki_worker.quizzes.telegram_control import QuizTelegramController, TelegramReply
 from ponki_worker.telegram import Fmt, TelegramError, TelegramSender, format_ai_reply
@@ -72,7 +73,9 @@ def format_help(*, html: bool = False) -> str:
             f"{fmt.b('Borradores y respaldo de entregas')}\n"
             "• /borradores — borradores listos y recientes\n"
             f"• {fmt.code('/entregar CÓDIGO')} · {fmt.code('/cancelar CÓDIGO')} · "
-            f"{fmt.code('/repasar CÓDIGO')}",
+            f"{fmt.code('/repasar CÓDIGO')}\n"
+            "• /quizzespendientes — cuestionarios con respaldo programado\n"
+            f"• {fmt.code('/cancelarquiz CÓDIGO')} · {fmt.code('/correrquiz CÓDIGO')}",
             f"{fmt.b('Prácticas nocturnas')}\n"
             "• /practicar [N] — practicar un cuestionario con respuestas ocultas\n"
             f"• {fmt.code('/responder <resp>')} · {fmt.code('/saltar')} · "
@@ -307,6 +310,7 @@ class Bot:
         notes: NotesStore | None = None,
         quizzes: QuizTelegramController | None = None,
         autosubmit: AutoSubmitTelegramController | None = None,
+        autoquiz: AutoQuizTelegramController | None = None,
         practice: QuizPracticeTelegramController | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
@@ -316,6 +320,7 @@ class Bot:
         self.approver, self.inbox = approver, inbox
         self.quizzes = quizzes
         self.autosubmit = autosubmit
+        self.autoquiz = autoquiz
         self.practice = practice
         self.state = store.load()
 
@@ -438,6 +443,13 @@ class Bot:
                     f"{fmt.i('(ADR-0028)')}."
                 )
             return await self.autosubmit.handle_command(text, html=html)
+        if command in AutoQuizTelegramController.COMMANDS:
+            if self.autoquiz is None:
+                return (
+                    "El respaldo automático de cuestionarios no está activado en la PC "
+                    f"{fmt.i('(ADR-0028)')}."
+                )
+            return await self.autoquiz.handle_command(text, html=html)
         if command in QuizPracticeTelegramController.COMMANDS:
             if self.practice is None:
                 return "Las prácticas de cuestionarios no están disponibles en esta sesión."

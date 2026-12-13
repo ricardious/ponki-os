@@ -175,6 +175,12 @@ from ponki_worker.notes import (
     write_notes,
 )
 from ponki_worker.ops import create_backup, restore_backup, run_doctor, verify_backup
+from ponki_worker.quizzes.autoquiz import (
+    AutoQuizCoordinator,
+    AutoQuizStore,
+    AutoQuizTelegramController,
+    QuizTickSummary,
+)
 from ponki_worker.quizzes.cli import quiz_app
 from ponki_worker.quizzes.dispatcher import make_api_sync_callback
 from ponki_worker.quizzes.practice import (
@@ -1339,6 +1345,25 @@ def _autosubmit_telegram(state: CliState) -> AutoSubmitTelegramController:
     )
 
 
+def _autoquiz_telegram(state: CliState) -> AutoQuizTelegramController:
+    paths = state.agent_paths()
+    config_store = _autosubmit_stores(state)[0]
+    sessions = _academic_stores(state)[0]
+
+    @asynccontextmanager
+    async def client_factory() -> AsyncIterator[tuple[MoodleClient, int, str]]:
+        session = sessions.load()
+        async with MoodleClient(session.site, session.token, transport=state.transport) as client:
+            yield client, session.user_id, session.site
+
+    return AutoQuizTelegramController(
+        config_dir=paths.config_dir,
+        config_store=config_store,
+        quiz_store=AutoQuizStore(paths.data_dir),
+        client_factory=client_factory,
+    )
+
+
 def _parse_active_hours(raw: str) -> tuple[int, int] | None:
     cleaned = raw.strip().lower()
     if cleaned in ("off", "none", "all", "24/7"):
@@ -1381,6 +1406,12 @@ def academic_autosubmit_status(ctx: typer.Context) -> None:
     )
     table.add_row("Upload Moodle draft", "yes" if config.upload_moodle_draft else "no")
     table.add_row("Save study guide to Obsidian", "yes" if config.save_to_obsidian else "no")
+    table.add_row(
+        "Auto-quiz fallback",
+        "[green]yes[/]" if config.auto_quiz_enabled else "[yellow]no[/]",
+    )
+    table.add_row("Quiz target", config.quiz_target or "(auto-match site)")
+    table.add_row("Quiz fallback margin", f"T - {config.quiz_fallback_minutes} min")
     table.add_row("Allow courses", ", ".join(config.allow_courses) or "(all)")
     table.add_row("Deny courses", ", ".join(config.deny_courses) or "(none)")
     hours = (
@@ -1391,25 +1422,41 @@ def academic_autosubmit_status(ctx: typer.Context) -> None:
     table.add_row("Active hours", hours)
     console.print(table)
 
-    if not draft_state.drafts:
+    if draft_state.drafts:
+        drafts_table = Table(title="Auto-Drafts")
+        for col in ("Code", "Status", "Course", "Assignment", "Due", "Fallback", "Deliverable"):
+            drafts_table.add_column(col)
+        for rec in sorted(draft_state.drafts.values(), key=lambda r: r.updated_at, reverse=True):
+            deliverable = ", ".join(rec.deliverable_files) or (rec.online_text_file or "—")
+            drafts_table.add_row(
+                rec.code,
+                rec.status,
+                Text(rec.course),
+                Text(rec.name),
+                _local(rec.due),
+                _local(rec.fallback_at),
+                Text(deliverable),
+            )
+        console.print(drafts_table)
+    else:
         console.print("No auto-drafts recorded yet.")
-        return
 
-    drafts_table = Table(title="Auto-Drafts")
-    for col in ("Code", "Status", "Course", "Assignment", "Due", "Fallback", "Deliverable"):
-        drafts_table.add_column(col)
-    for rec in sorted(draft_state.drafts.values(), key=lambda r: r.updated_at, reverse=True):
-        deliverable = ", ".join(rec.deliverable_files) or (rec.online_text_file or "—")
-        drafts_table.add_row(
-            rec.code,
-            rec.status,
-            Text(rec.course),
-            Text(rec.name),
-            _local(rec.due),
-            _local(rec.fallback_at),
-            Text(deliverable),
-        )
-    console.print(drafts_table)
+    quiz_state = AutoQuizStore(state.agent_paths().data_dir).load()
+    if quiz_state.quizzes:
+        qtable = Table(title="Auto-Quizzes")
+        for col in ("Code", "Status", "Course", "Quiz", "Closes", "Fallback", "Result"):
+            qtable.add_column(col)
+        for qrec in sorted(quiz_state.quizzes.values(), key=lambda r: r.updated_at, reverse=True):
+            qtable.add_row(
+                qrec.code,
+                qrec.status,
+                Text(qrec.course),
+                Text(qrec.name),
+                _local(qrec.timeclose),
+                _local(qrec.fallback_at),
+                Text(qrec.detail or "—"),
+            )
+        console.print(qtable)
 
 
 @autosubmit_app.command("enable")
@@ -1460,6 +1507,26 @@ def academic_autosubmit_enable(
             help="Also write the learning study guide to Obsidian Propuestas/.",
         ),
     ] = None,
+    auto_quiz: Annotated[
+        bool | None,
+        typer.Option(
+            "--auto-quiz/--no-auto-quiz",
+            help="Also watch & run automatic T-10min fallback for open quizzes (ADR-0028).",
+        ),
+    ] = None,
+    quiz_target: Annotated[
+        str | None,
+        typer.Option(
+            "--quiz-target",
+            help="Target slug from `ponki quiz connections` (default: auto-match site).",
+        ),
+    ] = None,
+    quiz_fallback: Annotated[
+        int | None,
+        typer.Option(
+            "--quiz-fallback", min=2, max=60, help="Run quiz fallback T-N min before close."
+        ),
+    ] = None,
     allow_course: Annotated[
         list[str] | None,
         typer.Option("--allow-course", help="Allow only matching course ID/name (repeatable)."),
@@ -1501,6 +1568,12 @@ def academic_autosubmit_enable(
             data["upload_moodle_draft"] = upload_draft
         if obsidian is not None:
             data["save_to_obsidian"] = obsidian
+        if auto_quiz is not None:
+            data["auto_quiz_enabled"] = auto_quiz
+        if quiz_target is not None:
+            data["quiz_target"] = quiz_target.strip() or None
+        if quiz_fallback is not None:
+            data["quiz_fallback_minutes"] = quiz_fallback
         if clear_filters:
             data["allow_courses"] = []
             data["deny_courses"] = []
@@ -1582,6 +1655,12 @@ def academic_autosubmit_run(
         inbox=inbox,
         notes_store=notes_store,
     )
+    quiz_coordinator = AutoQuizCoordinator(
+        config_dir=paths.config_dir,
+        config_store=config_store,
+        quiz_store=AutoQuizStore(paths.data_dir),
+        inbox=inbox,
+    )
 
     sender: TelegramSender | None = None
     if notify and not dry_run:
@@ -1595,30 +1674,42 @@ def academic_autosubmit_run(
             raise ConfigurationError(f"{adapter.name}: {problem}")
         return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=timeout_seconds)
 
-    async def go() -> TickSummary:
+    async def go() -> tuple[TickSummary, QuizTickSummary]:
         nonlocal snapshot
         if dry_run and not refresh:
-            return await coordinator.tick(snapshot=snapshot, dry_run=True)
+            assign_res = await coordinator.tick(snapshot=snapshot, dry_run=True)
+            quiz_res = await quiz_coordinator.tick(snapshot=snapshot, dry_run=True)
+            return assign_res, quiz_res
         session = sessions.load()
         async with submit_writer(session.site, session.token, transport=state.transport) as client:
             if refresh:
                 snapshot = await refresh_assignments(client, snapshot, now=utcnow())
                 if not dry_run:
                     snapshot_store.save(snapshot)
-            return await coordinator.tick(
+            assign_res = await coordinator.tick(
                 client=client,
                 snapshot=snapshot,
                 run_agent=run_agent,
                 dry_run=dry_run,
                 sender=sender,
             )
+            quiz_res = await quiz_coordinator.tick(
+                client=client,
+                user_id=session.user_id,
+                snapshot=snapshot,
+                site_url=session.site,
+                dry_run=dry_run,
+                sender=sender,
+            )
+            return assign_res, quiz_res
 
-    summary = _run(go)
+    summary, qsummary = _run(go)
     if dry_run:
-        if not summary.would_trigger:
+        combined = [*summary.would_trigger, *qsummary.would_trigger]
+        if not combined:
             console.print("Dry run: nothing would trigger now.")
             return
-        for aid, title, reason in summary.would_trigger:
+        for aid, title, reason in combined:
             console.print(f"[dry-run] {reason}: #{aid} {title}", markup=False, highlight=False)
         return
 
@@ -1639,17 +1730,39 @@ def academic_autosubmit_run(
         console.print(
             f"[yellow]rejected[/] #{rec.assignment_id} {rec.name}: {rec.detail}", highlight=False
         )
-    for err in summary.failed:
+    for qrec in qsummary.scheduled:
+        console.print(
+            f"[cyan]quiz scheduled[/] {qrec.code} cmid={qrec.cmid} {qrec.name}", highlight=False
+        )
+    for qrec in qsummary.executed_fallback:
+        console.print(
+            f"[green]quiz completed (fallback)[/] {qrec.code} cmid={qrec.cmid} {qrec.name}",
+            highlight=False,
+        )
+    for qrec in qsummary.aborted:
+        console.print(
+            f"[yellow]quiz aborted[/] cmid={qrec.cmid} {qrec.name}: {qrec.detail}", highlight=False
+        )
+    for qrec in qsummary.rejected:
+        console.print(
+            f"[yellow]quiz rejected[/] cmid={qrec.cmid} {qrec.name}: {qrec.detail}", highlight=False
+        )
+    all_failed = [*summary.failed, *qsummary.failed]
+    for err in all_failed:
         err_console.print(f"! {err}", markup=False, highlight=False)
     if not (
         summary.drafted
         or summary.submitted_fallback
         or summary.aborted
         or summary.rejected
-        or summary.failed
+        or qsummary.scheduled
+        or qsummary.executed_fallback
+        or qsummary.aborted
+        or qsummary.rejected
+        or all_failed
     ):
-        console.print("Nothing due for auto-draft or fallback.")
-    if summary.failed:
+        console.print("Nothing due for auto-draft, quiz fallback, or submission.")
+    if all_failed:
         raise typer.Exit(1)
 
 
@@ -2618,6 +2731,7 @@ def _bot(state: CliState) -> Bot:
         notes=_notes_store(state),
         quizzes=_quiz_telegram(state),
         autosubmit=_autosubmit_telegram(state),
+        autoquiz=_autoquiz_telegram(state),
         practice=QuizPracticeTelegramController(
             QuizPracticeService(paths.data_dir, notes_store=_notes_store(state))
         ),

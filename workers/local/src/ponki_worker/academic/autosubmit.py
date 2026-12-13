@@ -76,6 +76,9 @@ class AutoSubmitConfig(BaseModel):
     accept_submission_statement: bool = True
     upload_moodle_draft: bool = True
     save_to_obsidian: bool = True
+    auto_quiz_enabled: bool = False
+    quiz_target: str | None = None
+    quiz_fallback_minutes: int = Field(default=10, ge=2, le=60)
     allow_courses: list[str] = Field(default_factory=list)
     deny_courses: list[str] = Field(default_factory=list)
     active_hours: tuple[int, int] | None = None
@@ -84,6 +87,8 @@ class AutoSubmitConfig(BaseModel):
     def _validate_windows(self) -> AutoSubmitConfig:
         if self.fallback_minutes >= self.margin_minutes:
             raise ValueError("fallback_minutes must be smaller than margin_minutes")
+        if self.quiz_fallback_minutes >= self.margin_minutes:
+            raise ValueError("quiz_fallback_minutes must be smaller than margin_minutes")
         if self.short_window_grace_minutes >= self.short_window_minutes:
             raise ValueError("short_window_grace_minutes must be smaller than short_window_minutes")
         if self.active_hours is not None:

@@ -31,6 +31,7 @@ SUMMARY_HOUR = 7
 SUMMARY_DAYS = 7
 PLAN_WEEKDAY = 6  # Sunday (0=Mon .. 6=Sun)
 PLAN_HOUR = 8
+PRACTICE_REMINDER_HOUR = 20
 MAX_LINES = 30
 STALE_AFTER = timedelta(hours=13)
 QUIET_HOURS = range(0, 7)  # sent without sound
@@ -140,6 +141,7 @@ class AlertState(BaseModel):
     reminded: dict[str, AwareDatetime] = {}
     summary_day: date | None = None
     plan_week: str | None = None
+    practice_reminder_day: date | None = None
 
 
 class AlertStore:
@@ -490,6 +492,14 @@ def plan_due(state: AlertState, now: datetime) -> bool:
         and local.hour >= PLAN_HOUR
         and state.plan_week != iso_week(now)
     )
+
+
+def practice_reminder_due(
+    state: AlertState, now: datetime, *, hour: int = PRACTICE_REMINDER_HOUR
+) -> bool:
+    """Once per evening (Guatemala time) from ``hour`` onwards until all practices are done."""
+    local = now.astimezone(LOCAL)
+    return local.hour >= hour and state.practice_reminder_day != local.date()
 
 
 def format_summary(

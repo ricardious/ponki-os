@@ -7,7 +7,8 @@ export type NavSection =
   | "overview"
   | "approvals"
   | "agents"
-  | "benchmarks"
+  | "quizzes"
+  | "practice"
   | "workers"
   | "activity"
   | "courses"
@@ -42,7 +43,8 @@ export const WINDOWS: WindowDef[] = [
 
 export const SECTION_LABEL: Record<NavSection, string> = {
   ...(Object.fromEntries(WINDOWS.map((w) => [w.id, w.label])) as Record<NavSection, string>),
-  benchmarks: "AI Benchmarks",
+  quizzes: "Cuestionarios",
+  practice: "Prácticas",
   settings: "Ajustes",
 };
 
@@ -53,6 +55,7 @@ interface ShellProps {
   dbOk: boolean;
   bridgeOnline: boolean;
   pendingApprovals: number;
+  pendingPractices?: number;
   onRefresh: () => void;
   refreshing: boolean;
   onSignOut: () => void;
@@ -72,6 +75,7 @@ export function Shell({
   dbOk,
   bridgeOnline,
   pendingApprovals,
+  pendingPractices = 0,
   onRefresh,
   refreshing,
   onSignOut,
@@ -104,8 +108,12 @@ export function Shell({
         if (target) onSelect(target.id);
         return;
       }
-      if (event.key.toLowerCase() === "b") {
-        onSelect("benchmarks");
+      if (event.key.toLowerCase() === "q") {
+        onSelect("quizzes");
+        return;
+      }
+      if (event.key.toLowerCase() === "p") {
+        onSelect("practice");
         return;
       }
       if (event.key === ",") onSelect("settings");
@@ -125,7 +133,8 @@ export function Shell({
       hint: String(index),
       run: () => onSelect(w.id),
     })),
-    { id: "go-benchmarks", label: "Ir a ai benchmarks", hint: "b", run: () => onSelect("benchmarks") },
+    { id: "go-quizzes", label: "Ir a cuestionarios", hint: "q", run: () => onSelect("quizzes") },
+    { id: "go-practice", label: "Ir a prácticas", hint: "p", run: () => onSelect("practice") },
     { id: "go-settings", label: "Ir a ajustes", hint: ",", run: () => onSelect("settings") },
     {
       id: "bridge",
@@ -193,18 +202,45 @@ export function Shell({
           })}
           <button
             type="button"
-            onClick={() => onSelect("benchmarks")}
-            aria-label="AI Benchmarks"
-            aria-current={active === "benchmarks" ? "page" : undefined}
+            onClick={() => onSelect("quizzes")}
+            aria-label="Cuestionarios"
+            aria-current={active === "quizzes" ? "page" : undefined}
             className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-2.5 transition-colors ${
-              active === "benchmarks"
+              active === "quizzes"
                 ? "bg-raised text-accent"
                 : "text-muted hover:bg-raised/60 hover:text-fg"
             }`}
           >
-            <span className={active === "benchmarks" ? "text-accent" : "text-faint"}>b:</span>
-            <span>benchmarks</span>
-            {active === "benchmarks" && <span className="text-accent">*</span>}
+            <span className={active === "quizzes" ? "text-accent" : "text-faint"}>q:</span>
+            <span>quizzes</span>
+            {active === "quizzes" && <span className="text-accent">*</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelect("practice")}
+            aria-label={
+              pendingPractices > 0 ? `Prácticas (${pendingPractices} pendientes)` : "Prácticas"
+            }
+            aria-current={active === "practice" ? "page" : undefined}
+            className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-2.5 transition-colors ${
+              active === "practice"
+                ? "bg-raised text-accent"
+                : "text-muted hover:bg-raised/60 hover:text-fg"
+            }`}
+          >
+            <span className={active === "practice" ? "text-accent" : "text-faint"}>p:</span>
+            <span>practica</span>
+            {active === "practice" && <span className="text-accent">*</span>}
+            {pendingPractices > 0 && (
+              <span className="ml-1 bg-amber-400 px-1 text-[11px] font-semibold leading-4 text-ink">
+                {pendingPractices}
+              </span>
+            )}
+            {!bridgeOnline && (
+              <span className="ml-0.5 text-faint" title="Requiere el puente local de tu PC">
+                ·
+              </span>
+            )}
           </button>
         </nav>
 
@@ -265,6 +301,17 @@ export function Shell({
             {pendingApprovals}
             <span className="hidden sm:inline">&nbsp;por aprobar</span>
             <span className="sm:hidden">&nbsp;◆</span>
+          </button>
+        )}
+        {pendingPractices > 0 && (
+          <button
+            type="button"
+            onClick={() => onSelect("practice")}
+            aria-label={`${pendingPractices} prácticas pendientes`}
+            className="flex items-center whitespace-nowrap border-r border-line bg-amber-400/15 px-3 font-semibold text-amber-200 hover:bg-amber-400/25"
+          >
+            {pendingPractices}
+            <span className="hidden sm:inline">&nbsp;por practicar</span>
           </button>
         )}
 

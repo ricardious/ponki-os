@@ -14,8 +14,8 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord, MoodleAuthMode, QuestionType
 from ponki_contracts.moodle_url import LOCAL_HTTP_HOSTS, is_blocked_ssrf_ip
+from ponki_contracts.quizzes import MoodleAuthMode, QuestionType, QuizQuestionRecord
 from ponki_worker.integrations.moodle.auth import detect_auth_challenge, detect_ws_error
 from ponki_worker.integrations.moodle.errors import (
     MoodleAccessDeniedError,
@@ -331,7 +331,7 @@ class MoodleRestTransport:
             if quiz_pwd is None:
                 raise MoodleQuizPasswordRequiredError(
                     f"El cuestionario {quiz_id} requiere contraseña adicional; guárdala con "
-                    f"`ponki benchmark targets quiz-password {self.target.slug} {quiz_id}`",
+                    f"`ponki quiz targets quiz-password {self.target.slug} {quiz_id}`",
                     quiz_id=quiz_id,
                 )
             self._extract_hidden_fields(resp.text)
@@ -428,7 +428,7 @@ class MoodleRestTransport:
 
     async def apply_answer(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         selected: list[int],
         text: str | None,

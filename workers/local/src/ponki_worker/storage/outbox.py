@@ -1,7 +1,7 @@
-"""Durable SQLite WAL outbox for idempotent benchmark result sync (ADR-0027).
+"""Durable SQLite WAL outbox for idempotent quiz result sync (ADR-0027).
 
 Guarantees that temporary loss of connectivity with FastAPI / Vercel / Neon never
-destroys benchmark evidence or results. Sync retries are strictly separated from
+destroys quiz evidence or results. Sync retries are strictly separated from
 model inference retries.
 """
 
@@ -68,7 +68,7 @@ class OutboxStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS benchmark_outbox (
+                CREATE TABLE IF NOT EXISTS quiz_outbox (
                     id              INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_uid       TEXT    NOT NULL UNIQUE,
                     run_id          TEXT    NOT NULL,
@@ -84,7 +84,7 @@ class OutboxStore:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_outbox_status_next "
-                "ON benchmark_outbox (status, next_attempt_at, id)"
+                "ON quiz_outbox (status, next_attempt_at, id)"
             )
         if self.db_path.exists():
             os.chmod(self.db_path, 0o600)
@@ -102,7 +102,7 @@ class OutboxStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO benchmark_outbox (
+                INSERT OR IGNORE INTO quiz_outbox (
                     event_uid, run_id, payload_json, status, attempts, next_attempt_at, created_at
                 )
                 VALUES (?, ?, ?, 'pending', 0, 0, ?)
@@ -118,7 +118,7 @@ class OutboxStore:
                 """
                 SELECT id, event_uid, run_id, payload_json, status, attempts,
                        next_attempt_at, last_error, created_at
-                FROM benchmark_outbox
+                FROM quiz_outbox
                 WHERE status = 'pending' AND next_attempt_at <= ?
                 ORDER BY id ASC
                 LIMIT ?
@@ -144,7 +144,7 @@ class OutboxStore:
         now_iso = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             conn.execute(
-                "UPDATE benchmark_outbox SET status = 'sent', sent_at = ?, "
+                "UPDATE quiz_outbox SET status = 'sent', sent_at = ?, "
                 "last_error = NULL WHERE id = ?",
                 (now_iso, entry_id),
             )
@@ -155,7 +155,7 @@ class OutboxStore:
         ts = time.time() if now_ts is None else now_ts
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT attempts FROM benchmark_outbox WHERE id = ?", (entry_id,)
+                "SELECT attempts FROM quiz_outbox WHERE id = ?", (entry_id,)
             ).fetchone()
             attempts = (int(row["attempts"]) if row else 0) + 1
             if attempts >= self.max_attempts:
@@ -167,7 +167,7 @@ class OutboxStore:
                 next_at = ts + backoff
             conn.execute(
                 """
-                UPDATE benchmark_outbox
+                UPDATE quiz_outbox
                 SET status = ?, attempts = ?, next_attempt_at = ?, last_error = ?
                 WHERE id = ?
                 """,
@@ -178,7 +178,7 @@ class OutboxStore:
     def counts(self) -> dict[str, int]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT status, count(*) AS n FROM benchmark_outbox GROUP BY status"
+                "SELECT status, count(*) AS n FROM quiz_outbox GROUP BY status"
             ).fetchall()
         out = {"pending": 0, "sent": 0, "failed": 0}
         for r in rows:
@@ -189,7 +189,7 @@ class OutboxStore:
         cutoff = (datetime.now(UTC) - timedelta(days=self.retention_days)).isoformat()
         with self._connect() as conn:
             cur = conn.execute(
-                "DELETE FROM benchmark_outbox WHERE status = 'sent' AND created_at < ?",
+                "DELETE FROM quiz_outbox WHERE status = 'sent' AND created_at < ?",
                 (cutoff,),
             )
             return cur.rowcount

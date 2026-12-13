@@ -1,7 +1,7 @@
 """Opt-in local OCR helper adapted from MoodleSolver ``vision.py`` (MIT License).
 
 Disabled by default. Supports Spanish + English via Tesseract only when explicitly
-configured for experimental OCR benchmarks. Never writes to predictable /tmp paths.
+configured for experimental OCR quizzes. Never writes to predictable /tmp paths.
 """
 
 import shutil

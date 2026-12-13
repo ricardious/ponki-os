@@ -1,20 +1,20 @@
 import type {
   ApiErrorEnvelope,
   ArtifactListResponse,
-  BenchmarkCompareResponse,
-  BenchmarkCreateRequest,
-  BenchmarkMetricsSummary,
-  BenchmarkResolveUrlResponse,
-  BenchmarkResultsResponse,
-  BenchmarkRunListResponse,
-  BenchmarkRunView,
-  BenchmarkSyncGradesResponse,
-  BenchmarkTargetCreateRequest,
-  BenchmarkTargetListResponse,
-  BenchmarkTargetStatusUpdateRequest,
-  BenchmarkTargetView,
-  BenchmarkUserDefaults,
-  BenchmarkUserDefaultsUpdateRequest,
+  QuizCompareResponse,
+  QuizCreateRequest,
+  QuizMetricsSummary,
+  QuizResolveUrlResponse,
+  QuizResultsResponse,
+  QuizRunListResponse,
+  QuizRunView,
+  QuizSyncGradesResponse,
+  QuizTargetCreateRequest,
+  QuizTargetListResponse,
+  QuizTargetStatusUpdateRequest,
+  QuizTargetView,
+  QuizUserDefaults,
+  QuizUserDefaultsUpdateRequest,
   HealthResponse,
   JobCancelRequest,
   JobCreateRequest,
@@ -65,31 +65,31 @@ export interface PonkiApiClient {
   listArtifacts(jobId: string): Promise<ArtifactListResponse>;
   approveJob(jobId: string, body: JobDecisionRequest): Promise<JobView>;
   rejectJob(jobId: string, body: JobDecisionRequest): Promise<JobView>;
-  listBenchmarkTargets(): Promise<BenchmarkTargetListResponse>;
-  registerBenchmarkTarget(body: BenchmarkTargetCreateRequest): Promise<BenchmarkTargetView>;
-  updateBenchmarkTargetStatus(
+  listQuizTargets(): Promise<QuizTargetListResponse>;
+  registerQuizTarget(body: QuizTargetCreateRequest): Promise<QuizTargetView>;
+  updateQuizTargetStatus(
     slug: string,
-    body: BenchmarkTargetStatusUpdateRequest,
-  ): Promise<BenchmarkTargetView>;
-  getBenchmarkDefaults(): Promise<BenchmarkUserDefaults>;
-  updateBenchmarkDefaults(body: BenchmarkUserDefaultsUpdateRequest): Promise<BenchmarkUserDefaults>;
-  resolveBenchmarkUrl(url: string): Promise<BenchmarkResolveUrlResponse>;
-  listBenchmarks(): Promise<BenchmarkRunListResponse>;
-  createBenchmark(body: BenchmarkCreateRequest): Promise<BenchmarkRunView>;
-  getBenchmark(benchmarkId: string): Promise<BenchmarkRunView>;
-  cancelBenchmark(benchmarkId: string, reason?: string): Promise<BenchmarkRunView>;
-  getBenchmarkResults(benchmarkId: string): Promise<BenchmarkResultsResponse>;
-  getBenchmarkMetrics(benchmarkId: string): Promise<BenchmarkMetricsSummary>;
-  compareBenchmarks(params?: { quiz_id?: string; target?: string }): Promise<BenchmarkCompareResponse>;
-  syncBenchmarkGrades(benchmarkId: string): Promise<BenchmarkSyncGradesResponse>;
-  importBenchmarkAnswerKeys(
-    benchmarkId: string,
+    body: QuizTargetStatusUpdateRequest,
+  ): Promise<QuizTargetView>;
+  getQuizDefaults(): Promise<QuizUserDefaults>;
+  updateQuizDefaults(body: QuizUserDefaultsUpdateRequest): Promise<QuizUserDefaults>;
+  resolveQuizUrl(url: string): Promise<QuizResolveUrlResponse>;
+  listQuizzes(): Promise<QuizRunListResponse>;
+  createQuizRun(body: QuizCreateRequest): Promise<QuizRunView>;
+  getQuizRun(runId: string): Promise<QuizRunView>;
+  cancelQuizRun(runId: string, reason?: string): Promise<QuizRunView>;
+  getQuizResults(runId: string): Promise<QuizResultsResponse>;
+  getQuizMetrics(runId: string): Promise<QuizMetricsSummary>;
+  compareQuizzes(params?: { quiz_id?: string; target?: string }): Promise<QuizCompareResponse>;
+  syncQuizGrades(runId: string): Promise<QuizSyncGradesResponse>;
+  importQuizAnswerKeys(
+    runId: string,
     body: ManualAnswerKeyImportRequest,
-  ): Promise<BenchmarkResultsResponse>;
-  manualGradeBenchmark(
-    benchmarkId: string,
+  ): Promise<QuizResultsResponse>;
+  manualGradeQuiz(
+    runId: string,
     body: ManualGradeUpdateRequest,
-  ): Promise<BenchmarkResultsResponse>;
+  ): Promise<QuizResultsResponse>;
 }
 
 export function createApiClient(baseUrl: string, token: string): PonkiApiClient {
@@ -185,60 +185,60 @@ export function createApiClient(baseUrl: string, token: string): PonkiApiClient 
         method: "POST",
         body,
       }),
-    listBenchmarkTargets: () => request<BenchmarkTargetListResponse>("/api/v1/benchmarks/targets"),
-    registerBenchmarkTarget: (body) =>
-      request<BenchmarkTargetView>("/api/v1/benchmarks/targets", { method: "POST", body }),
-    updateBenchmarkTargetStatus: (slug, body) =>
-      request<BenchmarkTargetView>(
-        `/api/v1/benchmarks/targets/${encodeURIComponent(slug)}/status`,
+    listQuizTargets: () => request<QuizTargetListResponse>("/api/v1/quizzes/targets"),
+    registerQuizTarget: (body) =>
+      request<QuizTargetView>("/api/v1/quizzes/targets", { method: "POST", body }),
+    updateQuizTargetStatus: (slug, body) =>
+      request<QuizTargetView>(
+        `/api/v1/quizzes/targets/${encodeURIComponent(slug)}/status`,
         { method: "POST", body },
       ),
-    getBenchmarkDefaults: () => request<BenchmarkUserDefaults>("/api/v1/benchmarks/defaults"),
-    updateBenchmarkDefaults: (body) =>
-      request<BenchmarkUserDefaults>("/api/v1/benchmarks/defaults", { method: "PUT", body }),
-    resolveBenchmarkUrl: (url) =>
-      request<BenchmarkResolveUrlResponse>("/api/v1/benchmarks/resolve-url", {
+    getQuizDefaults: () => request<QuizUserDefaults>("/api/v1/quizzes/defaults"),
+    updateQuizDefaults: (body) =>
+      request<QuizUserDefaults>("/api/v1/quizzes/defaults", { method: "PUT", body }),
+    resolveQuizUrl: (url) =>
+      request<QuizResolveUrlResponse>("/api/v1/quizzes/resolve-url", {
         method: "POST",
         body: { url },
       }),
-    listBenchmarks: () => request<BenchmarkRunListResponse>("/api/v1/benchmarks"),
-    createBenchmark: (body) =>
-      request<BenchmarkRunView>("/api/v1/benchmarks", { method: "POST", body }),
-    getBenchmark: (benchmarkId) =>
-      request<BenchmarkRunView>(`/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}`),
-    cancelBenchmark: (benchmarkId, reason) =>
-      request<BenchmarkRunView>(`/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}/cancel`, {
+    listQuizzes: () => request<QuizRunListResponse>("/api/v1/quizzes"),
+    createQuizRun: (body) =>
+      request<QuizRunView>("/api/v1/quizzes", { method: "POST", body }),
+    getQuizRun: (runId) =>
+      request<QuizRunView>(`/api/v1/quizzes/${encodeURIComponent(runId)}`),
+    cancelQuizRun: (runId, reason) =>
+      request<QuizRunView>(`/api/v1/quizzes/${encodeURIComponent(runId)}/cancel`, {
         method: "POST",
         body: reason ? { reason } : {},
       }),
-    getBenchmarkResults: (benchmarkId) =>
-      request<BenchmarkResultsResponse>(
-        `/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}/results`,
+    getQuizResults: (runId) =>
+      request<QuizResultsResponse>(
+        `/api/v1/quizzes/${encodeURIComponent(runId)}/results`,
       ),
-    getBenchmarkMetrics: (benchmarkId) =>
-      request<BenchmarkMetricsSummary>(
-        `/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}/metrics`,
+    getQuizMetrics: (runId) =>
+      request<QuizMetricsSummary>(
+        `/api/v1/quizzes/${encodeURIComponent(runId)}/metrics`,
       ),
-    compareBenchmarks: (params) => {
+    compareQuizzes: (params) => {
       const q = new URLSearchParams();
       if (params?.quiz_id) q.set("quiz_id", params.quiz_id);
       if (params?.target) q.set("target", params.target);
       const suffix = q.toString() ? `?${q.toString()}` : "";
-      return request<BenchmarkCompareResponse>(`/api/v1/benchmarks/compare${suffix}`);
+      return request<QuizCompareResponse>(`/api/v1/quizzes/compare${suffix}`);
     },
-    syncBenchmarkGrades: (benchmarkId) =>
-      request<BenchmarkSyncGradesResponse>(
-        `/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}/sync-grades`,
+    syncQuizGrades: (runId) =>
+      request<QuizSyncGradesResponse>(
+        `/api/v1/quizzes/${encodeURIComponent(runId)}/sync-grades`,
         { method: "POST", body: {} },
       ),
-    importBenchmarkAnswerKeys: (benchmarkId, body) =>
-      request<BenchmarkResultsResponse>(
-        `/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}/answer-keys`,
+    importQuizAnswerKeys: (runId, body) =>
+      request<QuizResultsResponse>(
+        `/api/v1/quizzes/${encodeURIComponent(runId)}/answer-keys`,
         { method: "POST", body },
       ),
-    manualGradeBenchmark: (benchmarkId, body) =>
-      request<BenchmarkResultsResponse>(
-        `/api/v1/benchmarks/${encodeURIComponent(benchmarkId)}/grade`,
+    manualGradeQuiz: (runId, body) =>
+      request<QuizResultsResponse>(
+        `/api/v1/quizzes/${encodeURIComponent(runId)}/grade`,
         { method: "POST", body },
       ),
   };

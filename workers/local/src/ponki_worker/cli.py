@@ -14,8 +14,8 @@ import signal
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Callable, Coroutine
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -61,6 +61,7 @@ from ponki_worker.academic import (
     synchronize,
 )
 from ponki_worker.academic.alerts import (
+    LOCAL,
     AlertStore,
     Pending,
     covered_by_uedi,
@@ -70,13 +71,29 @@ from ponki_worker.academic.alerts import (
     is_quiet,
     iso_week,
     plan_due,
+    practice_reminder_due,
     reminders,
     still_pending,
     summary_due,
     utcnow,
 )
+from ponki_worker.academic.autosubmit import (
+    STUDY_GUIDE_FILENAME,
+    AutoDraftStore,
+    AutoSubmitConfig,
+    AutoSubmitConfigStore,
+    AutoSubmitCoordinator,
+    AutoSubmitNotificationInbox,
+    AutoSubmitTelegramController,
+    TickSummary,
+    WriterFactory,
+    execute_draft_submission,
+    format_study_guide_telegram,
+    refresh_assignments,
+)
 from ponki_worker.academic.submit import (
     Journal,
+    MoodleWriter,
     Outcome,
     Plan,
     plan,
@@ -92,13 +109,6 @@ from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
-from ponki_worker.benchmark.cli import benchmark_app
-from ponki_worker.benchmark.dispatcher import make_api_sync_callback
-from ponki_worker.benchmark.telegram_control import (
-    BenchmarkApiBridge,
-    BenchmarkNotificationInbox,
-    BenchmarkTelegramController,
-)
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.classes.drive import Rclone
 from ponki_worker.classes.live import (
@@ -165,6 +175,24 @@ from ponki_worker.notes import (
     write_notes,
 )
 from ponki_worker.ops import create_backup, restore_backup, run_doctor, verify_backup
+from ponki_worker.quizzes.autoquiz import (
+    AutoQuizCoordinator,
+    AutoQuizStore,
+    AutoQuizTelegramController,
+    QuizTickSummary,
+)
+from ponki_worker.quizzes.cli import quiz_app
+from ponki_worker.quizzes.dispatcher import make_api_sync_callback
+from ponki_worker.quizzes.practice import (
+    QuizPracticeService,
+    QuizPracticeTelegramController,
+    format_practice_reminder,
+)
+from ponki_worker.quizzes.telegram_control import (
+    QuizApiBridge,
+    QuizNotificationInbox,
+    QuizTelegramController,
+)
 from ponki_worker.runtime import WorkerRuntime
 from ponki_worker.settings import (
     ADMIN_TOKEN_ENV,
@@ -195,6 +223,11 @@ app.add_typer(bot_app, name="bot")
 academic_app = typer.Typer(
     help="Read your Moodle courses. Data stays on this PC.", no_args_is_help=True
 )
+autosubmit_app = typer.Typer(
+    help="Auto-draft, study guide, and T-10min fallback submission (ADR-0028).",
+    no_args_is_help=True,
+)
+academic_app.add_typer(autosubmit_app, name="autosubmit")
 app.add_typer(academic_app, name="academic")
 notes_app = typer.Typer(help="Linked study notes for Obsidian.", no_args_is_help=True)
 app.add_typer(notes_app, name="notes")
@@ -213,7 +246,7 @@ backup_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(backup_app, name="backup")
-app.add_typer(benchmark_app, name="benchmark")
+app.add_typer(quiz_app, name="quiz")
 
 
 @dataclass
@@ -375,11 +408,9 @@ def worker_register(
     force: Annotated[
         bool, typer.Option("--force", help="Replace existing local credentials.")
     ] = False,
-    benchmarks: Annotated[
+    quizzes: Annotated[
         bool,
-        typer.Option(
-            "--benchmarks", help="Enable benchmark_moodle capability even before adding targets."
-        ),
+        typer.Option("--quizzes", help="Enable quiz_moodle capability even before adding targets."),
     ] = False,
 ) -> None:
     """Enroll this PC as a worker (requires the admin token once)."""
@@ -389,7 +420,7 @@ def worker_register(
         raise _abort(f"credentials already exist at {store.path}; use --force to replace")
     paths = state.agent_paths()
     has_targets = bool(MoodleTargetStore(paths.config_dir).list())
-    registry = _run(lambda: build_registry(paths, include_benchmarks=benchmarks or has_targets))
+    registry = _run(lambda: build_registry(paths, include_quizzes=quizzes or has_targets))
     try:
         fields: dict[str, Any] = {"name": name, "capabilities": registry.capabilities()}
         if token_ttl_days is not None:
@@ -468,20 +499,20 @@ def worker_start(
 
     async def go() -> None:
         paths = state.agent_paths()
-        notif_inbox = BenchmarkNotificationInbox(paths.data_dir)
+        notif_inbox = QuizNotificationInbox(paths.data_dir)
 
-        async def notify_benchmark(kind: str, payload: dict[str, Any]) -> None:
+        async def notify_quiz(kind: str, payload: dict[str, Any]) -> None:
             notif_inbox.push(kind, payload)
 
         async with state.client(creds.token, timeout=config.request_timeout_seconds) as client:
 
             async def report_target_status(slug: str, conn_status: Any, detail: str | None) -> None:
-                from ponki_contracts.benchmarks import BenchmarkTargetStatusUpdateRequest
+                from ponki_contracts.quizzes import QuizTargetStatusUpdateRequest
 
                 with suppress(PonkiError):
-                    await client.worker_update_benchmark_target_status(
+                    await client.worker_update_quiz_target_status(
                         slug,
-                        BenchmarkTargetStatusUpdateRequest(
+                        QuizTargetStatusUpdateRequest(
                             connection_status=conn_status,
                             status_detail=detail,
                         ),
@@ -493,9 +524,9 @@ def worker_start(
                 registry=await build_registry(
                     paths,
                     wanted=creds.capabilities,
-                    benchmark_sync_fn=make_api_sync_callback(client.worker_sync_benchmark),
-                    benchmark_notify_fn=notify_benchmark,
-                    benchmark_target_status_fn=report_target_status,
+                    quiz_sync_fn=make_api_sync_callback(client.worker_sync_quiz),
+                    quiz_notify_fn=notify_quiz,
+                    quiz_target_status_fn=report_target_status,
                 ),
                 config=config,
                 wake_file=WakeFile(state.credential_store().directory),
@@ -983,11 +1014,18 @@ def academic_alerts(
     weekly_plan: Annotated[
         bool, typer.Option("--plan", help="Send the weekly study plan now (ADR-0023).")
     ] = False,
+    practice: Annotated[
+        bool,
+        typer.Option(
+            "--practice", help="Send the nightly practice reminder now if any are pending."
+        ),
+    ] = False,
 ) -> None:
-    """Telegram reminders 24 h and 3 h before, daily summary and Sunday study plan."""
+    """Telegram reminders 24 h and 3 h before, daily summary, Sunday plan & nightly practice."""
     state = _state(ctx)
+    paths = state.agent_paths()
     sessions, _ = _academic_stores(state)
-    store = AlertStore(state.agent_paths().data_dir)
+    store = AlertStore(paths.data_dir)
     snapshot, alert_state, now = _snapshot(state), store.load(), utcnow()
     notices = _notices(state)
     due = reminders(snapshot, alert_state, now, notices)
@@ -1022,6 +1060,14 @@ def academic_alerts(
                 snapshot, now, notices=notices, store=_notes_store(state), html=as_html
             )
         )
+    practice_svc = QuizPracticeService(paths.data_dir, notes_store=_notes_store(state))
+    pending_practices = practice_svc.pending_worksheets()
+    reminder_hour = practice_svc.practice_store.load().nightly_reminder_hour
+    send_practice = bool(pending_practices) and (
+        practice or practice_reminder_due(alert_state, now, hour=reminder_hour)
+    )
+    if send_practice:
+        messages.append(format_practice_reminder(pending_practices, html=as_html))
     if dry_run:
         for text in messages:
             console.print(text, markup=False, highlight=False)
@@ -1040,10 +1086,13 @@ def academic_alerts(
         alert_state.summary_day = now.astimezone().date()
     if send_plan:
         alert_state.plan_week = iso_week(now)
+    if send_practice:
+        alert_state.practice_reminder_day = now.astimezone(LOCAL).date()
     store.save(alert_state, now)
     extras = [
         *(("the summary",) if send_summary else ()),
         *(("the weekly plan",) if send_plan else ()),
+        *(("the nightly practice reminder",) if send_practice else ()),
     ]
     tail = f" and {' and '.join(extras)}" if extras else ""
     console.print(f"{len(items)} reminder(s){tail} sent.")
@@ -1259,6 +1308,540 @@ def academic_purge(ctx: typer.Context) -> None:
     except OSError as exc:
         raise _abort(f"could not delete everything: {type(exc).__name__}") from None
     console.print("Academic data deleted.")
+
+
+def _autosubmit_stores(
+    state: CliState,
+) -> tuple[AutoSubmitConfigStore, AutoDraftStore, Journal, AutoSubmitNotificationInbox]:
+    paths = state.agent_paths()
+    return (
+        AutoSubmitConfigStore(paths.config_dir),
+        AutoDraftStore(paths.data_dir),
+        Journal(paths.data_dir),
+        AutoSubmitNotificationInbox(paths.data_dir),
+    )
+
+
+def _autosubmit_writer_factory(state: CliState) -> WriterFactory:
+    sessions = _academic_stores(state)[0]
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[MoodleWriter]:
+        session = sessions.load()
+        async with submit_writer(session.site, session.token, transport=state.transport) as client:
+            yield client
+
+    return factory
+
+
+def _autosubmit_telegram(state: CliState) -> AutoSubmitTelegramController:
+    config_store, draft_store, journal, inbox = _autosubmit_stores(state)
+    return AutoSubmitTelegramController(
+        config_store=config_store,
+        draft_store=draft_store,
+        journal=journal,
+        writer_factory=_autosubmit_writer_factory(state),
+        inbox=inbox,
+    )
+
+
+def _autoquiz_telegram(state: CliState) -> AutoQuizTelegramController:
+    paths = state.agent_paths()
+    config_store = _autosubmit_stores(state)[0]
+    sessions = _academic_stores(state)[0]
+
+    @asynccontextmanager
+    async def client_factory() -> AsyncIterator[tuple[MoodleClient, int, str]]:
+        session = sessions.load()
+        async with MoodleClient(session.site, session.token, transport=state.transport) as client:
+            yield client, session.user_id, session.site
+
+    return AutoQuizTelegramController(
+        config_dir=paths.config_dir,
+        config_store=config_store,
+        quiz_store=AutoQuizStore(paths.data_dir),
+        client_factory=client_factory,
+    )
+
+
+def _parse_active_hours(raw: str) -> tuple[int, int] | None:
+    cleaned = raw.strip().lower()
+    if cleaned in ("off", "none", "all", "24/7"):
+        return None
+    if "-" not in cleaned:
+        raise ConfigurationError("active hours must be 'START-END' (e.g. '8-19') or 'off'")
+    left, right = cleaned.split("-", 1)
+    try:
+        start, end = int(left), int(right)
+    except ValueError:
+        raise ConfigurationError("active hours must be integers like '8-19'") from None
+    return (start, end)
+
+
+@autosubmit_app.command("status")
+def academic_autosubmit_status(ctx: typer.Context) -> None:
+    """Show local ADR-0028 configuration and pending/recent auto-drafts."""
+    state = _state(ctx)
+    config_store, draft_store, _, _ = _autosubmit_stores(state)
+    try:
+        config = config_store.load()
+        draft_state = draft_store.load()
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+
+    table = Table(title="Auto-Submit (ADR-0028)", show_header=False)
+    table.add_row("Enabled", "[green]yes[/]" if config.enabled else "[yellow]no[/]")
+    table.add_row("Config file", str(config_store.path))
+    table.add_row("Agent", f"{config.agent} (timeout {config.timeout_seconds}s)")
+    table.add_row("Rule A (margin)", f"<= {config.margin_minutes} min before due")
+    table.add_row(
+        "Rule B (short window)",
+        f"initial window <= {config.short_window_minutes} min, "
+        f"grace >= {config.short_window_grace_minutes} min",
+    )
+    table.add_row("Fallback submission", f"T - {config.fallback_minutes} min")
+    table.add_row(
+        "Submission statement",
+        "pre-accepted (auto)" if config.accept_submission_statement else "manual only",
+    )
+    table.add_row("Upload Moodle draft", "yes" if config.upload_moodle_draft else "no")
+    table.add_row("Save study guide to Obsidian", "yes" if config.save_to_obsidian else "no")
+    table.add_row(
+        "Auto-quiz fallback",
+        "[green]yes[/]" if config.auto_quiz_enabled else "[yellow]no[/]",
+    )
+    table.add_row("Quiz target", config.quiz_target or "(auto-match site)")
+    table.add_row("Quiz fallback margin", f"T - {config.quiz_fallback_minutes} min")
+    table.add_row("Allow courses", ", ".join(config.allow_courses) or "(all)")
+    table.add_row("Deny courses", ", ".join(config.deny_courses) or "(none)")
+    hours = (
+        f"{config.active_hours[0]:02d}:00-{config.active_hours[1]:02d}:00 local"
+        if config.active_hours
+        else "24/7"
+    )
+    table.add_row("Active hours", hours)
+    console.print(table)
+
+    if draft_state.drafts:
+        drafts_table = Table(title="Auto-Drafts")
+        for col in ("Code", "Status", "Course", "Assignment", "Due", "Fallback", "Deliverable"):
+            drafts_table.add_column(col)
+        for rec in sorted(draft_state.drafts.values(), key=lambda r: r.updated_at, reverse=True):
+            deliverable = ", ".join(rec.deliverable_files) or (rec.online_text_file or "—")
+            drafts_table.add_row(
+                rec.code,
+                rec.status,
+                Text(rec.course),
+                Text(rec.name),
+                _local(rec.due),
+                _local(rec.fallback_at),
+                Text(deliverable),
+            )
+        console.print(drafts_table)
+    else:
+        console.print("No auto-drafts recorded yet.")
+
+    quiz_state = AutoQuizStore(state.agent_paths().data_dir).load()
+    if quiz_state.quizzes:
+        qtable = Table(title="Auto-Quizzes")
+        for col in ("Code", "Status", "Course", "Quiz", "Closes", "Fallback", "Result"):
+            qtable.add_column(col)
+        for qrec in sorted(quiz_state.quizzes.values(), key=lambda r: r.updated_at, reverse=True):
+            qtable.add_row(
+                qrec.code,
+                qrec.status,
+                Text(qrec.course),
+                Text(qrec.name),
+                _local(qrec.timeclose),
+                _local(qrec.fallback_at),
+                Text(qrec.detail or "—"),
+            )
+        console.print(qtable)
+
+
+@autosubmit_app.command("enable")
+def academic_autosubmit_enable(
+    ctx: typer.Context,
+    agent: Annotated[
+        AgentName | None, typer.Option("--agent", help="Isolated local agent (codex or opencode).")
+    ] = None,
+    timeout: Annotated[
+        int | None, typer.Option("--timeout", min=60, max=1800, help="Agent timeout in seconds.")
+    ] = None,
+    margin: Annotated[
+        int | None,
+        typer.Option("--margin", min=15, max=720, help="Rule A: draft margin before due (min)."),
+    ] = None,
+    short_window: Annotated[
+        int | None,
+        typer.Option(
+            "--short-window", min=20, max=720, help="Rule B: short initial window threshold (min)."
+        ),
+    ] = None,
+    grace: Annotated[
+        int | None,
+        typer.Option("--grace", min=1, max=120, help="Rule B: grace wait before drafting (min)."),
+    ] = None,
+    fallback: Annotated[
+        int | None,
+        typer.Option("--fallback", min=2, max=60, help="Submit fallback T-N minutes before due."),
+    ] = None,
+    accept_statement: Annotated[
+        bool | None,
+        typer.Option(
+            "--accept-statement/--no-accept-statement",
+            help="Pre-authorize Moodle's submission statement checkbox.",
+        ),
+    ] = None,
+    upload_draft: Annotated[
+        bool | None,
+        typer.Option(
+            "--upload-draft/--no-upload-draft",
+            help="Upload non-final Moodle draft when the assignment supports drafts.",
+        ),
+    ] = None,
+    obsidian: Annotated[
+        bool | None,
+        typer.Option(
+            "--obsidian/--no-obsidian",
+            help="Also write the learning study guide to Obsidian Propuestas/.",
+        ),
+    ] = None,
+    auto_quiz: Annotated[
+        bool | None,
+        typer.Option(
+            "--auto-quiz/--no-auto-quiz",
+            help="Also watch & run automatic T-10min fallback for open quizzes (ADR-0028).",
+        ),
+    ] = None,
+    quiz_target: Annotated[
+        str | None,
+        typer.Option(
+            "--quiz-target",
+            help="Target slug from `ponki quiz connections` (default: auto-match site).",
+        ),
+    ] = None,
+    quiz_fallback: Annotated[
+        int | None,
+        typer.Option(
+            "--quiz-fallback", min=2, max=60, help="Run quiz fallback T-N min before close."
+        ),
+    ] = None,
+    allow_course: Annotated[
+        list[str] | None,
+        typer.Option("--allow-course", help="Allow only matching course ID/name (repeatable)."),
+    ] = None,
+    deny_course: Annotated[
+        list[str] | None,
+        typer.Option("--deny-course", help="Exclude matching course ID/name (repeatable)."),
+    ] = None,
+    clear_filters: Annotated[
+        bool, typer.Option("--clear-filters", help="Clear allow/deny course filters.")
+    ] = False,
+    hours: Annotated[
+        str | None,
+        typer.Option("--hours", help="Active local hours 'START-END' (e.g. '8-19') or 'off'."),
+    ] = None,
+) -> None:
+    """Explicitly pre-authorize local auto-drafts and T-10min fallback submission (ADR-0028)."""
+    state = _state(ctx)
+    config_store = _autosubmit_stores(state)[0]
+    try:
+        current = config_store.load()
+        data = current.model_dump()
+        data["enabled"] = True
+        if agent is not None:
+            data["agent"] = agent.value
+        if timeout is not None:
+            data["timeout_seconds"] = timeout
+        if margin is not None:
+            data["margin_minutes"] = margin
+        if short_window is not None:
+            data["short_window_minutes"] = short_window
+        if grace is not None:
+            data["short_window_grace_minutes"] = grace
+        if fallback is not None:
+            data["fallback_minutes"] = fallback
+        if accept_statement is not None:
+            data["accept_submission_statement"] = accept_statement
+        if upload_draft is not None:
+            data["upload_moodle_draft"] = upload_draft
+        if obsidian is not None:
+            data["save_to_obsidian"] = obsidian
+        if auto_quiz is not None:
+            data["auto_quiz_enabled"] = auto_quiz
+        if quiz_target is not None:
+            data["quiz_target"] = quiz_target.strip() or None
+        if quiz_fallback is not None:
+            data["quiz_fallback_minutes"] = quiz_fallback
+        if clear_filters:
+            data["allow_courses"] = []
+            data["deny_courses"] = []
+        if allow_course is not None:
+            data["allow_courses"] = list(allow_course)
+        if deny_course is not None:
+            data["deny_courses"] = list(deny_course)
+        if hours is not None:
+            data["active_hours"] = _parse_active_hours(hours)
+        updated = AutoSubmitConfig.model_validate(data)
+        config_store.save(updated)
+    except (ConfigurationError, ValidationError) as exc:
+        raise _abort(str(exc)) from None
+    console.print(
+        f"[green]✓[/] Auto-submit enabled ({updated.agent}, margin {updated.margin_minutes}m, "
+        f"short window {updated.short_window_minutes}m after {updated.short_window_grace_minutes}m"
+        f", fallback T-{updated.fallback_minutes}m)."
+    )
+    console.print(f"Saved (0600): {config_store.path}", markup=False)
+
+
+@autosubmit_app.command("disable")
+def academic_autosubmit_disable(ctx: typer.Context) -> None:
+    """Disable auto-drafts and automatic T-10min fallback submissions immediately."""
+    config_store = _autosubmit_stores(_state(ctx))[0]
+    try:
+        current = config_store.load()
+        config_store.save(current.model_copy(update={"enabled": False}))
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+    console.print("[yellow]✓[/] Auto-submit disabled. No drafts or fallbacks will run.")
+
+
+@autosubmit_app.command("run")
+def academic_autosubmit_run(
+    ctx: typer.Context,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Show what would trigger without calling AI or Moodle."),
+    ] = False,
+    refresh: Annotated[
+        bool,
+        typer.Option(
+            "--refresh/--no-refresh",
+            help="Run a lightweight 1-call Moodle assignment refresh before checking rules.",
+        ),
+    ] = True,
+    notify: Annotated[
+        bool,
+        typer.Option(
+            "--notify",
+            help="Send Telegram notifications directly (else queue for ponki bot serve).",
+        ),
+    ] = False,
+) -> None:
+    """Run one ADR-0028 check cycle (fallbacks at T-10min first, then eligible drafts)."""
+    state = _state(ctx)
+    paths = state.agent_paths()
+    config_store, draft_store, journal, inbox = _autosubmit_stores(state)
+    sessions, snapshot_store = _academic_stores(state)
+    try:
+        config = config_store.load()
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+
+    if not config.enabled:
+        console.print(
+            "Auto-submit is disabled (enable with: ponki academic autosubmit enable).",
+            markup=False,
+        )
+        return
+
+    snapshot = _snapshot(state)
+    notes_store = _notes_store(state) if config.save_to_obsidian else None
+    coordinator = AutoSubmitCoordinator(
+        config_store=config_store,
+        draft_store=draft_store,
+        journal=journal,
+        inbox=inbox,
+        notes_store=notes_store,
+    )
+    quiz_coordinator = AutoQuizCoordinator(
+        config_dir=paths.config_dir,
+        config_store=config_store,
+        quiz_store=AutoQuizStore(paths.data_dir),
+        inbox=inbox,
+    )
+
+    sender: TelegramSender | None = None
+    if notify and not dry_run:
+        tg_config = load_config(paths.config_dir)
+        if tg_config is not None:
+            sender = TelegramSender(tg_config, transport=state.transport)
+
+    async def run_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
+        adapter = next(a for a in adapters(paths) if a.name == config.agent)
+        if problem := (await agent_problems(paths))[adapter.name]:
+            raise ConfigurationError(f"{adapter.name}: {problem}")
+        return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=timeout_seconds)
+
+    async def go() -> tuple[TickSummary, QuizTickSummary]:
+        nonlocal snapshot
+        if dry_run and not refresh:
+            assign_res = await coordinator.tick(snapshot=snapshot, dry_run=True)
+            quiz_res = await quiz_coordinator.tick(snapshot=snapshot, dry_run=True)
+            return assign_res, quiz_res
+        session = sessions.load()
+        async with submit_writer(session.site, session.token, transport=state.transport) as client:
+            if refresh:
+                snapshot = await refresh_assignments(client, snapshot, now=utcnow())
+                if not dry_run:
+                    snapshot_store.save(snapshot)
+            assign_res = await coordinator.tick(
+                client=client,
+                snapshot=snapshot,
+                run_agent=run_agent,
+                dry_run=dry_run,
+                sender=sender,
+            )
+            quiz_res = await quiz_coordinator.tick(
+                client=client,
+                user_id=session.user_id,
+                snapshot=snapshot,
+                site_url=session.site,
+                dry_run=dry_run,
+                sender=sender,
+            )
+            return assign_res, quiz_res
+
+    summary, qsummary = _run(go)
+    if dry_run:
+        combined = [*summary.would_trigger, *qsummary.would_trigger]
+        if not combined:
+            console.print("Dry run: nothing would trigger now.")
+            return
+        for aid, title, reason in combined:
+            console.print(f"[dry-run] {reason}: #{aid} {title}", markup=False, highlight=False)
+        return
+
+    for rec in summary.drafted:
+        console.print(
+            f"[green]drafted[/] {rec.code} #{rec.assignment_id} {rec.name}", highlight=False
+        )
+    for rec in summary.submitted_fallback:
+        console.print(
+            f"[green]submitted (fallback)[/] {rec.code} #{rec.assignment_id} {rec.name}",
+            highlight=False,
+        )
+    for rec in summary.aborted:
+        console.print(
+            f"[yellow]aborted[/] #{rec.assignment_id} {rec.name}: {rec.detail}", highlight=False
+        )
+    for rec in summary.rejected:
+        console.print(
+            f"[yellow]rejected[/] #{rec.assignment_id} {rec.name}: {rec.detail}", highlight=False
+        )
+    for qrec in qsummary.scheduled:
+        console.print(
+            f"[cyan]quiz scheduled[/] {qrec.code} cmid={qrec.cmid} {qrec.name}", highlight=False
+        )
+    for qrec in qsummary.executed_fallback:
+        console.print(
+            f"[green]quiz completed (fallback)[/] {qrec.code} cmid={qrec.cmid} {qrec.name}",
+            highlight=False,
+        )
+    for qrec in qsummary.aborted:
+        console.print(
+            f"[yellow]quiz aborted[/] cmid={qrec.cmid} {qrec.name}: {qrec.detail}", highlight=False
+        )
+    for qrec in qsummary.rejected:
+        console.print(
+            f"[yellow]quiz rejected[/] cmid={qrec.cmid} {qrec.name}: {qrec.detail}", highlight=False
+        )
+    all_failed = [*summary.failed, *qsummary.failed]
+    for err in all_failed:
+        err_console.print(f"! {err}", markup=False, highlight=False)
+    if not (
+        summary.drafted
+        or summary.submitted_fallback
+        or summary.aborted
+        or summary.rejected
+        or qsummary.scheduled
+        or qsummary.executed_fallback
+        or qsummary.aborted
+        or qsummary.rejected
+        or all_failed
+    ):
+        console.print("Nothing due for auto-draft, quiz fallback, or submission.")
+    if all_failed:
+        raise typer.Exit(1)
+
+
+@autosubmit_app.command("review")
+def academic_autosubmit_review(
+    ctx: typer.Context,
+    code: Annotated[str, typer.Argument(help="8-char draft code or assignment ID.")],
+) -> None:
+    """Read the learning study guide for an auto-drafted assignment."""
+    draft_store = _autosubmit_stores(_state(ctx))[1]
+    draft_state = draft_store.load()
+    rec = draft_store.find_by_code(draft_state, code)
+    if rec is None:
+        raise _abort(f"unknown draft code: {code}")
+    guide_path = draft_store.draft_dir(rec.assignment_id) / STUDY_GUIDE_FILENAME
+    if guide_path.is_file():
+        console.print(guide_path.read_text(encoding="utf-8"), markup=False, highlight=False)
+    else:
+        console.print(format_study_guide_telegram(rec, html=False), markup=False, highlight=False)
+
+
+@autosubmit_app.command("cancel")
+def academic_autosubmit_cancel(
+    ctx: typer.Context,
+    code: Annotated[str, typer.Argument(help="8-char draft code or assignment ID.")],
+) -> None:
+    """Cancel scheduled T-10min fallback submission for a draft."""
+    draft_store = _autosubmit_stores(_state(ctx))[1]
+    draft_state = draft_store.load()
+    rec = draft_store.find_by_code(draft_state, code)
+    if rec is None:
+        raise _abort(f"unknown draft code: {code}")
+    if rec.status != "draft_ready":
+        raise _abort(f"draft {rec.code} is already {rec.status}")
+    draft_state.drafts[str(rec.assignment_id)] = rec.model_copy(
+        update={
+            "status": "cancelled",
+            "updated_at": utcnow(),
+            "detail": "Cancelled via CLI",
+        }
+    )
+    draft_store.save(draft_state)
+    console.print(f"[yellow]✓[/] Cancelled fallback for {rec.code} ({rec.name}).", highlight=False)
+
+
+@autosubmit_app.command("submit")
+def academic_autosubmit_submit(
+    ctx: typer.Context,
+    code: Annotated[str, typer.Argument(help="8-char draft code or assignment ID.")],
+) -> None:
+    """Submit a prepared auto-draft to Moodle right now (verified by SHA-256)."""
+    state = _state(ctx)
+    config_store, draft_store, journal, _ = _autosubmit_stores(state)
+    config = config_store.load()
+    draft_state = draft_store.load()
+    rec = draft_store.find_by_code(draft_state, code)
+    if rec is None:
+        raise _abort(f"unknown draft code: {code}")
+    if rec.status != "draft_ready":
+        raise _abort(f"draft {rec.code} is already {rec.status}")
+    writer_factory = _autosubmit_writer_factory(state)
+
+    async def go() -> Any:
+        async with writer_factory() as client:
+            return await execute_draft_submission(
+                client,
+                draft_store,
+                journal,
+                rec,
+                mode="manual",
+                accept_statement=config.accept_submission_statement,
+            )
+
+    done = _run(go)
+    draft_state.drafts[str(rec.assignment_id)] = done.model_copy(update={"notified_final": True})
+    draft_store.save(draft_state)
+    console.print(f"{done.status} ({done.outcome or '-'}): {done.detail}", highlight=False)
+    if done.status != "submitted_manual":
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------- ponki notes ...
@@ -2146,12 +2729,17 @@ def _bot(state: CliState) -> Bot:
         inbox=ApprovalInbox(paths.data_dir),
         notices=NoticeStore(paths.data_dir).all,
         notes=_notes_store(state),
-        benchmarks=_benchmark_telegram(state),
+        quizzes=_quiz_telegram(state),
+        autosubmit=_autosubmit_telegram(state),
+        autoquiz=_autoquiz_telegram(state),
+        practice=QuizPracticeTelegramController(
+            QuizPracticeService(paths.data_dir, notes_store=_notes_store(state))
+        ),
     )
 
 
-def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
-    """Enable Telegram benchmark control plane when admin.token is configured on this PC."""
+def _quiz_telegram(state: CliState) -> QuizTelegramController | None:
+    """Enable Telegram quiz control plane when admin.token is configured on this PC."""
     paths = state.agent_paths()
     admin = load_admin_token(paths.config_dir)
     if admin is None:
@@ -2159,54 +2747,54 @@ def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
 
     async def list_targets() -> Any:
         async with state.client(admin) as c:
-            return (await c.list_benchmark_targets()).items
+            return (await c.list_quiz_targets()).items
 
-    async def create_benchmark(req: Any) -> Any:
+    async def create_quiz_run(req: Any) -> Any:
         async with state.client(admin) as c:
-            return await c.create_benchmark(req)
+            return await c.create_quiz_run(req)
 
-    async def list_benchmarks() -> Any:
+    async def list_quiz_runs() -> Any:
         async with state.client(admin) as c:
-            return (await c.list_benchmarks()).items
+            return (await c.list_quiz_runs()).items
 
-    async def get_benchmark(rid: UUID) -> Any:
+    async def get_quiz_run(rid: UUID) -> Any:
         async with state.client(admin) as c:
-            return await c.get_benchmark(rid)
+            return await c.get_quiz_run(rid)
 
-    async def cancel_benchmark(rid: UUID, reason: str | None) -> Any:
+    async def cancel_quiz_run(rid: UUID, reason: str | None) -> Any:
         async with state.client(admin) as c:
-            return await c.cancel_benchmark(rid, reason)
+            return await c.cancel_quiz_run(rid, reason)
 
     async def get_results(rid: UUID) -> Any:
         async with state.client(admin) as c:
-            return await c.get_benchmark_results(rid)
+            return await c.get_quiz_results(rid)
 
     async def compare(quiz_id: str | None) -> Any:
         async with state.client(admin) as c:
-            return await c.compare_benchmarks(quiz_id=quiz_id)
+            return await c.compare_quizzes(quiz_id=quiz_id)
 
     async def sync_grades(rid: UUID) -> Any:
         async with state.client(admin) as c:
-            return await c.sync_benchmark_grades(rid)
+            return await c.sync_quiz_grades(rid)
 
     async def get_defaults() -> Any:
         async with state.client(admin) as c:
-            return await c.get_benchmark_defaults()
+            return await c.get_quiz_defaults()
 
     async def update_defaults(req: Any) -> Any:
         async with state.client(admin) as c:
-            return await c.update_benchmark_defaults(req)
+            return await c.update_quiz_defaults(req)
 
     async def resolve_url(url: str) -> Any:
         async with state.client(admin) as c:
-            return await c.resolve_benchmark_url(url)
+            return await c.resolve_quiz_url(url)
 
-    bridge = BenchmarkApiBridge(
+    bridge = QuizApiBridge(
         list_targets=list_targets,
-        create_benchmark=create_benchmark,
-        list_benchmarks=list_benchmarks,
-        get_benchmark=get_benchmark,
-        cancel_benchmark=cancel_benchmark,
+        create_quiz_run=create_quiz_run,
+        list_quiz_runs=list_quiz_runs,
+        get_quiz_run=get_quiz_run,
+        cancel_quiz_run=cancel_quiz_run,
         get_results=get_results,
         compare=compare,
         sync_grades=sync_grades,
@@ -2215,7 +2803,7 @@ def _benchmark_telegram(state: CliState) -> BenchmarkTelegramController | None:
         resolve_url=resolve_url,
         poke_worker=lambda: _poke(state) if state.credential_store().exists() else None,
     )
-    return BenchmarkTelegramController(bridge, inbox=BenchmarkNotificationInbox(paths.data_dir))
+    return QuizTelegramController(bridge, inbox=QuizNotificationInbox(paths.data_dir))
 
 
 def _approver(state: CliState) -> Approver | None:

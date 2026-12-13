@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-03). Implementado (`ponki academic submit`); sin ninguna entrega real todavía ([evidencia 0009](../evidence/0009-submissions.md)).
+**Accepted** por el propietario (2026-12-03). Implementado (`ponki academic submit`); sin ninguna entrega real todavía ([evidencia 0009](../evidence/0009-submissions.md)). Ampliada por [ADR-0028](0028-auto-draft-and-deadline-fallback-submission.md) (2026-12-12) para borrador automático, confirmación por Telegram y entrega de respaldo preautorizada a `T - 10 min`.
 
 ## Contexto
 

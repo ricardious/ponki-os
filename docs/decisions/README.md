@@ -17,11 +17,11 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0009](0009-agent-isolation.md) | Aislamiento de agentes en el worker local | Aceptada |
 | [0010](0010-agent-jobs-approvals-artifacts.md) | Trabajos de agente, artefactos y aprobación humana | Aceptada |
 | [0011](0011-academic-access-and-data.md) | Acceso académico y tratamiento de datos | Aceptada |
-| [0012](0012-assignment-submissions.md) | Entregas de tareas | Aceptada; sin entrega real |
+| [0012](0012-assignment-submissions.md) | Entregas de tareas | Aceptada; ampliada por 0028 |
 | [0013](0013-study-notes.md) | Notas de estudio locales | Aceptada |
 | [0014](0014-telegram-academic-alerts.md) | Alertas académicas por Telegram | Aceptada |
 | [0015](0015-telegram-bot-with-ai.md) | Bot de Telegram con respuestas de IA | Aceptada |
-| [0016](0016-telegram-approvals.md) | Aprobaciones desde Telegram | Aceptada |
+| [0016](0016-telegram-approvals.md) | Aprobaciones desde Telegram | Aceptada; ampliada por 0028 |
 | [0017](0017-whatsapp-not-now.md) | WhatsApp no se integra por ahora | Aceptada |
 | [0018](0018-class-transcripts-from-drive.md) | Transcripciones de clases desde Drive | Aceptada |
 | [0019](0019-live-class-captions.md) | Clase en vivo con los subtítulos de Meet | Propuesta |
@@ -32,7 +32,8 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0024](0024-pgvector-not-now.md) | `pgvector` no se integra por ahora | Aceptada |
 | [0025](0025-hybrid-dashboard.md) | Dashboard híbrido (plano de control + puente académico local) | Propuesta |
 | [0026](0026-telegram-html-formatting.md) | Formato HTML seguro y mensajes legibles para Telegram | Aceptada |
-| [0027](0027-local-multimodal-ai-benchmark-engine-with-mcp.md) | Motor local multimodal de benchmarks IA en Moodle con MCP y evaluación diferida | Propuesta |
+| [0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) | Motor local multimodal de cuestionarios IA en Moodle con MCP y evaluación diferida | Propuesta; ampliada por 0028 |
+| [0028](0028-auto-draft-and-deadline-fallback-submission.md) | Borrador automático de tareas, respaldo de cuestionarios a T-10 min y práctica nocturna | Aceptada; implementada, prueba real en UEDi pendiente |
 
 Evidencia de validación: [`docs/evidence/`](../evidence/).
 

@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
-from ponki_contracts.benchmarks import MoodleAuthMode, MoodleConnectionStatus
+from ponki_contracts.quizzes import MoodleAuthMode, MoodleConnectionStatus
 from ponki_worker.academic.session import login_url, new_passport, parse_launch_link
 from ponki_worker.integrations.moodle.errors import (
     MoodleError,

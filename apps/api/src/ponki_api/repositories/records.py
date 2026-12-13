@@ -10,9 +10,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from ponki_contracts.benchmarks import (
-    BenchmarkEngine,
-    BenchmarkMode,
+from ponki_contracts.jobs import Capability, JobType
+from ponki_contracts.lifecycle import JobEventType, JobStatus
+from ponki_contracts.quizzes import (
     EvaluationStatus,
     ExecutionStatus,
     GradingSource,
@@ -20,9 +20,9 @@ from ponki_contracts.benchmarks import (
     MoodleConnectionStatus,
     QuestionStatus,
     QuestionType,
+    QuizEngine,
+    QuizMode,
 )
-from ponki_contracts.jobs import Capability, JobType
-from ponki_contracts.lifecycle import JobEventType, JobStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +144,7 @@ class RecoveryReport:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkTargetRecord:
+class QuizTargetRecord:
     id: UUID
     user_id: UUID
     slug: str
@@ -165,15 +165,15 @@ class BenchmarkTargetRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkRunRecord:
+class QuizRunRecord:
     id: UUID
     user_id: UUID
     job_id: UUID | None
     target_id: UUID
     target_slug: str
     quiz_id: str
-    mode: BenchmarkMode
-    engine: BenchmarkEngine
+    mode: QuizMode
+    engine: QuizEngine
     provider: str
     model: str
     config: dict[str, Any]
@@ -190,7 +190,7 @@ class BenchmarkRunRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkAttemptRecord:
+class QuizAttemptRecord:
     id: UUID
     run_id: UUID
     attempt_number: int
@@ -207,7 +207,7 @@ class BenchmarkAttemptRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkQuestionRow:
+class QuizQuestionRow:
     id: UUID
     run_id: UUID
     attempt_id: UUID | None
@@ -224,7 +224,7 @@ class BenchmarkQuestionRow:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkResultRow:
+class QuizResultRow:
     id: UUID
     run_id: UUID
     attempt_id: UUID | None
@@ -274,11 +274,11 @@ class BenchmarkResultRow:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkUserDefaultsRecord:
+class QuizUserDefaultsRecord:
     user_id: UUID
     default_target: str | None
-    mode: BenchmarkMode
-    engine: BenchmarkEngine
+    mode: QuizMode
+    engine: QuizEngine
     provider: str
     model: str
     config: dict[str, Any]
@@ -286,7 +286,7 @@ class BenchmarkUserDefaultsRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class BenchmarkEventRow:
+class QuizEventRow:
     id: UUID
     run_id: UUID
     event_uid: str

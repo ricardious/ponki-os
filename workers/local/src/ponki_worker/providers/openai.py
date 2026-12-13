@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord
+from ponki_contracts.quizzes import QuizQuestionRecord
 from ponki_worker.multimodal.capabilities import resolve_capabilities
 from ponki_worker.providers.base import (
     SYSTEM_INSTRUCTIONS,
@@ -17,7 +17,7 @@ from ponki_worker.providers.base import (
 
 
 class OpenAIProvider:
-    """Direct Chat Completions adapter with zero implicit retries during benchmarking."""
+    """Direct Chat Completions adapter with zero implicit retries during quiz execution."""
 
     name = "openai"
 
@@ -55,7 +55,7 @@ class OpenAIProvider:
 
     def _build_user_content(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         prompt_text: str,
         images: dict[str, tuple[bytes, str]] | None,
     ) -> list[dict[str, Any]]:
@@ -89,7 +89,7 @@ class OpenAIProvider:
 
     async def solve(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         images: dict[str, tuple[bytes, str]] | None = None,
         timeout_seconds: float | None = None,

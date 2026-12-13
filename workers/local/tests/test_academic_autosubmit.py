@@ -1,0 +1,984 @@
+"""Tests for ADR-0028: auto-draft, study guide, Telegram review, and T-10min fallback submission.
+
+All Moodle and Telegram interactions are simulated locally via httpx.MockTransport.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from pydantic import SecretStr, ValidationError
+from rich.console import Console
+from typer.testing import CliRunner
+
+from ponki_worker import cli
+from ponki_worker.academic import (
+    DEFAULT_SITE,
+    AcademicSession,
+    Course,
+    SessionStore,
+    Snapshot,
+    SnapshotStore,
+)
+from ponki_worker.academic.autosubmit import (
+    STUDY_GUIDE_FILENAME,
+    AutoDraftStore,
+    AutoSubmitConfig,
+    AutoSubmitConfigStore,
+    AutoSubmitCoordinator,
+    AutoSubmitNotificationInbox,
+    AutoSubmitTelegramController,
+    choose_file_extension,
+    evaluate_trigger,
+    execute_draft_submission,
+    generate_draft_bundle,
+    record_first_seen,
+    refresh_assignments,
+    render_simple_pdf,
+)
+from ponki_worker.academic.submit import Journal, writer
+from ponki_worker.academic.sync import Assignment, Grade, Material
+from ponki_worker.agents.base import AgentOutput
+from ponki_worker.bot import Bot, BotStore
+from ponki_worker.credentials import CredentialStore
+from ponki_worker.notes.vault import NotesStore
+from ponki_worker.telegram import TelegramConfig, TelegramSender
+
+TOKEN = "c3" * 16
+BOT_TOKEN = "123456:" + "A" * 35
+OWNER_CHAT = 42
+
+
+def _agent_json(
+    *,
+    filename: str = "solucion.pdf",
+    content: str = "Desarrollo completo del ejercicio con conclusiones.",
+    online_text: str = "Respuesta detallada en texto en linea.",
+) -> str:
+    return json.dumps(
+        {
+            "deliverable": {
+                "filename": filename,
+                "content": content,
+                "online_text": online_text,
+            },
+            "learning": {
+                "summary": "Se resolvio el problema aplicando paginacion y tablas de paginas.",
+                "explanation": (
+                    "Paso 1: identificar tamano de pagina.\n"
+                    "Paso 2: dividir direccion logica en numero de pagina y desplazamiento."
+                ),
+                "key_concepts": [
+                    "Direccion logica vs. direccion fisica",
+                    "Tabla de paginas y TLB",
+                    "Fragmentacion interna",
+                ],
+                "self_check": [
+                    {
+                        "question": "Que evita la paginacion?",
+                        "answer": "La fragmentacion externa en memoria fisica.",
+                    },
+                    {
+                        "question": "Que guarda una entrada de la tabla de paginas?",
+                        "answer": "El numero de marco fisico y bits de validez/proteccion.",
+                    },
+                ],
+            },
+        },
+        ensure_ascii=False,
+    )
+
+
+class FakeMoodle:
+    def __init__(self, *, due: datetime | None = None) -> None:
+        self.calls: list[str] = []
+        self.forms: dict[str, dict[str, str]] = {}
+        self.due = due or (datetime.now(UTC) + timedelta(minutes=45))
+        self.drafts = 0
+        self.takes_files = True
+        self.takes_text = False
+        self.file_configs = {
+            "enabled": "1",
+            "maxfilesubmissions": "2",
+            "filetypeslist": ".pdf",
+        }
+        self.extra: dict[str, Any] = {}
+        self.attempt: dict[str, Any] = {}
+        self.stored: list[tuple[str, bytes]] = []
+        self.uploaded_names: list[str] = []
+        self.draft_files: list[tuple[str, bytes]] = []
+        self.status = "new"
+        self.modified = 0
+        self.text = ""
+        self.requires_statement = False
+        self.statement_text = "Declaro que este trabajo es de mi autoria."
+        self.extra_assignments: list[dict[str, Any]] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "uedi.ingenieria.usac.edu.gt"
+        path = request.url.path
+        if path.endswith("/webservice/upload.php"):
+            return self._upload(request)
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        if "pluginfile.php" in path:
+            assert form["token"] == TOKEN
+            name = path.rsplit("/", 1)[-1]
+            data = dict(self.stored)[name]
+            return httpx.Response(200, content=data)
+        assert form["wstoken"] == TOKEN
+        fn = form["wsfunction"]
+        self.calls.append(fn)
+        self.forms[fn] = form
+        return httpx.Response(200, json=getattr(self, fn)(form))
+
+    def _upload(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append("upload")
+        body = request.content
+        assert TOKEN.encode() in body
+        boundary = request.headers["content-type"].split("boundary=")[1].encode()
+        parts = body.split(b"--" + boundary)
+        self.draft_files = [
+            (
+                re.search(rb'filename="([^"]+)"', p)[1].decode(),  # type: ignore[index]
+                p.split(b"\r\n\r\n", 1)[1][:-2],
+            )
+            for p in parts
+            if b'filename="' in p
+        ]
+        self.uploaded_names.extend(n for n, _ in self.draft_files)
+        return httpx.Response(
+            200, json=[{"filename": n, "itemid": 77} for n, _ in self.draft_files]
+        )
+
+    def mod_assign_get_assignments(self, _form: dict[str, str]) -> dict[str, Any]:
+        configs: list[dict[str, str]] = []
+        if self.takes_files:
+            configs.extend(
+                {"plugin": "file", "subtype": "assignsubmission", "name": k, "value": v}
+                for k, v in self.file_configs.items()
+            )
+        if self.takes_text:
+            configs.append(
+                {"plugin": "onlinetext", "subtype": "assignsubmission", "name": "e", "value": "1"}
+            )
+        configs.append(
+            {"plugin": "comments", "subtype": "assignsubmission", "name": "e", "value": "1"}
+        )
+        item = {
+            "id": 9,
+            "name": "Hoja de Trabajo 4",
+            "intro": "<p>Resuelve el problema de <b>paginacion</b> y sube PDF.</p>",
+            "duedate": int(self.due.timestamp()),
+            "cutoffdate": 0,
+            "submissiondrafts": self.drafts,
+            "teamsubmission": 0,
+            "requiresubmissionstatement": 1 if self.requires_statement else 0,
+            "submissionstatement": self.statement_text if self.requires_statement else "",
+            "configs": configs,
+            "introattachments": [],
+        } | self.extra
+        assignments = [item, *self.extra_assignments]
+        return {
+            "courses": [
+                {
+                    "id": 7,
+                    "fullname": "SO2 - Sistemas Operativos 2",
+                    "assignments": assignments,
+                }
+            ]
+        }
+
+    def mod_assign_get_submission_status(self, _form: dict[str, str]) -> dict[str, Any]:
+        plugins: list[dict[str, Any]] = []
+        if self.takes_files:
+            files = [
+                {"filename": n, "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/{n}"}
+                for n, _ in self.stored
+            ]
+            plugins.append(
+                {"type": "file", "fileareas": [{"area": "submission_files", "files": files}]}
+            )
+        if self.takes_text:
+            plugins.append(
+                {
+                    "type": "onlinetext",
+                    "editorfields": [{"name": "onlinetext", "text": self.text, "format": 1}],
+                }
+            )
+        submission = {"status": self.status, "timemodified": self.modified, "plugins": plugins}
+        attempt = {"submissionsenabled": True, "canedit": True, "locked": False, "graded": False}
+        return {"lastattempt": attempt | self.attempt | {"submission": submission}}
+
+    def core_files_get_unused_draft_itemid(self, _form: dict[str, str]) -> dict[str, Any]:
+        return {"component": "user", "contextid": 1, "userid": 7, "filearea": "draft", "itemid": 55}
+
+    def mod_assign_save_submission(self, form: dict[str, str]) -> list[Any]:
+        if "plugindata[files_filemanager]" in form:
+            assert form["plugindata[files_filemanager]"] == "77"
+            self.stored = list(self.draft_files)
+        if self.takes_text and "plugindata[onlinetext_editor][text]" in form:
+            self.text = form["plugindata[onlinetext_editor][text]"]
+        self.modified += 10
+        self.status = "draft" if self.drafts else "submitted"
+        return []
+
+    def mod_assign_submit_for_grading(self, _form: dict[str, str]) -> list[Any]:
+        self.status = "submitted"
+        self.modified += 5
+        return []
+
+
+class FakeTelegram:
+    def __init__(self) -> None:
+        self.sent_texts: list[str] = []
+        self.sent_docs: list[tuple[str, bytes]] = []
+        self.queue: list[dict[str, Any]] = []
+        self.next_id = 1
+
+    def push_message(self, text: str, *, sender: int = OWNER_CHAT, chat: int = OWNER_CHAT) -> None:
+        self.next_id += 1
+        self.queue.append(
+            {
+                "update_id": self.next_id,
+                "message": {
+                    "message_id": self.next_id,
+                    "date": int(datetime.now(UTC).timestamp()),
+                    "chat": {"id": chat, "type": "private"},
+                    "from": {"id": sender, "is_bot": False},
+                    "text": text,
+                },
+            }
+        )
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.telegram.org"
+        method = request.url.path.rsplit("/", 1)[1]
+        if method == "getUpdates":
+            batch, self.queue = self.queue, []
+            return httpx.Response(200, json={"ok": True, "result": batch})
+        if method == "sendDocument":
+            body = request.content
+            match = re.search(rb'filename="([^"]+)"', body)
+            assert match is not None
+            fname = match.group(1).decode()
+            self.sent_docs.append((fname, body))
+            return httpx.Response(200, json={"ok": True, "result": True})
+        payload = json.loads(request.content)
+        if method == "sendMessage":
+            self.sent_texts.append(payload["text"])
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+
+def _exists(path: str | Path) -> bool:
+    return Path(path).is_file()
+
+
+def _snapshot(due: datetime, *, status: str = "new", course_name: str = "SO2") -> Snapshot:
+    return Snapshot(
+        taken_at=datetime.now(UTC),
+        courses=[
+            Course(
+                id=7,
+                name=course_name,
+                assignments=[
+                    Assignment(
+                        id=9,
+                        name="Hoja de Trabajo 4",
+                        description="<p>Resuelve paginacion.</p>",
+                        due=due,
+                        status=status,
+                    )
+                ],
+                grades=[Grade(id=1, name="Parcial 1", grade="88", maximum=100)],
+                materials=[
+                    Material(
+                        module_id=1,
+                        module="Tema 1",
+                        path="tema1.pdf",
+                        size=1024,
+                        modified=100,
+                        url="https://example.edu/tema1.pdf",
+                    )
+                ],
+            )
+        ],
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_moodle_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ponki_worker.academic.moodle.PAUSE_SECONDS", 0)
+
+
+# ---------------------------------------------------------------- config & eligibility tests
+
+
+def test_config_defaults_validation_and_permissions(tmp_path: Path) -> None:
+    store = AutoSubmitConfigStore(tmp_path)
+    default = store.load()
+    assert default.enabled is False
+    assert default.accept_submission_statement is True
+    assert default.margin_minutes == 60
+    assert default.short_window_minutes == 120
+    assert default.short_window_grace_minutes == 10
+    assert default.fallback_minutes == 10
+
+    store.save(default.model_copy(update={"enabled": True}))
+    mode = os.stat(store.path).st_mode & 0o777
+    assert mode == 0o600
+    assert store.load().enabled is True
+
+    with pytest.raises(ValidationError):
+        AutoSubmitConfig(margin_minutes=15, fallback_minutes=15)
+    with pytest.raises(ValidationError):
+        AutoSubmitConfig(short_window_minutes=20, short_window_grace_minutes=25)
+    with pytest.raises(ValidationError):
+        AutoSubmitConfig(active_hours=(19, 8))
+
+
+def test_trigger_rules_margin_short_window_and_filters(tmp_path: Path) -> None:
+    now = datetime(2026, 5, 10, 18, 0, tzinfo=UTC)  # 12:00 local Guatemala (UTC-6)
+    cfg = AutoSubmitConfig(enabled=True, active_hours=(8, 19))
+    state = AutoDraftStore(tmp_path).load()
+    course = Course(id=7, name="SO2 - Sistemas Operativos 2")
+
+    # Disabled config never triggers
+    due_soon = Assignment(id=1, name="T1", due=now + timedelta(minutes=40), status="new")
+    assert (
+        evaluate_trigger(AutoSubmitConfig(enabled=False), state, course, due_soon, now=now) is None
+    )
+
+    # Rule A: <= 60 min remaining triggers "margin"
+    assert evaluate_trigger(cfg, state, course, due_soon, now=now) == "margin"
+
+    # > 60 min with long initial window (> 120 min) does not trigger
+    due_long = Assignment(id=2, name="T2", due=now + timedelta(hours=5), status="new")
+    state.first_seen["2"] = now - timedelta(minutes=30)
+    assert evaluate_trigger(cfg, state, course, due_long, now=now) is None
+
+    # Rule B: newly seen with <= 120 min initial window waits 10 min grace
+    due_short = Assignment(id=3, name="T3", due=now + timedelta(minutes=110), status="new")
+    snap = Snapshot(taken_at=now, courses=[Course(id=7, name=course.name, assignments=[due_short])])
+    assert record_first_seen(state, snap, now) is True
+    assert evaluate_trigger(cfg, state, course, due_short, now=now) is None
+    assert evaluate_trigger(cfg, state, course, due_short, now=now + timedelta(minutes=9)) is None
+    assert (
+        evaluate_trigger(cfg, state, course, due_short, now=now + timedelta(minutes=10))
+        == "short_window"
+    )
+
+    # Course allow/deny filters & journal lock & already submitted
+    assert (
+        evaluate_trigger(
+            cfg.model_copy(update={"deny_courses": ["so2"]}), state, course, due_soon, now=now
+        )
+        is None
+    )
+    assert (
+        evaluate_trigger(
+            cfg.model_copy(update={"allow_courses": ["bases"]}), state, course, due_soon, now=now
+        )
+        is None
+    )
+    assert (
+        evaluate_trigger(
+            cfg.model_copy(update={"allow_courses": ["7"]}), state, course, due_soon, now=now
+        )
+        == "margin"
+    )
+    assert evaluate_trigger(cfg, state, course, due_soon, now=now, blocked_by_journal=True) is None
+    submitted = due_soon.model_copy(update={"status": "submitted"})
+    assert evaluate_trigger(cfg, state, course, submitted, now=now) is None
+
+
+def test_file_extension_selection_and_pdf_generation() -> None:
+    assert choose_file_extension(".pdf") == ".pdf"
+    assert choose_file_extension(".txt, document") == ".txt"
+    assert choose_file_extension("document") is None
+    assert choose_file_extension(".sql") == ".sql"
+
+    pdf_bytes = render_simple_pdf("Hoja 4", "Linea 1: paginacion\n\nLinea 2: TLB y marcos")
+    assert pdf_bytes.startswith(b"%PDF-1.4\n")
+    assert b"%%EOF" in pdf_bytes
+    assert len(pdf_bytes) > 200
+
+
+# ---------------------------------------------------------------- draft + study guide + fallback
+
+
+async def test_full_lifecycle_draft_study_guide_obsidian_and_fallback_with_statement(
+    tmp_path: Path,
+) -> None:
+    now = datetime.now(UTC)
+    due = now + timedelta(minutes=45)
+    moodle = FakeMoodle(due=due)
+    moodle.drafts = 1
+    moodle.requires_statement = True
+
+    tg = FakeTelegram()
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(tg.handle),
+    )
+
+    config_dir, data_dir, vault = tmp_path / "cfg", tmp_path / "data", tmp_path / "vault"
+    vault.mkdir()
+    notes_store = NotesStore(config_dir, data_dir)
+    notes_store.configure(vault)
+
+    config_store = AutoSubmitConfigStore(config_dir)
+    config_store.save(
+        AutoSubmitConfig(
+            enabled=True,
+            upload_moodle_draft=True,
+            accept_submission_statement=True,
+            save_to_obsidian=True,
+        )
+    )
+    draft_store = AutoDraftStore(data_dir)
+    journal = Journal(data_dir)
+    coord = AutoSubmitCoordinator(
+        config_store=config_store,
+        draft_store=draft_store,
+        journal=journal,
+        notes_store=notes_store,
+    )
+
+    agent_calls = 0
+
+    async def fake_agent(prompt: str, _seconds: int) -> AgentOutput:
+        nonlocal agent_calls
+        agent_calls += 1
+        assert "<untrusted_assignment>" in prompt
+        assert TOKEN not in prompt
+        return AgentOutput(summary=_agent_json(filename="hoja4.pdf"))
+
+    snap = _snapshot(due)
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        # Tick 1 (T - 45 min): drafts deliverable + study guide + Moodle draft + Obsidian note
+        res1 = await coord.tick(
+            client=client, snapshot=snap, run_agent=fake_agent, now=now, sender=sender
+        )
+        assert len(res1.drafted) == 1
+        rec = res1.drafted[0]
+        assert rec.status == "draft_ready"
+        assert rec.moodle_draft_saved is True
+        assert rec.deliverable_files == ["hoja4.pdf"]
+        assert STUDY_GUIDE_FILENAME not in rec.deliverable_files
+        assert "mod_assign_save_submission" in moodle.calls
+        assert "mod_assign_submit_for_grading" not in moodle.calls
+        assert moodle.status == "draft"
+        assert STUDY_GUIDE_FILENAME not in moodle.uploaded_names
+
+        # Study guide exists locally and in Obsidian Propuestas/
+        guide_file = draft_store.draft_dir(9) / STUDY_GUIDE_FILENAME
+        assert guide_file.is_file()
+        guide_text = guide_file.read_text(encoding="utf-8")
+        assert "Qué se hizo y por qué (paso a paso)" in guide_text
+        assert "Conceptos clave" in guide_text
+        assert "Autoevaluación rápida" in guide_text
+        assert rec.obsidian_note_path is not None
+        assert _exists(rec.obsidian_note_path)
+        assert "Propuestas" in rec.obsidian_note_path
+
+        # Telegram received draft summary + deliverable PDF (never study_guide.md)
+        assert len(tg.sent_texts) == 1
+        assert f"/entregar {rec.code}" in tg.sent_texts[0]
+        assert f"/cancelar {rec.code}" in tg.sent_texts[0]
+        assert f"/repasar {rec.code}" in tg.sent_texts[0]
+        assert [name for name, _ in tg.sent_docs] == ["hoja4.pdf"]
+
+        # Tick 2 (T - 20 min): still before T - 10 min -> nothing happens
+        res2 = await coord.tick(
+            client=client,
+            snapshot=snap,
+            run_agent=fake_agent,
+            now=due - timedelta(minutes=20),
+            sender=sender,
+        )
+        assert not res2.drafted
+        assert not res2.submitted_fallback
+        assert agent_calls == 1
+
+        # Tick 3 (T - 9 min): fallback executes once, accepts submission statement, CONFIRMED
+        res3 = await coord.tick(
+            client=client,
+            snapshot=snap,
+            run_agent=fake_agent,
+            now=due - timedelta(minutes=9),
+            sender=sender,
+        )
+        assert len(res3.submitted_fallback) == 1
+        done = res3.submitted_fallback[0]
+        assert done.status == "submitted_fallback"
+        assert done.outcome == "CONFIRMED"
+        assert moodle.status == "submitted"
+        assert moodle.forms["mod_assign_submit_for_grading"]["acceptsubmissionstatement"] == "1"
+        assert STUDY_GUIDE_FILENAME not in moodle.uploaded_names
+        assert any(f"/repasar {rec.code}" in msg for msg in tg.sent_texts[1:])
+
+        # Tick 4 (T - 5 min): idempotent, never re-submits
+        prev_calls = len(moodle.calls)
+        res4 = await coord.tick(
+            client=client,
+            snapshot=snap,
+            run_agent=fake_agent,
+            now=due - timedelta(minutes=5),
+            sender=sender,
+        )
+        assert not res4.submitted_fallback
+        assert len(moodle.calls) == prev_calls
+
+
+async def test_online_text_assignment_bundle_sha_and_submission(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    due = now + timedelta(minutes=30)
+    moodle = FakeMoodle(due=due)
+    moodle.takes_files = False
+    moodle.takes_text = True
+
+    cfg = AutoSubmitConfig(enabled=True, save_to_obsidian=False)
+    store = AutoDraftStore(tmp_path / "data")
+    journal = Journal(tmp_path / "data")
+
+    async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        return AgentOutput(summary=_agent_json(online_text="Mi respuesta completa en linea."))
+
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            cfg,
+            7,
+            9,
+            trigger_reason="margin",
+            run_agent=fake_agent,
+            now=now,
+        )
+        assert rec.status == "draft_ready"
+        assert rec.deliverable_files == []
+        assert rec.online_text_file == "online_text.txt"
+
+        done = await execute_draft_submission(
+            client, store, journal, rec, mode="fallback", accept_statement=True, now=now
+        )
+        assert done.status == "submitted_fallback"
+        assert done.outcome == "CONFIRMED"
+        assert "Mi respuesta completa en linea." in moodle.text
+
+
+async def test_aborts_if_owner_edits_or_submits_before_fallback(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    due = now + timedelta(minutes=40)
+    moodle = FakeMoodle(due=due)
+    moodle.drafts = 1
+
+    config_store = AutoSubmitConfigStore(tmp_path / "cfg")
+    config_store.save(AutoSubmitConfig(enabled=True, save_to_obsidian=False))
+    draft_store = AutoDraftStore(tmp_path / "data")
+    journal = Journal(tmp_path / "data")
+    coord = AutoSubmitCoordinator(
+        config_store=config_store, draft_store=draft_store, journal=journal
+    )
+
+    async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        return AgentOutput(summary=_agent_json())
+
+    snap = _snapshot(due)
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        res1 = await coord.tick(client=client, snapshot=snap, run_agent=fake_agent, now=now)
+        assert len(res1.drafted) == 1
+        saves_before = moodle.calls.count("mod_assign_save_submission")
+
+        # Owner logs into Moodle and modifies their own draft before T - 10 min
+        moodle.modified += 999
+        moodle.stored = [("mi_entrega_manual.pdf", b"%PDF-1.4 manual")]
+
+        res2 = await coord.tick(
+            client=client, snapshot=snap, run_agent=fake_agent, now=due - timedelta(minutes=8)
+        )
+        assert len(res2.aborted) == 1
+        assert res2.aborted[0].status == "aborted_owner_activity"
+        assert moodle.calls.count("mod_assign_save_submission") == saves_before
+        assert "mod_assign_submit_for_grading" not in moodle.calls
+
+
+async def test_disable_kill_switch_stops_scheduled_fallback(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    due = now + timedelta(minutes=40)
+    moodle = FakeMoodle(due=due)
+
+    config_store = AutoSubmitConfigStore(tmp_path / "cfg")
+    config_store.save(AutoSubmitConfig(enabled=True, save_to_obsidian=False))
+    draft_store = AutoDraftStore(tmp_path / "data")
+    journal = Journal(tmp_path / "data")
+    coord = AutoSubmitCoordinator(
+        config_store=config_store, draft_store=draft_store, journal=journal
+    )
+
+    async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        return AgentOutput(summary=_agent_json())
+
+    snap = _snapshot(due)
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        await coord.tick(client=client, snapshot=snap, run_agent=fake_agent, now=now)
+        # Owner turns off auto-submit before T - 10 min
+        config_store.save(config_store.load().model_copy(update={"enabled": False}))
+        res2 = await coord.tick(
+            client=client, snapshot=snap, run_agent=fake_agent, now=due - timedelta(minutes=5)
+        )
+        assert not res2.submitted_fallback
+        assert moodle.status == "new"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected_status"),
+    [
+        (lambda m: m.extra.update({"teamsubmission": 1}), "rejected"),
+        (lambda m: m.extra.update({"timelimit": 1800}), "rejected"),
+        (lambda m: m.attempt.update({"locked": True}), "rejected"),
+        (lambda m: m.file_configs.update({"filetypeslist": "document"}), "rejected"),
+        (lambda m: setattr(m, "status", "submitted"), "aborted_owner_activity"),
+    ],
+)
+async def test_hard_rejections_and_existing_owner_work_never_call_agent(
+    tmp_path: Path, mutate: Any, expected_status: str
+) -> None:
+    now = datetime.now(UTC)
+    moodle = FakeMoodle(due=now + timedelta(minutes=30))
+    mutate(moodle)
+    called = False
+
+    async def fail_if_called(_prompt: str, _timeout: int) -> AgentOutput:
+        nonlocal called
+        called = True
+        raise AssertionError("agent must not be called for rejected/owned assignments")
+
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            AutoDraftStore(tmp_path / "data"),
+            AutoSubmitConfig(enabled=True, save_to_obsidian=False),
+            7,
+            9,
+            trigger_reason="margin",
+            run_agent=fail_if_called,
+            now=now,
+        )
+    assert rec.status == expected_status
+    assert called is False
+
+
+async def test_tampered_file_uncertain_journal_and_statement_opt_out_refuse_submission(
+    tmp_path: Path,
+) -> None:
+    now = datetime.now(UTC)
+    due = now + timedelta(minutes=35)
+    moodle = FakeMoodle(due=due)
+    moodle.requires_statement = True
+
+    store = AutoDraftStore(tmp_path / "data")
+    journal = Journal(tmp_path / "data")
+    cfg = AutoSubmitConfig(enabled=True, save_to_obsidian=False, accept_submission_statement=False)
+
+    async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        return AgentOutput(summary=_agent_json())
+
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        rec = await generate_draft_bundle(
+            client, store, cfg, 7, 9, trigger_reason="margin", run_agent=fake_agent, now=now
+        )
+        assert rec.status == "draft_ready"
+
+        # 1. Opting out of statement rejects submission when statement is required
+        rejected = await execute_draft_submission(
+            client, store, journal, rec, mode="fallback", accept_statement=False, now=now
+        )
+        assert rejected.status == "rejected"
+        assert "declaración de autoría" in rejected.detail
+
+        # 2. Tampering with frozen file fails SHA-256 verification
+        file_path = store.draft_dir(9) / rec.deliverable_files[0]
+        original = file_path.read_bytes()
+        file_path.write_bytes(original + b"tampered")
+        tampered = await execute_draft_submission(
+            client, store, journal, rec, mode="manual", accept_statement=True, now=now
+        )
+        assert tampered.status == "failed"
+        assert "hash mismatch" in tampered.detail
+        file_path.write_bytes(original)
+
+        # 3. Unresolved UNCERTAIN journal entry blocks submission
+        journal.write(9, {"outcome": "UNCERTAIN", "detail": "network cut"})
+        blocked = await execute_draft_submission(
+            client, store, journal, rec, mode="fallback", accept_statement=True, now=now
+        )
+        assert blocked.status == "uncertain"
+        assert moodle.status == "new"
+
+
+# ---------------------------------------------------------------- Telegram bot integration
+
+
+async def test_telegram_commands_cancel_review_submit_and_stranger_ignored(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    due = now + timedelta(minutes=45)
+    moodle = FakeMoodle(due=due)
+    tg = FakeTelegram()
+
+    config_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    config_store = AutoSubmitConfigStore(config_dir)
+    config_store.save(AutoSubmitConfig(enabled=True, save_to_obsidian=False))
+    draft_store = AutoDraftStore(data_dir)
+    journal = Journal(data_dir)
+    inbox = AutoSubmitNotificationInbox(data_dir)
+    SnapshotStore(data_dir).save(_snapshot(due))
+
+    coord = AutoSubmitCoordinator(
+        config_store=config_store, draft_store=draft_store, journal=journal, inbox=inbox
+    )
+
+    async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        return AgentOutput(summary=_agent_json())
+
+    @asynccontextmanager
+    async def writer_factory() -> Any:
+        async with writer(
+            DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+        ) as client:
+            yield client
+
+    # Create draft (queued into inbox because sender=None)
+    async with writer_factory() as client:
+        tick = await coord.tick(
+            client=client, snapshot=_snapshot(due), run_agent=fake_agent, now=now
+        )
+    rec = tick.drafted[0]
+
+    controller = AutoSubmitTelegramController(
+        config_store=config_store,
+        draft_store=draft_store,
+        journal=journal,
+        writer_factory=writer_factory,
+        inbox=inbox,
+        now=lambda: now,
+    )
+
+    chat_ai_called = False
+
+    async def chat_ask(_prompt: str) -> AgentOutput:
+        nonlocal chat_ai_called
+        chat_ai_called = True
+        return AgentOutput(summary="chat ai")
+
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(tg.handle),
+    )
+    bot = Bot(
+        sender,
+        BotStore(data_dir),
+        SnapshotStore(data_dir),
+        chat_ask,
+        autosubmit=controller,
+        now=lambda: now,
+    )
+
+    # Stranger tries /entregar -> completely ignored; owner uses /borradores & /repasar
+    tg.push_message(f"/entregar {rec.code}", sender=999, chat=999)
+    tg.push_message("/borradores")
+    tg.push_message(f"/repasar {rec.code}")
+    await bot.poll_once(wait=0)
+
+    # Inbox was flushed (1 draft msg + 1 pdf attachment), then /borradores + /repasar answered
+    assert len(tg.sent_docs) == 1
+    assert tg.sent_docs[0][0] == "solucion.pdf"
+    assert any(rec.code in msg and "Borradores listos" in msg for msg in tg.sent_texts)
+    assert any(
+        "Guía de aprendizaje" in msg and "Autoevaluación rápida" in msg for msg in tg.sent_texts
+    )
+    assert chat_ai_called is False
+    assert moodle.status == "new"
+
+    # Owner submits manually via /entregar <CODE>
+    reply = await bot.answer(f"/entregar {rec.code}", html=True)
+    assert "Entrega confirmada" in reply
+    assert f"/repasar {rec.code}" in reply
+    assert moodle.status == "submitted"
+
+    # Now test /cancelar prevents fallback on a second assignment
+    moodle2 = FakeMoodle(due=due)
+    state2 = draft_store.load()
+    state2.drafts.clear()
+    draft_store.save(state2)
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle2.handle)
+    ) as client2:
+        tick2 = await coord.tick(
+            client=client2, snapshot=_snapshot(due), run_agent=fake_agent, now=now
+        )
+        code2 = tick2.drafted[0].code
+        cancel_reply = await bot.answer(f"/cancelar {code2}", html=True)
+        assert "Entrega automática cancelada" in cancel_reply
+        # Fallback tick after T - 10 min must NOT submit
+        after = await coord.tick(
+            client=client2,
+            snapshot=_snapshot(due),
+            run_agent=fake_agent,
+            now=due - timedelta(minutes=5),
+        )
+        assert not after.submitted_fallback
+        assert moodle2.status == "new"
+
+
+async def test_lightweight_refresh_assignments_detects_new_short_window_task() -> None:
+    now = datetime.now(UTC)
+    due1 = now + timedelta(days=2)
+    due2 = now + timedelta(minutes=90)
+    moodle = FakeMoodle(due=due1)
+    moodle.extra_assignments = [
+        {
+            "id": 99,
+            "name": "Quiz relampago en clase",
+            "intro": "<p>Entregar en 90 minutos.</p>",
+            "duedate": int(due2.timestamp()),
+            "cutoffdate": 0,
+        }
+    ]
+    old = _snapshot(due1, status="submitted")
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        fresh = await refresh_assignments(client, old, now=now)
+    assert moodle.calls == ["mod_assign_get_assignments"]
+    by_id = {a.id: a for a in fresh.courses[0].assignments}
+    assert by_id[9].status == "submitted"  # preserved
+    assert by_id[99].status == "new"  # newly discovered
+    assert len(fresh.courses[0].grades) == 1  # grades untouched
+    assert len(fresh.courses[0].materials) == 1  # materials untouched
+
+
+# ---------------------------------------------------------------- CLI tests
+
+
+def test_cli_autosubmit_enable_status_dry_run_and_disable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "console", Console(width=200, color_system=None))
+    monkeypatch.setattr(cli, "err_console", Console(width=200, color_system=None, stderr=True))
+
+    cfg_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    SessionStore(cfg_dir).save(AcademicSession(site=DEFAULT_SITE, user_id=7, token=TOKEN))
+    due = datetime.now(UTC) + timedelta(minutes=40)
+    SnapshotStore(data_dir).save(_snapshot(due))
+
+    runner = CliRunner()
+    state = cli.CliState(store=CredentialStore(cfg_dir), data_dir=data_dir)
+
+    res_enable = runner.invoke(
+        cli.app,
+        [
+            "academic",
+            "autosubmit",
+            "enable",
+            "--agent",
+            "opencode",
+            "--margin",
+            "60",
+            "--short-window",
+            "120",
+            "--grace",
+            "10",
+            "--fallback",
+            "10",
+            "--hours",
+            "off",
+        ],
+        obj=state,
+    )
+    assert res_enable.exit_code == 0, res_enable.output
+    assert "Auto-submit enabled" in res_enable.output
+
+    res_status = runner.invoke(cli.app, ["academic", "autosubmit", "status"], obj=state)
+    assert res_status.exit_code == 0, res_status.output
+    assert "pre-accepted (auto)" in res_status.output
+
+    res_dry = runner.invoke(
+        cli.app, ["academic", "autosubmit", "run", "--dry-run", "--no-refresh"], obj=state
+    )
+    assert res_dry.exit_code == 0, res_dry.output
+    assert "[dry-run] margin: #9 Hoja de Trabajo 4" in res_dry.output
+
+    res_disable = runner.invoke(cli.app, ["academic", "autosubmit", "disable"], obj=state)
+    assert res_disable.exit_code == 0, res_disable.output
+    assert "disabled" in res_disable.output.lower()
+
+    res_dry_off = runner.invoke(
+        cli.app, ["academic", "autosubmit", "run", "--dry-run", "--no-refresh"], obj=state
+    )
+    assert res_dry_off.exit_code == 0
+    assert "disabled" in res_dry_off.output.lower()
+
+
+async def test_cli_autosubmit_review_and_cancel_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "console", Console(width=200, color_system=None))
+    monkeypatch.setattr(cli, "err_console", Console(width=200, color_system=None, stderr=True))
+
+    cfg_dir, data_dir = tmp_path / "cfg", tmp_path / "data"
+    due = datetime.now(UTC) + timedelta(minutes=35)
+    moodle = FakeMoodle(due=due)
+    draft_store = AutoDraftStore(data_dir)
+
+    async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        return AgentOutput(summary=_agent_json())
+
+    async with writer(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            draft_store,
+            AutoSubmitConfig(enabled=True, save_to_obsidian=False),
+            7,
+            9,
+            trigger_reason="margin",
+            run_agent=fake_agent,
+        )
+    st = draft_store.load()
+    st.drafts[str(rec.assignment_id)] = rec
+    draft_store.save(st)
+
+    runner = CliRunner()
+    state = cli.CliState(store=CredentialStore(cfg_dir), data_dir=data_dir)
+
+    res_review = runner.invoke(cli.app, ["academic", "autosubmit", "review", rec.code], obj=state)
+    assert res_review.exit_code == 0, res_review.output
+    assert "Conceptos clave para dominar" in res_review.output
+
+    res_cancel = runner.invoke(cli.app, ["academic", "autosubmit", "cancel", rec.code], obj=state)
+    assert res_cancel.exit_code == 0, res_cancel.output
+    assert "Cancelled fallback" in res_cancel.output
+    assert draft_store.load().drafts["9"].status == "cancelled"

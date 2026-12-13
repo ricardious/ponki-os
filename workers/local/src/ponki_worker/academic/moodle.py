@@ -22,6 +22,8 @@ READ_FUNCTIONS = frozenset(
         "core_calendar_get_action_events_by_timesort",
         "mod_assign_get_assignments",
         "mod_assign_get_submission_status",
+        "mod_quiz_get_quizzes_by_courses",
+        "mod_quiz_get_user_attempts",
         "gradereport_user_get_grade_items",
     }
 )

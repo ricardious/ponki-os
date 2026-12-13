@@ -15,8 +15,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord, MoodleAuthMode, QuestionType
 from ponki_contracts.moodle_url import LOCAL_HTTP_HOSTS, is_blocked_ssrf_ip
+from ponki_contracts.quizzes import MoodleAuthMode, QuestionType, QuizQuestionRecord
 from ponki_worker.integrations.moodle.auth import detect_auth_challenge
 from ponki_worker.integrations.moodle.errors import (
     MoodleAccessDeniedError,
@@ -475,7 +475,7 @@ class BrowserMoodleTransport:
 
     async def apply_answer(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         selected: list[int],
         text: str | None,

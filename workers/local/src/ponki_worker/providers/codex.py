@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from ponki_contracts.benchmarks import BenchmarkQuestionRecord
+from ponki_contracts.quizzes import QuizQuestionRecord
 from ponki_worker.agents.base import AgentOutput, AgentPaths, AgentRunner
 from ponki_worker.agents.codex import CodexAdapter, native_binary
 from ponki_worker.multimodal.capabilities import resolve_capabilities
@@ -37,7 +37,7 @@ def codex_version() -> str | None:
 
 
 def build_codex_mcp_args(
-    *, ipc_socket: Path, ipc_token: str, server_name: str = "moodle_benchmark"
+    *, ipc_socket: Path, ipc_token: str, server_name: str = "moodle_quiz"
 ) -> list[str]:
     """Build verified ``codex -c`` TOML config overrides for a scoped STDIO MCP server."""
     cmd_json = json.dumps(
@@ -81,7 +81,7 @@ def build_codex_direct_args(
 
 
 class CodexProvider:
-    """Reuses PonkiOS's ``CodexAdapter`` + ``AgentRunner`` for benchmark evaluation."""
+    """Reuses PonkiOS's ``CodexAdapter`` + ``AgentRunner`` for quiz evaluation."""
 
     name = "codex"
 
@@ -112,7 +112,7 @@ class CodexProvider:
 
     async def solve(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         images: dict[str, tuple[bytes, str]] | None = None,
         timeout_seconds: float | None = None,
@@ -132,7 +132,7 @@ class CodexProvider:
         prompt = "\n\n".join(prompt_parts)
 
         timeout_int = max(60, int(timeout_seconds or 120))
-        with tempfile.TemporaryDirectory(prefix="ponki-codex-bench-") as tmp_str:
+        with tempfile.TemporaryDirectory(prefix="ponki-codex-quiz-") as tmp_str:
             tmp_dir = Path(tmp_str)
             image_paths: list[Path] = []
             if images and self.capabilities.images:

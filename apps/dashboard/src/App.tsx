@@ -14,13 +14,14 @@ import { type NavSection, Shell } from "./components/Shell";
 import { ActivityView } from "./views/ActivityView";
 import { AgentsView } from "./views/AgentsView";
 import { ApprovalsView } from "./views/ApprovalsView";
-import { BenchmarksView } from "./views/BenchmarksView";
+import { QuizzesView } from "./views/QuizzesView";
 import { CalendarView } from "./views/CalendarView";
 import { CoursesView } from "./views/CoursesView";
 import { IntegrationsView } from "./views/IntegrationsView";
 import { KnowledgeView } from "./views/KnowledgeView";
 import { LocalBridgeView } from "./views/LocalBridgeView";
 import { OverviewView } from "./views/OverviewView";
+import { PracticeView } from "./views/PracticeView";
 import { SettingsView } from "./views/SettingsView";
 import { TasksView } from "./views/TasksView";
 import { WorkersView } from "./views/WorkersView";
@@ -148,6 +149,15 @@ function AuthenticatedDashboard({
     enabled: bridgeOnline && section === "integrations",
   });
 
+  const practiceQuery = useQuery({
+    queryKey: ["local", "practice-list", session.localBridgeUrl],
+    queryFn: () => bridge!.practiceList(),
+    enabled: bridgeOnline && section === "practice",
+  });
+
+  const pendingPractices =
+    practiceQuery.data?.pending_count ?? bridgeHealth.data?.pending_practices ?? 0;
+
   const workers = workersQuery.data?.items ?? [];
   const jobs = jobsQuery.data?.items ?? [];
   const pendingApprovals =
@@ -225,6 +235,13 @@ function AuthenticatedDashboard({
         <p className="text-sm text-muted">Cargando estado de integraciones...</p>
       );
     }
+    if (section === "practice" && bridge) {
+      return practiceQuery.data ? (
+        <PracticeView bridge={bridge} data={practiceQuery.data} />
+      ) : (
+        <p className="text-sm text-muted">Cargando prácticas locales...</p>
+      );
+    }
     return null;
   }
 
@@ -233,7 +250,8 @@ function AuthenticatedDashboard({
     section === "tasks" ||
     section === "calendar" ||
     section === "knowledge" ||
-    section === "integrations";
+    section === "integrations" ||
+    section === "practice";
 
   return (
     <Shell
@@ -243,6 +261,7 @@ function AuthenticatedDashboard({
       dbOk={statusQuery.data?.database === "ok"}
       bridgeOnline={bridgeOnline}
       pendingApprovals={pendingApprovals}
+      pendingPractices={pendingPractices}
       onRefresh={handleRefresh}
       refreshing={refreshing}
       onSignOut={onSignOut}
@@ -272,7 +291,7 @@ function AuthenticatedDashboard({
         />
       )}
       {section === "agents" && <AgentsView client={client} jobs={jobs} />}
-      {section === "benchmarks" && <BenchmarksView client={client} workers={workers} />}
+      {section === "quizzes" && <QuizzesView client={client} workers={workers} />}
       {section === "workers" && <WorkersView client={client} workers={workers} />}
       {section === "activity" && <ActivityView jobs={jobs} />}
       {isLocalSection && renderLocalSection()}

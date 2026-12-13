@@ -82,6 +82,7 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión a
 | `ponki-worker` | Ejecuta los trabajos de la cola |
 | `ponki-academic-sync.timer` | Sincroniza UEDi cada 6 h y avisa cambios |
 | `ponki-academic-alerts.timer` | Recordatorios y resumen diario, cada 30 min |
+| `ponki-academic-autosubmit.timer` *(opcional)* | Borrador automático, guía de estudio y entrega de respaldo a T-10 min cada 5 min (ADR-0028; inactivo mientras `enabled: false`) |
 | `ponki-telegram-bot` | Responde tus mensajes de Telegram |
 | `ponki-dashboard-bridge` *(opcional)* | Puente local de solo lectura en `127.0.0.1:8766` para `https://ponki-dashboard.pages.dev` |
 
@@ -93,9 +94,9 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión a
 2. Ejecuta `uv run ponki classes token` y pega el token en las opciones de la extensión.
 3. En cada clase ejecuta `uv run ponki classes live --title "CURSO"` y activa CC en Meet (ADR-0019).
 
-## 8. Moodle AI Benchmark Engine (laboratorio autorizado, ADR-0027)
+## 8. Moodle AI Quiz Engine (laboratorio autorizado, ADR-0027)
 
-Solo para instancias Moodle de laboratorio autorizadas con cuentas dedicadas de prueba. Las contraseñas, cookies y claves de proveedores permanecen localmente en `~/.config/ponki/benchmarks/` (`0600`) y nunca se envían a FastAPI ni por Telegram.
+Solo para instancias Moodle de laboratorio autorizadas con cuentas dedicadas de prueba. Las contraseñas, cookies y claves de proveedores permanecen localmente en `~/.config/ponki/quizzes/` (`0600`) y nunca se envían a FastAPI ni por Telegram.
 
 1. (Opcional para navegador Playwright) Instala el extra de navegador y Chromium:
 
@@ -107,35 +108,60 @@ uv run playwright install chromium
 2. Registra la conexión Moodle autorizada (`credentials`, `persistent_session` para SSO/2FA o `api_token` de servicios web) y verifica su estado:
 
 ```bash
-uv run ponki benchmark connections add \
+uv run ponki quiz connections add \
   --slug moodle-lab \
   --label "Moodle Lab Local" \
   --account-label "cuenta-lab-1" \
   --url https://moodle-lab.example.edu \
   --auth-mode credentials \
-  --username bench_student \
+  --username lab_student \
   --prompt-password \
   --default \
   --sync-api
 
-uv run ponki benchmark connections verify moodle-lab --sync-api
-uv run ponki benchmark connections login moodle-lab          # para SSO / 2FA (persistent_session o api_token)
-uv run ponki benchmark connections quiz-password moodle-lab 42  # opcional: contraseña adicional local (0600)
-uv run ponki benchmark doctor
+uv run ponki quiz connections verify moodle-lab --sync-api
+uv run ponki quiz connections login moodle-lab          # para SSO / 2FA (persistent_session o api_token)
+uv run ponki quiz connections quiz-password moodle-lab 42  # opcional: contraseña adicional local (0600)
+uv run ponki quiz doctor
 ```
 
 3. Configura el proveedor de IA (variable `PONKI_OPENAI_API_KEY`, Ollama local en `http://127.0.0.1:11434`, u OpenCode/Codex del paso 5) y habilita el worker:
 
 ```bash
-uv run ponki worker register --name mi-pc --benchmarks --force
-uv run ponki benchmark defaults set --mode mcp --provider openai --model gpt-4o-mini --sync-api
-uv run ponki benchmark create --url "https://moodle-lab.example.edu/mod/quiz/view.php?id=42"
-uv run ponki benchmark status
-uv run ponki benchmark sync-grades <RUN_ID>      # sincronización diferida sin re-ejecutar ni gastar tokens
-uv run ponki benchmark export <RUN_ID> --format zip --output evidencia.zip
+uv run ponki worker register --name mi-pc --quizzes --force
+uv run ponki quiz defaults set --mode mcp --provider openai --model gpt-4o-mini --sync-api
+uv run ponki quiz create --url "https://moodle-lab.example.edu/mod/quiz/view.php?id=42"
+uv run ponki quiz status
+uv run ponki quiz sync-grades <RUN_ID>      # sincronización diferida sin re-ejecutar ni gastar tokens
+uv run ponki quiz export <RUN_ID> --format zip --output evidencia.zip
 ```
 
-También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/bench` o mensaje normal) y en la ventana `b:benchmarks` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
+También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/quiz` o mensaje normal) y en la ventana `q:quizzes` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
+
+4. **Prácticas nocturnas (autoevaluación personal sin respuestas visibles):** cada cuestionario guardado localmente aparece automáticamente en la ventana `p:practica` del dashboard web (vía puente local `127.0.0.1`) y en Telegram (`/practicar`) con las respuestas ocultas hasta que entregues tu intento; además `ponki academic alerts` te recuerda cada noche a las 20:00 (configurable con `ponki quiz practice reminder-hour <HORA>`) mientras tengas prácticas pendientes, sin bloquear ninguna otra función:
+
+```bash
+uv run ponki quiz practice list                               # pendientes, completadas y tu mejor nota
+uv run ponki quiz practice export <RUN_ID> -o practica.html   # hoja HTML offline con imágenes embebidas
+uv run ponki quiz practice reminder-hour 20                   # hora local del recordatorio nocturno
+```
+
+## 9. Borrador automático y respaldo de entregas (opcional, ADR-0028)
+
+Desactivado por defecto hasta que lo preautorices localmente en `~/.config/ponki/auto_submit.json` (`0600`). Cuando está activo:
+
+- Si falta `≤ 60 min` para el cierre de una tarea sin entrega, o se asigna una tarea con plazo `≤ 120 min` y pasan `10 min` sin actividad tuya en Moodle, genera un borrador localmente con tu agente aislado y te lo envía por Telegram junto con una guía de aprendizaje (también guardada en `Propuestas/` de Obsidian si tienes bóveda configurada; **nunca** se sube a Moodle).
+- Desde Telegram puedes usar `/borradores`, `/entregar <CÓDIGO>`, `/cancelar <CÓDIGO>` y `/repasar <CÓDIGO>`.
+- Si no respondes y faltan `10 min` para el cierre (`T - 10 min`), verifica en vivo que no hayas subido nada tú en Moodle y entrega el borrador como respaldo (aceptando la declaración de autoría por defecto).
+
+```bash
+uv run ponki academic autosubmit enable --agent opencode                  # tareas con valores por defecto (0600)
+uv run ponki academic autosubmit enable --agent opencode --auto-quiz      # también incluye respaldo de cuestionarios
+uv run ponki academic autosubmit status                                   # revisa configuración, borradores y quizzes
+uv run ponki academic autosubmit run --dry-run                            # prueba sin llamar IA ni escribir en Moodle
+systemctl --user enable --now ponki-academic-autosubmit.timer             # activa el sondeo ligero cada 5 min
+uv run ponki academic autosubmit disable                                  # apaga borradores y respaldos
+```
 
 ## Actualizar
 

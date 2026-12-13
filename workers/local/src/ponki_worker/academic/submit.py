@@ -408,3 +408,47 @@ async def verify(client: MoodleWriter, current: Plan) -> tuple[Outcome, str]:
 
 def writer(site: str, token: SecretStr, **kwargs: Any) -> MoodleWriter:
     return MoodleWriter(site, token, **kwargs)
+
+
+async def save_draft_only(client: MoodleWriter, current: Plan) -> tuple[bool, int, str]:
+    """Save files/text into Moodle's draft state WITHOUT calling ``submit_for_grading``.
+
+    Only permitted when ``current.drafts`` is True (otherwise saving would submit immediately).
+    Returns ``(saved, new_timemodified, detail)``.
+    """
+    if not current.drafts:
+        return False, current.modified, "assignment does not support non-final drafts"
+    plugindata: dict[str, int | str] = {}
+    try:
+        if current.takes_files:
+            plugindata["plugindata[files_filemanager]"] = await client.upload(current.files)
+        if current.text is not None:
+            draft = await client.call("core_files_get_unused_draft_itemid")
+            plugindata |= {
+                "plugindata[onlinetext_editor][text]": current.text,
+                "plugindata[onlinetext_editor][format]": FORMAT_HTML,
+                "plugindata[onlinetext_editor][itemid]": int(draft["itemid"]),
+            }
+        again = await client.call(
+            "mod_assign_get_submission_status", assignid=current.assignment_id
+        )
+        if int(_submission(again).get("timemodified") or 0) != current.modified:
+            return False, int(_submission(again).get("timemodified") or 0), "changed meanwhile"
+        warnings = await client.call(
+            "mod_assign_save_submission",
+            assignmentid=current.assignment_id,
+            **plugindata,
+        )
+        after = await client.call(
+            "mod_assign_get_submission_status", assignid=current.assignment_id
+        )
+        new_mod = int(_submission(after).get("timemodified") or current.modified)
+        state = plain(_submission(after).get("status"))
+    except (MoodleError, OSError, KeyError, TypeError, ValueError) as exc:
+        return False, current.modified, f"draft save failed: {exc}"
+    if warnings:
+        codes = ", ".join(plain(w.get("warningcode")) for w in warnings if isinstance(w, dict))
+        return False, new_mod, f"Moodle warnings: {codes}"
+    if state != "draft":
+        return False, new_mod, f"unexpected draft status {state!r}"
+    return True, new_mod, "saved as non-final Moodle draft"

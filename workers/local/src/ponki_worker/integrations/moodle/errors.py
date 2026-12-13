@@ -1,6 +1,6 @@
 """Moodle Core error taxonomy adapted from MoodleSolver (MIT License)."""
 
-from ponki_contracts.benchmarks import MoodleConnectionStatus
+from ponki_contracts.quizzes import MoodleConnectionStatus
 from ponki_worker.errors import PonkiError
 
 # Preserved error codes from MoodleSolver (commit 236f99f1622a17a6315f07e51c26818ad3e0d2b5)
@@ -28,7 +28,7 @@ ERRORS: dict[str, str] = {
     "E_STALE_QUESTION": "question state changed before submitting answer",
     "E_EARLY_RESULTS_FORBIDDEN": "quiz results cannot be accessed before attempt finishes",
     "E_GRADES_UNAVAILABLE": "Moodle has not published grades for this attempt yet",
-    "E_DEADLINE_EXCEEDED": "benchmark deadline exceeded",
+    "E_DEADLINE_EXCEEDED": "quiz deadline exceeded",
     "E_UNSUPPORTED_QUESTION": "question type is not supported",
 }
 

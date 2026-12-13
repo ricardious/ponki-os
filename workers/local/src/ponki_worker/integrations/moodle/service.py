@@ -1,12 +1,12 @@
-"""Single authoritative MoodleService shared by Benchmark Runners and MCP Server (ADR-0027)."""
+"""Single authoritative MoodleService shared by Quiz Runners and MCP Server (ADR-0027)."""
 
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ponki_contracts.benchmarks import (
-    BenchmarkQuestionRecord,
+from ponki_contracts.quizzes import (
     QuestionType,
+    QuizQuestionRecord,
 )
 from ponki_worker.integrations.moodle.errors import (
     MoodleError,
@@ -34,7 +34,7 @@ class RecordedAnswer:
 
 
 class MoodleService:
-    """Single source of truth for one authorized benchmark execution.
+    """Single source of truth for one authorized quiz execution.
 
     Enforces:
     - Target authorization & host allowlist.
@@ -84,7 +84,7 @@ class MoodleService:
 
         self.auth_ms: float = 0.0
         self.mcp_calls: int = 0
-        self.enriched_questions: dict[str, BenchmarkQuestionRecord] = {}
+        self.enriched_questions: dict[str, QuizQuestionRecord] = {}
         self.question_stats: dict[str, MultimodalStats] = {}
         self.recorded_answers: dict[str, RecordedAnswer] = {}
         self._authenticated: bool = False
@@ -150,7 +150,7 @@ class MoodleService:
             "reconnects": tr.reconnects,
         }
 
-    async def read_question(self) -> BenchmarkQuestionRecord | None:
+    async def read_question(self) -> QuizQuestionRecord | None:
         raw = await self.controller.current_question()
         if raw is None:
             return None
@@ -162,8 +162,8 @@ class MoodleService:
         return enriched
 
     async def _enrich_question(
-        self, question: BenchmarkQuestionRecord
-    ) -> tuple[BenchmarkQuestionRecord, MultimodalStats]:
+        self, question: QuizQuestionRecord
+    ) -> tuple[QuizQuestionRecord, MultimodalStats]:
         if self._pipeline is None:
             self._pipeline = MultimodalPipeline(
                 self.media_cache,
@@ -207,7 +207,7 @@ class MoodleService:
 
     def validate_answer_payload(
         self,
-        question: BenchmarkQuestionRecord,
+        question: QuizQuestionRecord,
         *,
         selected: list[int],
         text: str | None,
@@ -315,7 +315,7 @@ class MoodleService:
         nxt = await self.controller.advance()
         return nxt is not None
 
-    async def next_question(self) -> BenchmarkQuestionRecord | None:
+    async def next_question(self) -> QuizQuestionRecord | None:
         nxt = await self.controller.advance()
         if nxt is None:
             return None

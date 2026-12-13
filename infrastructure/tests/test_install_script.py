@@ -139,3 +139,24 @@ def test_atlas_refuses_occupied_path_or_combined_modes(tmp_path: Path) -> None:
     assert _run_atlas(tmp_path).returncode != 0
     assert not list(vault.iterdir())
     assert not (tmp_path / "custom/notes.json").exists()
+
+
+def test_agy_setup_uses_dedicated_login_without_registering_worker(tmp_path: Path) -> None:
+    for name, command in {
+        "uname": "echo Linux",
+        "agy": "exit 1",
+        "uv": 'echo "$*" >> "$HOME/calls"',
+    }.items():
+        tool = tmp_path / name
+        tool.write_text(f"#!/bin/bash\n{command}\n")
+        tool.chmod(0o700)
+
+    env = {"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"}
+    result = subprocess.run(  # noqa: S603
+        [str(INSTALL_SCRIPT), "--agy"], capture_output=True, text=True, env=env
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "run --locked ponki agent login antigravity",
+        "run --locked ponki agent status",
+    ]

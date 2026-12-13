@@ -1,8 +1,4 @@
-"""OpenCode adapter. Events and permissions checked against 1.19.6 (evidence 0006).
-
-The published documentation describes version 2; this adapter refuses other major versions
-because the permission schema, which removes the shell, is different there.
-"""
+"""OpenCode 2.x standalone agent with an ephemeral credential store."""
 
 import json
 import re
@@ -25,8 +21,40 @@ from ponki_worker.agents.base import (
 from ponki_worker.agents.codex import make_usage
 from ponki_worker.isolation import Mount, SandboxSpec
 
-DATA_HOME = "/home/agent/.local/share/opencode"
-READ_PERMISSIONS = {"*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "list": "allow"}
+
+def permissions(*, files: bool = False, writable: bool = False) -> list[dict[str, str]]:
+    """OpenCode 2 applies the last matching rule."""
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    if files:
+        actions = ["read", "glob", "grep", "list"]
+        if writable:
+            actions.append("edit")
+        rules.extend({"action": action, "resource": "*", "effect": "allow"} for action in actions)
+    return rules
+
+
+def credential(data: bytes | None, provider: str) -> dict | None:
+    """Select just the requested integration, including previously saved API keys."""
+    if not data:
+        return None
+    entry = json.loads(data).get(provider)
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("type") == "api" and isinstance(entry.get("key"), str) and entry["key"]:
+        return {
+            "id": provider,
+            "integrationID": provider,
+            "label": "PonkiOS",
+            "active": True,
+            "value": {"type": "key", "key": entry["key"]},
+        }
+    if (
+        entry.get("integrationID") == provider
+        and entry.get("active")
+        and isinstance(entry.get("value"), dict)
+    ):
+        return entry
+    return None
 
 
 class OpenCodeSettings(BaseModel):
@@ -36,7 +64,7 @@ class OpenCodeSettings(BaseModel):
 
     model: str = Field(pattern=r"^[\w.-]+/[\w./:@-]+$")
     allowed_hosts: frozenset[str] = Field(min_length=1, max_length=5)
-    # Provider-specific reasoning effort (opencode run --variant), e.g. "low": a model that
+    # Provider-specific reasoning effort (provider/model#variant), e.g. "low": a model that
     # thinks without limit can spend the whole output budget before answering.
     variant: str | None = Field(default=None, pattern=r"^[a-z]{2,16}$")
 
@@ -84,43 +112,93 @@ class OpenCodeAdapter:
             return "no model chosen; run: ponki agent configure-opencode"
         auth = read_auth(self.auth_file)
         provider = settings.model.split("/", 1)[0]
-        if auth is None or provider not in json.loads(auth):
+        if not credential(auth, provider):
             return f"no session for provider {provider}; run: ponki agent login opencode"
-        if not re.match(r"^1\.", version(binary)):
-            return "unsupported opencode version (1.x required)"
+        if not supported(binary):
+            return "unsupported opencode version (2.x required)"
         return None
 
     def login_command(self) -> tuple[list[str], dict[str, str]]:
         self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        argv = [str(self.binary() or "opencode"), "auth", "login", "--pure"]
+        argv = [str(self.binary() or "opencode"), "auth", "login", "--standalone"]
         if settings := self.settings():
-            argv += ["--provider", settings.model.split("/", 1)[0]]
-        return argv, {"XDG_DATA_HOME": str(self._home)}
+            argv.append(settings.model.split("/", 1)[0])
+        return argv, {
+            "XDG_DATA_HOME": str(self._home),
+            "HOME": str(self._home),
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+        }
+
+    def save_login(self) -> bool:
+        """Capture only the active account for the local model, never logging the export."""
+        settings = self.settings()
+        binary = self.binary()
+        if not settings or not binary:
+            return False
+        provider = settings.model.split("/", 1)[0]
+        _, env = self.login_command()
+        try:
+            result = subprocess.run(  # noqa: S603
+                [str(binary), "auth", "export", provider, "--standalone"],
+                env=env,
+                cwd=self._home,
+                capture_output=True,
+                check=True,
+                timeout=15,
+            )
+            entries = json.loads(result.stdout)
+            if not isinstance(entries, list):
+                return False
+            for entry in entries:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("active")
+                    and entry.get("integrationID") == provider
+                ):
+                    saved = json.loads(read_auth(self.auth_file) or b"{}")
+                    saved[provider] = entry
+                    self.auth_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    write_private(self.auth_file, json.dumps(saved).encode())
+                    return True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+        return False
 
     def spec(self, payload: AgentRunPayload, *, workspace: Path, state: Path) -> SandboxSpec:
         binary, settings = self.binary(), self.settings()
-        if binary is None or settings is None:
-            raise FileNotFoundError("opencode")
+        if binary is None or settings is None or not supported(binary):
+            raise FileNotFoundError("OpenCode 2.x required")
         writable = payload.mode is AgentMode.WORKSPACE_WRITE
+        model = settings.model + (f"#{settings.variant}" if settings.variant else "")
         config = {
             "autoupdate": False,
             "share": "disabled",
-            "model": settings.model,
-            "small_model": settings.model,
-            "permission": READ_PERMISSIONS | ({"edit": "allow"} if writable else {}),
+            "model": model,
+            "small_model": model,
+            "permissions": permissions(files=True, writable=writable),
         }
+        account = credential(
+            read_auth(state / self.auth_file.name), settings.model.split("/", 1)[0]
+        )
+        if not account:
+            raise FileNotFoundError("OpenCode integration unavailable")
+        selected = state / "selected.json"
+        write_private(selected, json.dumps([account]).encode())
         return SandboxSpec(
-            # A fixed title avoids one extra model call per run.
             argv=(
-                "/opt/opencode",
-                *("run", "--format", "json", "--pure", "--title", "ponki"),
-                *(("--variant", settings.variant) if settings.variant else ()),
+                "/usr/bin/bash",
+                "-ec",
+                "/opt/opencode auth import /opt/account.json --standalone </dev/null >/dev/null; "
+                'exec /opt/opencode run --standalone --format json --title ponki --model "$1"',
+                "ponki",
+                model,
             ),
             workspace=workspace,
             timeout_seconds=payload.timeout_seconds,
             workspace_writable=writable,
             allowed_hosts=settings.allowed_hosts,
-            mounts=(Mount(binary, "/opt/opencode"), Mount(state, DATA_HOME, writable=True)),
+            mounts=(Mount(binary, "/opt/opencode"), Mount(selected, "/opt/account.json")),
             env={
                 "OPENCODE_CONFIG_CONTENT": json.dumps(config),
                 "OPENCODE_DISABLE_AUTOUPDATE": "1",
@@ -168,6 +246,10 @@ class OpenCodeAdapter:
         if not text or not (finished or cut):
             return None
         return AgentOutput(text, make_usage(tokens_in, tokens_out), complete=finished)
+
+
+def supported(binary: Path) -> bool:
+    return bool(re.match(r"^(?:opencode )?v?2\.", version(binary)))
 
 
 def version(binary: Path) -> str:

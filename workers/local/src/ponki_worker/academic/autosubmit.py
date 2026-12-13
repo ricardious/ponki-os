@@ -67,7 +67,7 @@ class AutoSubmitConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
-    agent: Literal["opencode", "codex"] = "opencode"
+    agent: Literal["opencode", "codex", "antigravity"] = "opencode"
     timeout_seconds: int = Field(default=300, ge=60, le=1800)
     margin_minutes: int = Field(default=60, ge=15, le=720)
     short_window_minutes: int = Field(default=120, ge=20, le=720)

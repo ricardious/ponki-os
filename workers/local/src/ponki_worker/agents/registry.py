@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ponki_contracts.jobs import Capability
+from ponki_worker.agents.antigravity import AntigravityAdapter
 from ponki_worker.agents.base import AgentAdapter, AgentPaths, AgentRunner
 from ponki_worker.agents.codex import CodexAdapter
 from ponki_worker.agents.opencode import OpenCodeAdapter
@@ -12,8 +13,8 @@ from ponki_worker.isolation import check_isolation
 from ponki_worker.storage.outbox import SyncCallback
 
 
-def adapters(paths: AgentPaths) -> list[CodexAdapter | OpenCodeAdapter]:
-    return [CodexAdapter(paths), OpenCodeAdapter(paths)]
+def adapters(paths: AgentPaths) -> list[AntigravityAdapter | CodexAdapter | OpenCodeAdapter]:
+    return [AntigravityAdapter(paths), CodexAdapter(paths), OpenCodeAdapter(paths)]
 
 
 async def agent_problems(paths: AgentPaths) -> dict[str, str | None]:

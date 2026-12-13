@@ -20,6 +20,7 @@ export const JOB_STATUS_META: Record<
 export const JOB_TYPE_LABEL: Record<JobType, string> = {
   echo: "Echo",
   agent_codex: "Codex",
+  agent_antigravity: "Antigravity",
   agent_opencode: "OpenCode",
   "quiz.moodle": "Cuestionario Moodle",
   "quiz.moodle.sync_grades": "Sync notas Moodle",

@@ -4,6 +4,8 @@
 
 La [última verificación en Neon](PROGRESS.md#producción-y-cicd) registra PostgreSQL 18 con las migraciones `0001` a `0005` aplicadas. Para entender cómo dos workers evitan reservar el mismo trabajo, consulta la [cola transaccional](#cola-transaccional).
 
+La [migración 0006](../apps/api/migrations/versions/0006_antigravity.py) amplía las restricciones de tipos y capacidades para admitir `agent_antigravity`. No modifica registros existentes. PostgreSQL rechazará el retroceso si hay trabajos o workers que usan esa capacidad.
+
 ## Motor y acceso
 
 - En producción, la API en Vercel abre una conexión directa a Neon por petición con `asyncpg` ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)).

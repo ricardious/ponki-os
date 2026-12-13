@@ -73,7 +73,7 @@ def test_echo_flow_through_api_and_postgres(pg_url: str, migrated_schema: str) -
 
         reg = client.post(
             "/api/v1/workers/register",
-            json={"name": "e2e-worker", "capabilities": ["echo"]},
+            json={"name": "e2e-worker", "capabilities": ["echo", "agent_antigravity"]},
             headers=admin,
         )
         assert reg.status_code == 201, reg.text
@@ -138,3 +138,14 @@ def test_echo_flow_through_api_and_postgres(pg_url: str, migrated_schema: str) -
         status = client.get("/api/v1/status", headers=admin).json()
         assert status["jobs_by_status"]["COMPLETED"] == 1
         assert status["workers_online"] == 1
+
+        created = client.post(
+            "/api/v1/jobs",
+            json={"type": "agent_antigravity", "payload": {"prompt": "hello"}},
+            headers=admin,
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["required_capabilities"] == ["agent_antigravity"]
+        assert client.post("/api/v1/jobs/claim", json={}, headers=intruder).json()["job"] is None
+        claimed = client.post("/api/v1/jobs/claim", json={}, headers=worker).json()
+        assert claimed["job"]["id"] == created.json()["id"]

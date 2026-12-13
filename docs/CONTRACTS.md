@@ -4,6 +4,8 @@ Esta guía resume el registro de workers, la cola de trabajos y las aprobaciones
 
 Si integras un cliente, empieza por la [tabla de rutas](#2-rutas-ponki_contractsroutesroutes). Si cambias el esquema, comprueba las [migraciones de PostgreSQL](DATABASE.md) antes de desplegar. Los cambios de contrato se coordinan y versionan.
 
+Los trabajos `agent_antigravity` usan `AgentRunPayload` y `AgentRunResult` y requieren la capacidad homónima. No tienen reintento automático. El modelo y las credenciales se eligen en la PC. La API no acepta argumentos de la CLI ni claves del proveedor.
+
 ## 1. Convenciones
 
 - Prefijo `/api/v1`; JSON UTF-8; timestamps RFC 3339 **con zona** (naive → 422).

@@ -6,6 +6,8 @@
 
 Elige [Ponki Atlas](docs/SETUP.md#obsidian-y-ponki-atlas) durante la instalación o ejecuta `./install.sh --atlas` para preparar la bóveda de Obsidian con el tema, las plantillas y los tres paneles.
 
+En Linux, el asistente también ofrece [Antigravity](docs/SETUP.md#antigravity-con-tu-cuenta-de-google). Para conectar una instalación existente, ejecuta `./install.sh --agy` y completa el acceso de Google en esa PC.
+
 ## Una semana con PonkiOS
 
 Imagina que el viernes tienes que entregar un informe. Así puedes organizarte con las integraciones configuradas.

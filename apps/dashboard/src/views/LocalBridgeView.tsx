@@ -42,6 +42,12 @@ const INFO: Record<string, LocalInfo> = {
       "Las sesiones y tokens de UEDi, Telegram, rclone y los agentes aislados residen en ~/.config/ponki/ con permisos 0600 y nunca salen hacia la API cloud.",
     commands: ["uv run ponki dashboard serve", "uv run ponki agent status"],
   },
+  practice: {
+    title: "Prácticas nocturnas de cuestionarios",
+    description:
+      "Contesta tú mismo las mismas preguntas e imágenes de tus cuestionarios guardados en la PC, con las respuestas ocultas hasta que entregues tu intento.",
+    commands: ["uv run ponki dashboard serve", "uv run ponki quiz practice list"],
+  },
 };
 
 export function LocalBridgeView({

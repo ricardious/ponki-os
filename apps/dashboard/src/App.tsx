@@ -21,6 +21,7 @@ import { IntegrationsView } from "./views/IntegrationsView";
 import { KnowledgeView } from "./views/KnowledgeView";
 import { LocalBridgeView } from "./views/LocalBridgeView";
 import { OverviewView } from "./views/OverviewView";
+import { PracticeView } from "./views/PracticeView";
 import { SettingsView } from "./views/SettingsView";
 import { TasksView } from "./views/TasksView";
 import { WorkersView } from "./views/WorkersView";
@@ -148,6 +149,15 @@ function AuthenticatedDashboard({
     enabled: bridgeOnline && section === "integrations",
   });
 
+  const practiceQuery = useQuery({
+    queryKey: ["local", "practice-list", session.localBridgeUrl],
+    queryFn: () => bridge!.practiceList(),
+    enabled: bridgeOnline && section === "practice",
+  });
+
+  const pendingPractices =
+    practiceQuery.data?.pending_count ?? bridgeHealth.data?.pending_practices ?? 0;
+
   const workers = workersQuery.data?.items ?? [];
   const jobs = jobsQuery.data?.items ?? [];
   const pendingApprovals =
@@ -225,6 +235,13 @@ function AuthenticatedDashboard({
         <p className="text-sm text-muted">Cargando estado de integraciones...</p>
       );
     }
+    if (section === "practice" && bridge) {
+      return practiceQuery.data ? (
+        <PracticeView bridge={bridge} data={practiceQuery.data} />
+      ) : (
+        <p className="text-sm text-muted">Cargando prácticas locales...</p>
+      );
+    }
     return null;
   }
 
@@ -233,7 +250,8 @@ function AuthenticatedDashboard({
     section === "tasks" ||
     section === "calendar" ||
     section === "knowledge" ||
-    section === "integrations";
+    section === "integrations" ||
+    section === "practice";
 
   return (
     <Shell
@@ -243,6 +261,7 @@ function AuthenticatedDashboard({
       dbOk={statusQuery.data?.database === "ok"}
       bridgeOnline={bridgeOnline}
       pendingApprovals={pendingApprovals}
+      pendingPractices={pendingPractices}
       onRefresh={handleRefresh}
       refreshing={refreshing}
       onSignOut={onSignOut}

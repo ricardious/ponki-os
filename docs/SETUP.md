@@ -25,6 +25,20 @@ El asistente detecta el gestor de paquetes, instala dependencias y te guía para
 
 Al terminar, ejecuta `uv run ponki status` para comprobar la conexión y `uv run ponki doctor` para revisar permisos y herramientas. Si algo falla, consulta [recuperación ante fallos](OPERATIONS.md#3-recuperación-ante-fallos).
 
+### Obsidian y Ponki Atlas
+
+En el asistente, acepta configurar Obsidian y elige **Ponki Atlas**. Si prefieres usar tu propia bóveda, rechaza Atlas e indica la ruta existente. Si ya instalaste PonkiOS, puedes preparar solo Atlas desde la raíz de PonkiOS con Git y uv.
+
+```bash
+./install.sh --atlas
+```
+
+1. El instalador clona [Ponki Atlas](https://github.com/ricardious/ponki-atlas) en `~/ponki-atlas`. Incluye el tema, el plugin compilado, las carpetas PARA, las Bases y las plantillas. Si faltan los archivos locales de plugins principales y distribución, los inicializa con Bases, Notas diarias, Plantillas y las tres pestañas.
+2. Abre esa carpeta como bóveda en Obsidian 1.10 o posterior. Instala la aplicación por separado si aún no la tienes. Revisa y autoriza Ponki Atlas si confías en el código. Deberías ver **Navegación**, **Inicio** y **Focus y diario**. Puedes recuperarlos con **Ctrl+P → Ponki Atlas: Mostrar los tres paneles**.
+3. Si el worker no tenía una ruta de notas, queda conectado a Atlas. Si ya usaba otra, se conserva. Para cambiarla explícitamente usa `uv run ponki notes configure --vault "$HOME/ponki-atlas"`. Los apuntes previos permanecen en su ubicación original.
+
+Puedes repetir `--atlas` con Obsidian cerrado. El instalador reconoce el clon por su origen HTTPS y conserva tus preferencias y pestañas. Si otra carpeta ocupa esa ruta, se detiene. Tanto `--atlas` como `--update` dejan intacta la versión de un clon existente. Para actualizar la bóveda consulta el [README de Atlas](https://github.com/ricardious/ponki-atlas#actualizar-y-proteger-tus-datos).
+
 ## Instalación manual
 
 Si ya usaste el asistente, puedes saltar a las opciones de [clases en vivo](#7-clases-en-vivo-opcional) o consultar los pasos individuales para completar un acceso pendiente.

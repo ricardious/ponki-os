@@ -4,6 +4,8 @@
 
 [Instalar en mi PC](docs/SETUP.md) · [Abrir el panel](https://ponki-dashboard.pages.dev) · [Resolver problemas](docs/OPERATIONS.md#3-recuperación-ante-fallos) · [Desarrollar en local](docs/DEVELOPMENT.md)
 
+Elige [Ponki Atlas](docs/SETUP.md#obsidian-y-ponki-atlas) durante la instalación o ejecuta `./install.sh --atlas` para preparar la bóveda de Obsidian con el tema, las plantillas y los tres paneles.
+
 ## Una semana con PonkiOS
 
 Imagina que el viernes tienes que entregar un informe. Así puedes organizarte con las integraciones configuradas.

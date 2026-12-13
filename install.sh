@@ -6,12 +6,15 @@
 #   ./install.sh                # Guided interactive setup (skips already configured steps)
 #   ./install.sh --update       # Safe one-command update for an already installed machine
 #   ./install.sh --check        # Read-only check of tools, venv, config and services
+#   ./install.sh --atlas        # Set up only the Ponki Atlas vault
 #   ./install.sh --with-browser # Also install Playwright + Chromium for browser quizzes
 #   ./install.sh --api-url URL  # Custom HTTPS API URL (default: $PONKI_API_URL or ponki-api)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ponki"
+ATLAS_REPO="https://github.com/ricardious/ponki-atlas.git"
+NOTES_CONFIG="${PONKI_CONFIG_DIR:-$CONFIG_DIR}/notes.json"
 DEFAULT_API_URL="https://ponki-api.vercel.app"
 API_URL="${PONKI_API_URL:-$DEFAULT_API_URL}"
 API_URL_EXPLICIT=0
@@ -30,6 +33,7 @@ Uso:
   ./install.sh                  Instalación guiada paso a paso
   ./install.sh --update         Actualización segura (detiene servicios, pull, uv sync, reinicia)
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
+  ./install.sh --atlas          Prepara solo la bóveda de Obsidian en ~/ponki-atlas
   ./install.sh --with-browser   Incluye extra de Playwright + Chromium para cuestionarios
   ./install.sh --api-url URL    URL HTTPS de tu API PonkiOS (por defecto: https://ponki-api.vercel.app)
   ./install.sh -h, --help       Muestra esta ayuda
@@ -40,8 +44,17 @@ Gestores de paquetes soportados automáticamente:
 EOF
 }
 
+ARG_COUNT=$#
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --atlas)
+      if [[ "$ARG_COUNT" -ne 1 ]]; then
+        echo "Usa ./install.sh --atlas por separado." >&2
+        exit 1
+      fi
+      MODE="atlas"
+      shift
+      ;;
     --update)
       MODE="update"
       shift
@@ -268,6 +281,11 @@ run_check() {
       warn "$label: sin configurar"
     fi
   done
+  if [[ -f "$NOTES_CONFIG" ]]; then
+    ok "Ruta de Obsidian configurada"
+  else
+    warn "Obsidian sin configurar. Puedes ejecutar ./install.sh --atlas"
+  fi
   if has_systemd_user; then
     step "Servicios systemd de usuario"
     systemctl --user list-units 'ponki-*' --all --no-pager || true
@@ -365,6 +383,47 @@ configure_telegram_interactive() {
   ok "Telegram guardado en $CONFIG_DIR (permisos 0600)"
 }
 
+install_atlas() {
+  local vault="$HOME/ponki-atlas"
+  local settings="$vault/.obsidian"
+  local file
+  cd "$REPO_ROOT"
+  ensure_uv_on_path
+  if ! has_cmd git || ! has_cmd uv; then
+    err "Ponki Atlas necesita Git y uv. Ejecuta primero ./install.sh"
+    return 1
+  fi
+  step "Preparando Ponki Atlas en $vault"
+  if [[ ! -e "$vault" && ! -L "$vault" ]]; then
+    (umask 077; git clone -- "$ATLAS_REPO" "$vault")
+  elif [[ -L "$vault" || ! -d "$vault/.git" ||
+          "$(git -C "$vault" config --get remote.origin.url)" != "$ATLAS_REPO" ]]; then
+    err "La ruta ya está ocupada. Se conserva sin cambios: $vault"
+    return 1
+  fi
+  if [[ ! -d "$settings" || -L "$settings" ||
+        ! -f "$settings/plugins/ponki-atlas/main.js" ||
+        ! -f "$settings/themes/Ponki Atlas/theme.css" ]]; then
+    err "La copia de Atlas está incompleta. Revisa $vault antes de continuar."
+    return 1
+  fi
+
+  # These files are local to each device. Never reset a user's layout or plugins.
+  for file in core-plugins.json workspace.json; do
+    if [[ ! -e "$settings/$file" && ! -L "$settings/$file" ]]; then
+      (umask 077; set -C; cat "$REPO_ROOT/infrastructure/obsidian/$file" > "$settings/$file")
+    fi
+  done
+
+  if [[ -e "$NOTES_CONFIG" || -L "$NOTES_CONFIG" ]]; then
+    ok "Se conserva la ruta de notas del worker. No se han movido apuntes."
+    printf 'Para cambiar la ruta manualmente, usa uv run ponki notes configure --vault "%s"\n' "$vault"
+  else
+    uv run --locked ponki notes configure --vault "$vault"
+  fi
+  ok "Abre $vault como bóveda en Obsidian y autoriza Ponki Atlas si confías en el plugin."
+}
+
 run_install() {
   local os_name mgr
   os_name="$(detect_os)"
@@ -451,16 +510,18 @@ run_install() {
 
   configure_telegram_interactive
 
-  if [[ ! -f "$CONFIG_DIR/notes.json" ]]; then
-    if ask_yes "¿Configurar la ruta de tu bóveda de Obsidian?" "N"; then
+  if [[ -e "$NOTES_CONFIG" || -L "$NOTES_CONFIG" ]]; then
+    ok "Bóveda de Obsidian ya configurada"
+  elif ask_yes "¿Configurar Obsidian para guardar apuntes?" "N"; then
+    if ask_yes "¿Preparar Ponki Atlas en $HOME/ponki-atlas con su tema y paneles?" "S"; then
+      install_atlas
+    else
       local vault_path=""
-      read -r -p "Ruta de tu bóveda de Obsidian: " vault_path || true
+      read -r -p "Ruta de tu bóveda existente (vacío para omitir): " vault_path || true
       if [[ -n "$vault_path" ]]; then
         uv run ponki notes configure --vault "$vault_path"
       fi
     fi
-  else
-    ok "Bóveda de Obsidian ya configurada"
   fi
 
   if has_cmd opencode; then
@@ -513,6 +574,7 @@ run_install() {
 }
 
 case "$MODE" in
+  atlas)   install_atlas ;;
   check)   run_check ;;
   update)  run_update ;;
   install) run_install ;;

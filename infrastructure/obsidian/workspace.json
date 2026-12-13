@@ -1,0 +1,135 @@
+{
+  "main": {
+    "id": "0000000000000003",
+    "type": "split",
+    "children": [
+      {
+        "id": "0000000000000002",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "0000000000000001",
+            "type": "leaf",
+            "state": {
+              "type": "ponki-atlas",
+              "state": {}
+            }
+          }
+        ],
+        "currentTab": 0
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "0000000000000009",
+    "type": "split",
+    "children": [
+      {
+        "id": "0000000000000008",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "0000000000000004",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {}
+            }
+          },
+          {
+            "id": "0000000000000005",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {}
+            }
+          },
+          {
+            "id": "0000000000000006",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {}
+            }
+          },
+          {
+            "id": "0000000000000007",
+            "type": "leaf",
+            "state": {
+              "type": "ponki-atlas-navigation",
+              "state": {}
+            }
+          }
+        ],
+        "currentTab": 3
+      }
+    ],
+    "direction": "horizontal",
+    "width": 275
+  },
+  "right": {
+    "id": "0000000000000011",
+    "type": "split",
+    "children": [
+      {
+        "id": "0000000000000010",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "000000000000000a",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {}
+            }
+          },
+          {
+            "id": "000000000000000b",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {}
+            }
+          },
+          {
+            "id": "000000000000000c",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {}
+            }
+          },
+          {
+            "id": "000000000000000d",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {}
+            }
+          },
+          {
+            "id": "000000000000000e",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {}
+            }
+          },
+          {
+            "id": "000000000000000f",
+            "type": "leaf",
+            "state": {
+              "type": "ponki-atlas-focus",
+              "state": {}
+            }
+          }
+        ],
+        "currentTab": 5
+      }
+    ],
+    "direction": "horizontal",
+    "width": 280
+  },
+  "active": "0000000000000001"
+}

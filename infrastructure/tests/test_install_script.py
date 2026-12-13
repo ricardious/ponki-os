@@ -1,5 +1,6 @@
 """Verification tests for the interactive root ./install.sh script."""
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -60,3 +61,81 @@ def test_install_script_supports_multiple_package_managers(tmp_path: Path) -> No
         )
         assert res.returncode == 0, f"{mgr}: {res.stderr}"
         assert f"gestor: {mgr}" in res.stdout
+
+
+def _run_atlas(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    tools = home / "bin"
+    tools.mkdir(parents=True, exist_ok=True)
+    git = tools / "git"
+    git.write_text(
+        """#!/bin/bash
+set -eu
+if [[ $1 == clone ]]; then
+    [[ $3 == https://github.com/ricardious/ponki-atlas.git ]]
+    mkdir -p "$4/.git" "$4/.obsidian/plugins/ponki-atlas" "$4/.obsidian/themes/Ponki Atlas"
+    echo "$3" > "$4/.git/origin"
+    touch "$4/.obsidian/plugins/ponki-atlas/main.js" "$4/.obsidian/themes/Ponki Atlas/theme.css"
+elif [[ $1 == -C ]]; then
+    cat "$2/.git/origin"
+else
+    exit 1
+fi
+"""
+    )
+    uv = tools / "uv"
+    uv.write_text(
+        """#!/bin/bash
+set -eu
+[[ "$1 $2 $3 $4 $5 $6" == "run --locked ponki notes configure --vault" ]]
+mkdir -p "$PONKI_CONFIG_DIR"
+echo "$7" > "$PONKI_CONFIG_DIR/notes.json"
+"""
+    )
+    for tool in (git, uv):
+        tool.chmod(0o700)
+    env = {
+        "HOME": str(home),
+        "PATH": f"{tools}:/usr/bin:/bin",
+        "PONKI_CONFIG_DIR": str(home / "custom"),
+    }
+    return subprocess.run(  # noqa: S603
+        [str(INSTALL_SCRIPT), "--atlas", *args], capture_output=True, text=True, env=env
+    )
+
+
+def test_atlas_install_seeds_layout_once(tmp_path: Path) -> None:
+    home = tmp_path / "test home"
+    vault = home / "ponki-atlas"
+    result = _run_atlas(home)
+    assert result.returncode == 0, result.stderr
+    notes = home / "custom/notes.json"
+    assert notes.read_text().strip() == str(vault)
+    layout = vault / ".obsidian/workspace.json"
+    plugins = vault / ".obsidian/core-plugins.json"
+    assert json.loads(plugins.read_text()) == dict.fromkeys(
+        ["daily-notes", "templates", "bases"], True
+    )
+    workspace = json.loads(layout.read_text())
+    for side, name in [
+        ("main", "ponki-atlas"),
+        ("left", "ponki-atlas-navigation"),
+        ("right", "ponki-atlas-focus"),
+    ]:
+        tabs = workspace[side]["children"][0]
+        assert tabs["children"][tabs["currentTab"]]["state"]["type"] == name
+
+    for path in (notes, layout, plugins):
+        path.write_text("personal")
+    result = _run_atlas(home)
+    assert result.returncode == 0, result.stderr
+    assert all(path.read_text() == "personal" for path in (notes, layout, plugins))
+
+
+def test_atlas_refuses_occupied_path_or_combined_modes(tmp_path: Path) -> None:
+    vault = tmp_path / "ponki-atlas"
+    assert _run_atlas(tmp_path, "--check").returncode != 0
+    assert not vault.exists()
+    vault.mkdir()
+    assert _run_atlas(tmp_path).returncode != 0
+    assert not list(vault.iterdir())
+    assert not (tmp_path / "custom/notes.json").exists()

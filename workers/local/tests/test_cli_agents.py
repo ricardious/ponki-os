@@ -100,3 +100,36 @@ def test_agent_status_reports_missing_sessions(invoke):
     output = invoke("agent", "status").output
     assert "codex: " in output
     assert "ready" not in output
+
+
+def test_antigravity_login_selects_primary_without_inheriting_credentials(
+    invoke, monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    from ponki_worker.agents import AntigravityAdapter
+
+    home = tmp_path / "config" / "agents" / "antigravity"
+    monkeypatch.setattr(AntigravityAdapter, "binary", staticmethod(lambda: tmp_path / "agy"))
+
+    def fake_login(argv, *, env, cwd, **kwargs):
+        assert argv[1:] == ["login", "--no-browser"]
+        assert env["HOME"] == str(home)
+        assert cwd == str(home)
+        assert "PONKI_ADMIN_TOKEN" not in env
+        (home / ".gemini/antigravity-cli/antigravity-oauth-token").write_text("fake")
+        return SimpleNamespace(returncode=0)
+
+    async def ready(paths):
+        return {"antigravity": None, "opencode": None}
+
+    monkeypatch.setattr(cli, "agent_problems", ready)
+    monkeypatch.setattr(cli.subprocess, "run", fake_login)
+    result = invoke("agent", "login", "antigravity")
+    assert result.exit_code == 0, result.output
+    assert (home.parent / "primary").read_text() == "antigravity"
+    assert invoke("agent", "antigravity", "select", "--model", "test-model").exit_code == 0
+    assert invoke("agent", "antigravity", "select", "--model", "--auto").exit_code != 0
+    assert (home / "model").read_text() == "test-model"
+    assert invoke("agent", "primary", "opencode").exit_code == 0
+    assert (home.parent / "primary").read_text() == "opencode"

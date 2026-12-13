@@ -37,7 +37,7 @@ const INFO: Record<string, LocalInfo> = {
     commands: ["uv run ponki dashboard serve", "uv run ponki notes status"],
   },
   integrations: {
-    title: "Integraciones locales (UEDi, Telegram, Drive, OpenCode)",
+    title: "Integraciones locales (UEDi, Telegram, Drive y agentes)",
     description:
       "Las sesiones y tokens de UEDi, Telegram, rclone y los agentes aislados residen en ~/.config/ponki/ con permisos 0600 y nunca salen hacia la API cloud.",
     commands: ["uv run ponki dashboard serve", "uv run ponki agent status"],

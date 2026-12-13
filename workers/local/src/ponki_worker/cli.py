@@ -104,8 +104,9 @@ from ponki_worker.academic.submit import (
 from ponki_worker.academic.submit import writer as submit_writer
 from ponki_worker.academic.sync import plain
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
+from ponki_worker.agents.antigravity import MODEL_ID, AntigravityAdapter
 from ponki_worker.agents.artifacts import verify
-from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text
+from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text, write_private
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
@@ -803,14 +804,63 @@ def jobs_reject(
 
 
 class AgentName(StrEnum):
+    ANTIGRAVITY = "antigravity"
     CODEX = "codex"
     OPENCODE = "opencode"
+
+
+def _primary_agent(paths: AgentPaths) -> AgentName:
+    path = paths.config_dir / "agents" / "primary"
+    return AgentName(path.read_text().strip()) if path.exists() else AgentName.OPENCODE
+
+
+@agent_app.command("primary")
+def agent_primary(ctx: typer.Context, name: AgentName) -> None:
+    """Choose the local agent for chat, notes and classes."""
+    paths = _state(ctx).agent_paths()
+    if problem := _run(lambda: agent_problems(paths))[name.value]:
+        raise _abort(problem)
+    write_private(paths.config_dir / "agents" / "primary", name.value.encode())
+    console.print(f"Primary agent: {name.value}")
+
+
+@agent_app.command("antigravity")
+def agent_antigravity(
+    ctx: typer.Context,
+    action: Annotated[str, typer.Argument(help="models, usage or select")],
+    model: str | None = None,
+) -> None:
+    """List models, check quota or select a local Antigravity model."""
+    paths = _state(ctx).agent_paths()
+    adapter = AntigravityAdapter(paths)
+    if action not in ("models", "usage", "select"):
+        raise _abort("expected models, usage or select")
+    if action == "select":
+        if not model or not MODEL_ID.fullmatch(model):
+            raise _abort("provide a valid --model from the models list")
+        paths.session("antigravity").mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_private(paths.session("antigravity") / "model", model.encode())
+        return
+    if problem := adapter.problem():
+        raise _abort(problem)
+    binary = adapter.binary()
+    if binary is None:
+        raise _abort("agy not installed")
+    done = subprocess.run(  # noqa: S603
+        [str(binary), action],
+        cwd=paths.session("antigravity"),
+        env=adapter.environment(),
+        check=False,
+    )
+    if done.returncode:
+        raise _abort("Antigravity query failed")
 
 
 @agent_app.command("status")
 def agent_status(ctx: typer.Context) -> None:
     """Whether each agent can run on this PC. Never calls a model."""
     state = _state(ctx)
+    console.print(f"Primary agent: {_primary_agent(state.agent_paths()).value}")
     for name, problem in _run(lambda: agent_problems(state.agent_paths())).items():
         console.print(f"{name}: {problem or 'ready'}", markup=False)
 
@@ -819,14 +869,26 @@ def agent_status(ctx: typer.Context) -> None:
 def agent_login(ctx: typer.Context, name: AgentName) -> None:
     """Open a session used only by PonkiOS (your personal one is not touched)."""
     adapter = next(a for a in adapters(_state(ctx).agent_paths()) if a.name == name.value)
+    if isinstance(adapter, OpenCodeAdapter) and not adapter.settings():
+        raise _abort("run ponki agent configure-opencode before logging in")
     argv, extra = adapter.login_command()
     try:
-        done = subprocess.run(argv, env=os.environ | extra, check=False)  # noqa: S603
+        isolated = name in (AgentName.ANTIGRAVITY, AgentName.OPENCODE)
+        done = subprocess.run(  # noqa: S603
+            argv,
+            env=extra if isolated else os.environ | extra,
+            cwd=extra["HOME"] if isolated else None,
+            check=False,
+        )
     except OSError:
         raise _abort(f"{name.value} is not installed") from None
+    if done.returncode == 0 and isinstance(adapter, OpenCodeAdapter) and not adapter.save_login():
+        raise _abort("could not save the OpenCode integration")
     if done.returncode != 0 or not adapter.auth_file.exists():
         raise _abort("login did not finish")
     adapter.auth_file.chmod(0o600)
+    if name is AgentName.ANTIGRAVITY:
+        agent_primary(ctx, name)
     console.print(f"[green]✓[/] {name.value} session saved for PonkiOS.")
 
 
@@ -837,7 +899,7 @@ def agent_configure_opencode(
     host: Annotated[list[str], typer.Option(help="Provider API host allowed. Repeatable.")],
     variant: Annotated[
         str | None,
-        typer.Option(help="Reasoning effort, e.g. low (see: opencode models --verbose)."),
+        typer.Option(help="Reasoning effort, e.g. max for DeepSeek."),
     ] = None,
 ) -> None:
     """Choose OpenCode's model and the only hosts it may reach."""
@@ -1463,7 +1525,8 @@ def academic_autosubmit_status(ctx: typer.Context) -> None:
 def academic_autosubmit_enable(
     ctx: typer.Context,
     agent: Annotated[
-        AgentName | None, typer.Option("--agent", help="Isolated local agent (codex or opencode).")
+        AgentName | None,
+        typer.Option("--agent", help="Isolated local agent (antigravity, codex or opencode)."),
     ] = None,
     timeout: Annotated[
         int | None, typer.Option("--timeout", min=60, max=1800, help="Agent timeout in seconds.")
@@ -1867,7 +1930,7 @@ def notes_build(
     ctx: typer.Context,
     course_id: Annotated[int, typer.Argument(help="See: ponki academic courses")],
     pdf: Annotated[Path, typer.Argument(help="Course notes with text.")],
-    agent: Annotated[AgentName, typer.Option(help="Who reads the PDF.")] = AgentName.OPENCODE,
+    agent: Annotated[AgentName | None, typer.Option(help="Who reads the PDF.")] = None,
     map_name: Annotated[str, typer.Option("--map", help="For example, an exam.")] = "Curso",
     reuse: Annotated[
         bool, typer.Option("--reuse", help="Use the saved answer for this PDF: no model call.")
@@ -1882,7 +1945,15 @@ def notes_build(
         document = read_pdf(pdf)
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
-    _build_notes(state, course_id, document, agent, map_name, reuse=reuse, practice=practice)
+    _build_notes(
+        state,
+        course_id,
+        document,
+        agent or _primary_agent(state.agent_paths()),
+        map_name,
+        reuse=reuse,
+        practice=practice,
+    )
 
 
 def _build_notes(
@@ -1945,7 +2016,7 @@ def notes_class(
     ref: Annotated[
         str, typer.Argument(help="Number from 'classes list' or a live-… id (classes live).")
     ],
-    agent: Annotated[AgentName, typer.Option(help="Who reads the class.")] = AgentName.OPENCODE,
+    agent: Annotated[AgentName | None, typer.Option(help="Who reads the class.")] = None,
     map_name: Annotated[str, typer.Option("--map", help="For example, an exam.")] = "Curso",
     reuse: Annotated[
         bool, typer.Option("--reuse", help="Use the saved answer for this class: no model call.")
@@ -1961,7 +2032,15 @@ def notes_class(
         document = to_document(transcript)
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
-    _build_notes(state, course_id, document, agent, map_name, reuse=reuse, practice=practice)
+    _build_notes(
+        state,
+        course_id,
+        document,
+        agent or _primary_agent(state.agent_paths()),
+        map_name,
+        reuse=reuse,
+        practice=practice,
+    )
 
 
 def _countdown(when: datetime, now: datetime) -> str:
@@ -2508,7 +2587,7 @@ def classes_dates(
     try:
         transcript = _saved_class(state, ref)
         name = course or course_of(transcript.title)
-        adapter = next(a for a in adapters(paths) if a.name == AgentName.OPENCODE.value)
+        adapter = next(a for a in adapters(paths) if a.name == _primary_agent(paths).value)
         if problem := _run(lambda: agent_problems(paths))[adapter.name]:
             raise ConfigurationError(f"{adapter.name}: {problem}")
     except ConfigurationError as exc:
@@ -2614,7 +2693,7 @@ def classes_live(
         sender = None if dry_run else _telegram(state).sender
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
-    adapter = next(a for a in adapters(paths) if a.name == AgentName.OPENCODE.value)
+    adapter = next(a for a in adapters(paths) if a.name == _primary_agent(paths).value)
 
     async def ask(prompt: str) -> AgentOutput:
         if problem := (await agent_problems(paths))[adapter.name]:
@@ -2704,7 +2783,7 @@ def _bot(state: CliState) -> Bot:
     config = load_config(paths.config_dir)
     if config is None:
         raise ConfigurationError("Telegram is not configured on this PC (see ADR-0014)")
-    adapter = next(a for a in adapters(paths) if a.name == AgentName.OPENCODE.value)
+    adapter = next(a for a in adapters(paths) if a.name == _primary_agent(paths).value)
 
     async def ask(prompt: str) -> AgentOutput:
         if problem := (await agent_problems(paths))[adapter.name]:
@@ -2831,7 +2910,7 @@ def _approver(state: CliState) -> Approver | None:
 
 @bot_app.command("serve")
 def bot_serve(ctx: typer.Context) -> None:
-    """Answer your messages until stopped. Each question uses your OpenCode subscription."""
+    """Answer your messages until stopped. Each question uses your configured agent."""
     configure_logging("console", "INFO")
     bot = _bot(_state(ctx))
     with suppress(KeyboardInterrupt):
@@ -2840,7 +2919,7 @@ def bot_serve(ctx: typer.Context) -> None:
 
 @bot_app.command("ask")
 def bot_ask(ctx: typer.Context, question: str) -> None:
-    """Answer one question here, as the bot would. Uses your OpenCode subscription."""
+    """Answer one question here, as the bot would. Uses your configured agent."""
     bot = _bot(_state(ctx))
     console.print(_run(lambda: bot.answer(question)), markup=False, highlight=False)
 

@@ -13,6 +13,7 @@ interface WorkersViewProps {
 
 const ALL_CAPABILITIES: { id: Capability; label: string }[] = [
   { id: "echo", label: "echo" },
+  { id: "agent_antigravity", label: "agent_antigravity" },
   { id: "agent_opencode", label: "agent_opencode" },
   { id: "agent_codex", label: "agent_codex" },
 ];

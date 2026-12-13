@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from ponki_worker.academic.alerts import covered_by_uedi, kind_name, unmatched_notices, utcnow
 from ponki_worker.academic.session import SessionStore, write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore
-from ponki_worker.agents import AgentPaths, agent_problems
+from ponki_worker.agents import AgentPaths, AntigravityAdapter, OpenCodeAdapter, agent_problems
 from ponki_worker.classes.notices import Notice, NoticeStore
 from ponki_worker.classes.transcript import ClassStore
 from ponki_worker.errors import ConfigurationError, PonkiError
@@ -419,6 +419,14 @@ class LocalAcademicData:
         vault_exists = store.vault.is_dir()
         paths = AgentPaths(self.config_dir, self.data_dir)
         problems = await self.check_agents(paths)
+        settings = OpenCodeAdapter(paths).settings()
+        primary_path = paths.config_dir / "agents" / "primary"
+        primary = primary_path.read_text().strip() if primary_path.exists() else "opencode"
+        models: dict[str, str | None] = {"opencode": settings.model if settings else None}
+        try:
+            models["antigravity"] = AntigravityAdapter(paths).model()
+        except (OSError, ValueError):
+            models["antigravity"] = None
 
         return {
             "uedi": {
@@ -441,7 +449,13 @@ class LocalAcademicData:
                 "vault_exists": vault_exists,
             },
             "agents": {
-                name: {"ready": problem is None, "problem": problem}
+                name: {
+                    "ready": problem is None,
+                    "problem": problem,
+                    "primary": name == primary,
+                    "model": models.get(name),
+                    "variant": settings.variant if name == "opencode" and settings else None,
+                }
                 for name, problem in problems.items()
             },
         }

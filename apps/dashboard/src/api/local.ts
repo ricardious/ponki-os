@@ -161,7 +161,13 @@ export interface LocalIntegrationsResponse {
     vault_path: string;
     vault_exists: boolean;
   };
-  agents: Record<string, { ready: boolean; problem: string | null }>;
+  agents: Record<string, {
+    ready: boolean;
+    problem: string | null;
+    primary?: boolean;
+    model?: string | null;
+    variant?: string | null;
+  }>;
 }
 
 export interface LocalPracticeAnswer {

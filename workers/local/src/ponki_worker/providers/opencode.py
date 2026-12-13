@@ -1,16 +1,9 @@
-"""OpenCode provider reusing ``OpenCodeAdapter`` with persistent ``opencode serve`` support.
-
-Verified flags on installed ``opencode v2.4.5``:
-    opencode serve --hostname 127.0.0.1 --port <port>
-Generates MCP config programmatically via ``OPENCODE_CONFIG_CONTENT`` (never modifies
-the user's personal OpenCode config) and avoids spawning a new process per question.
-"""
+"""OpenCode 2 standalone turns in a private profile, or an explicit HTTP bridge."""
 
 import asyncio
 import json
-import os
-import socket
 import sys
+import tempfile
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -18,8 +11,21 @@ from typing import Any
 import httpx
 
 from ponki_contracts.quizzes import QuizQuestionRecord
-from ponki_worker.agents.base import AgentPaths, AgentRunner
-from ponki_worker.agents.opencode import OpenCodeAdapter, version
+from ponki_worker.agents.base import (
+    AgentOutput,
+    AgentPaths,
+    AgentRunner,
+    json_events,
+    read_auth,
+    write_private,
+)
+from ponki_worker.agents.opencode import (
+    OpenCodeAdapter,
+    credential,
+    permissions,
+    supported,
+    version,
+)
 from ponki_worker.multimodal.capabilities import resolve_capabilities
 from ponki_worker.providers.base import (
     SYSTEM_INSTRUCTIONS,
@@ -28,12 +34,6 @@ from ponki_worker.providers.base import (
     ordered_question_image_ids,
     parse_model_answer,
 )
-
-
-def _pick_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def build_opencode_mcp_config(
@@ -48,7 +48,7 @@ def build_opencode_mcp_config(
         "share": "disabled",
         "model": model,
         "small_model": model,
-        "permission": {"*": "deny"},
+        "permissions": permissions(),
     }
     if ipc_socket is not None and ipc_token:
         cfg["mcp"] = {
@@ -74,7 +74,7 @@ def build_opencode_mcp_config(
 
 
 class OpenCodeProvider:
-    """Persistent OpenCode server manager + sandboxed ``AgentRunner`` fallback."""
+    """Reuse a private profile across turns, with optional session continuity."""
 
     name = "opencode"
 
@@ -98,6 +98,8 @@ class OpenCodeProvider:
         self._use_server = use_persistent_server
         self._server_url = server_base_url
         self._proc: asyncio.subprocess.Process | None = None
+        self._env: dict[str, str] = {}
+        self._profile: tempfile.TemporaryDirectory[str] | None = None
         self._client: httpx.AsyncClient | None = None
         self._transport = transport
         self._session_id: str | None = None
@@ -110,68 +112,108 @@ class OpenCodeProvider:
             self._version = version(binary) if binary else None
         return self._version
 
-    async def start_server(self) -> str:
-        """Start an isolated persistent ``opencode serve`` bound strictly to 127.0.0.1."""
-        if self._server_url:
-            if self._client is None:
-                self._client = httpx.AsyncClient(
-                    base_url=self._server_url.rstrip("/"),
-                    transport=self._transport,
-                    timeout=60.0,
-                )
-            return self._server_url
-
+    async def _prepare_profile(self) -> None:
+        if self._env:
+            return
         binary = self.adapter.binary()
-        if binary is None:
-            raise FileNotFoundError("opencode binary not found")
-        port = _pick_free_port()
+        if binary is None or not await asyncio.to_thread(supported, binary):
+            raise FileNotFoundError("OpenCode 2.x required")
+        settings = self.adapter.settings()
+        model = self.model
+        if settings and settings.model == model and settings.variant:
+            model += f"#{settings.variant}"
         cfg = build_opencode_mcp_config(
-            model=self.model, ipc_socket=self._ipc_socket, ipc_token=self._ipc_token
+            model=model, ipc_socket=self._ipc_socket, ipc_token=self._ipc_token
         )
+        provider = self.model.split("/", 1)[0]
+        account = credential(read_auth(self.adapter.auth_file), provider)
+        if not account:
+            raise RuntimeError("OpenCode integration missing for selected provider")
+        self._profile = tempfile.TemporaryDirectory(prefix="ponki-oc-")
         env = {
-            **os.environ,
-            "XDG_DATA_HOME": str(self.paths.session("opencode")),
+            "HOME": self._profile.name,
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
             "OPENCODE_CONFIG_CONTENT": json.dumps(cfg),
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
         }
-        self._proc = await asyncio.create_subprocess_exec(
+        importer = await asyncio.create_subprocess_exec(
             str(binary),
-            "serve",
-            "--hostname",
-            "127.0.0.1",
-            "--port",
-            str(port),
+            "auth",
+            "import",
+            "--standalone",
+            cwd=self._profile.name,
             env=env,
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
         )
-        self._server_url = f"http://127.0.0.1:{port}"
-        self._client = httpx.AsyncClient(
-            base_url=self._server_url, transport=self._transport, timeout=60.0
-        )
-        await self._wait_healthy()
-        return self._server_url
+        try:
+            await asyncio.wait_for(importer.communicate(json.dumps([account]).encode()), timeout=20)
+        finally:
+            if importer.returncode is None:
+                importer.kill()
+                await importer.wait()
+        if importer.returncode:
+            raise RuntimeError("OpenCode credential import failed")
+        self._env = env
+        self._selected_model = model
 
-    async def _wait_healthy(self, timeout_seconds: float = 15.0) -> None:
-        client = self._client
-        if client is None:
-            raise RuntimeError("opencode HTTP client not initialized")
-        deadline = asyncio.get_running_loop().time() + timeout_seconds
-        delay = 0.05
-        while asyncio.get_running_loop().time() < deadline:
-            for path in ("/global/health", "/health", "/session"):
-                try:
-                    resp = await client.get(path, timeout=2.0)
-                    if resp.status_code < 500:
-                        return
-                except httpx.HTTPError:
-                    pass
-            await asyncio.sleep(delay)
-            delay = min(0.2, delay * 1.5)
-        raise RuntimeError("opencode persistent server failed health check")
+    async def _turn(
+        self,
+        prompt: str,
+        images: list[tuple[bytes, str]],
+        *,
+        cumulative: bool,
+        timeout_seconds: float,
+    ) -> AgentOutput:
+        await self._prepare_profile()
+        binary = self.adapter.binary()
+        if not binary or not self._profile:
+            raise RuntimeError("OpenCode profile unavailable")
+        args = [str(binary), "run", "--standalone", "--format", "json", "--title", "ponki-quiz"]
+        args.extend(["--model", self._selected_model])
+        if cumulative and self._session_id:
+            args.extend(["--session", self._session_id])
+        with tempfile.TemporaryDirectory(dir=self._profile.name) as folder:
+            for index, (raw, mime) in enumerate(images):
+                extension = {"image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}.get(
+                    mime, "png"
+                )
+                path = Path(folder) / f"attachment-{index}.{extension}"
+                write_private(path, raw)
+                args.extend(["--file", str(path)])
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                cwd=self._profile.name,
+                env=self._env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            self._proc = proc
+            try:
+                stdout, _ = await asyncio.wait_for(
+                    proc.communicate(prompt.encode()), timeout=timeout_seconds
+                )
+            finally:
+                if proc.returncode is None:
+                    with suppress(ProcessLookupError):
+                        proc.kill()
+                    await proc.wait()
+                self._proc = None
+        result = self.adapter.parse(stdout)
+        if proc.returncode or not result or not result.complete:
+            raise RuntimeError("OpenCode did not return a complete response")
+        if cumulative:
+            for event in json_events(stdout):
+                if isinstance(event.get("sessionID"), str):
+                    self._session_id = event["sessionID"]
+                    break
+        return result
 
     async def _ensure_session(self, *, cumulative: bool) -> str:
         client = self._client
@@ -216,11 +258,12 @@ class OpenCodeProvider:
             prompt_override if prompt_override is not None else build_question_prompt(question)
         )
         prompt = f"{SYSTEM_INSTRUCTIONS}\n\n{question_prompt}"
-        if self._use_server or self._server_url:
-            await self.start_server()
+        if self._server_url:
+            if self._client is None:
+                self._client = httpx.AsyncClient(
+                    base_url=self._server_url.rstrip("/"), transport=self._transport, timeout=60
+                )
             client = self._client
-            if client is None:
-                raise RuntimeError("opencode HTTP client not initialized")
             sid = await self._ensure_session(cumulative=cumulative)
             parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
             if images and self.capabilities.images:
@@ -243,9 +286,13 @@ class OpenCodeProvider:
                                 "url": f"data:{mime};base64,{b64}",
                             }
                         )
+            message: dict[str, Any] = {"parts": parts}
+            settings = self.adapter.settings()
+            if settings and settings.model == self.model and settings.variant:
+                message["variant"] = settings.variant
             resp = await client.post(
                 f"/session/{sid}/message",
-                json={"parts": parts},
+                json=message,
                 timeout=timeout_seconds or 60.0,
             )
             if resp.status_code >= 400:
@@ -279,9 +326,23 @@ class OpenCodeProvider:
                 parse_error=parse_err,
             )
 
-        # Sandboxed AgentRunner fallback (ADR-0009)
-        runner = AgentRunner(self.adapter, self.paths)
-        out = await runner.run_local(prompt, timeout_seconds=max(60, int(timeout_seconds or 120)))
+        if self._use_server:
+            attachments = []
+            if images and self.capabilities.images:
+                ids = ordered_question_image_ids(question) or list(images)
+                attachments = [
+                    images[i]
+                    for i in dict.fromkeys(ids)
+                    if i in images and images[i][1] != "image/svg+xml"
+                ]
+            out = await self._turn(
+                prompt, attachments, cumulative=cumulative, timeout_seconds=timeout_seconds or 60
+            )
+        else:
+            runner = AgentRunner(self.adapter, self.paths)
+            out = await runner.run_local(
+                prompt, timeout_seconds=max(60, int(timeout_seconds or 120))
+            )
         selected, text, fields, parse_err = parse_model_answer(question, out.summary)
         return ProviderAnswer(
             question_id=question.question_id,
@@ -296,6 +357,9 @@ class OpenCodeProvider:
         )
 
     async def cancel(self) -> None:
+        if self._proc and self._proc.returncode is None:
+            with suppress(ProcessLookupError):
+                self._proc.terminate()
         if self._client is not None and self._session_id:
             with suppress(httpx.HTTPError):
                 await self._client.post(f"/session/{self._session_id}/abort", timeout=3.0)
@@ -320,4 +384,8 @@ class OpenCodeProvider:
                     self._proc.kill()
                 await self._proc.wait()
             self._proc = None
+        if self._profile is not None:
+            self._profile.cleanup()
+            self._profile = None
+            self._env = {}
         self._session_id = None

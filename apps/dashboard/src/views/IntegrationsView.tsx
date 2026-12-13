@@ -83,13 +83,32 @@ export function IntegrationsView({ data }: { data: LocalIntegrationsResponse }) 
               className="flex items-center justify-between border border-line bg-sunken/70 px-4 py-3"
             >
               <div>
-                <p className="font-mono text-sm font-medium text-fg">{name}</p>
+                <p className="font-mono text-sm font-medium text-fg">
+                  {name}{info.primary && <span className="ml-2 text-xs text-emerald-300">Principal</span>}
+                </p>
+                {info.model && (
+                  <p className="mt-1 break-all font-mono text-xs text-muted">
+                    {info.model}{info.variant && ` · esfuerzo ${info.variant}`}
+                  </p>
+                )}
                 {info.problem && <p className="mt-0.5 text-xs text-slate-400">{info.problem}</p>}
               </div>
               <StatusDot ok={info.ready} label={info.ready ? "Listo" : "No disponible"} />
             </div>
           ))}
         </div>
+        {data.agents.antigravity && (
+          <details className="text-sm text-muted">
+            <summary className="cursor-pointer text-fg">Configurar Antigravity en esta PC</summary>
+            <p className="my-2">Ejecuta estos comandos en la terminal del proyecto. Completa el acceso de Google solo en esa terminal.</p>
+            <pre className="overflow-x-auto bg-sunken p-3 text-xs">{[
+              "uv run ponki agent login antigravity",
+              "uv run ponki agent antigravity models",
+              "uv run ponki agent antigravity select --model ID_DEL_MODELO",
+              "uv run ponki agent antigravity usage",
+            ].join("\n")}</pre>
+          </details>
+        )}
       </section>
     </div>
   );

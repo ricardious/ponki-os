@@ -6,6 +6,7 @@
 #   ./install.sh                # Guided interactive setup (skips already configured steps)
 #   ./install.sh --update       # Safe one-command update for an already installed machine
 #   ./install.sh --check        # Read-only check of tools, venv, config and services
+#   ./install.sh --agy          # Configure the optional Antigravity CLI on Linux
 #   ./install.sh --atlas        # Set up only the Ponki Atlas vault
 #   ./install.sh --with-browser # Also install Playwright + Chromium for browser quizzes
 #   ./install.sh --api-url URL  # Custom HTTPS API URL (default: $PONKI_API_URL or ponki-api)
@@ -33,6 +34,7 @@ Uso:
   ./install.sh                  Instalación guiada paso a paso
   ./install.sh --update         Actualización segura (detiene servicios, pull, uv sync, reinicia)
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
+  ./install.sh --agy            Configura Antigravity con Google en Linux
   ./install.sh --atlas          Prepara solo la bóveda de Obsidian en ~/ponki-atlas
   ./install.sh --with-browser   Incluye extra de Playwright + Chromium para cuestionarios
   ./install.sh --api-url URL    URL HTTPS de tu API PonkiOS (por defecto: https://ponki-api.vercel.app)
@@ -47,12 +49,12 @@ EOF
 ARG_COUNT=$#
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --atlas)
+    --atlas|--agy)
       if [[ "$ARG_COUNT" -ne 1 ]]; then
-        echo "Usa ./install.sh --atlas por separado." >&2
+        echo "Usa ./install.sh $1 por separado." >&2
         exit 1
       fi
-      MODE="atlas"
+      MODE="${1#--}"
       shift
       ;;
     --update)
@@ -383,6 +385,29 @@ configure_telegram_interactive() {
   ok "Telegram guardado en $CONFIG_DIR (permisos 0600)"
 }
 
+configure_antigravity() {
+  cd "$REPO_ROOT" || return 1
+  ensure_uv_on_path
+  if [[ "$(detect_os)" != linux ]] || ! has_cmd uv; then
+    err "Antigravity en PonkiOS requiere Linux y uv."
+    return 1
+  fi
+  if ! has_cmd agy && [[ ! -x "$HOME/.local/bin/agy" ]]; then
+    if ! ask_yes "¿Instalar agy con el instalador oficial de antigravity.google?" "N"; then
+      warn "Instala agy desde https://antigravity.google/docs/getting-started/ y repite ./install.sh --agy"
+      return 1
+    fi
+    curl -fsSL https://antigravity.google/cli/install.sh | bash || return 1
+  fi
+  step "Acceso de Google exclusivo para PonkiOS"
+  printf '%s\n' "Completa el acceso en esta terminal. Antigravity quedará como agente principal."
+  uv run --locked ponki agent login antigravity || return 1
+  uv run --locked ponki agent status || return 1
+  if [[ -f "$CONFIG_DIR/worker.json" ]]; then
+    warn "El registro del worker se conserva. Revisa las capacidades para trabajos remotos en docs/SETUP.md."
+  fi
+}
+
 install_atlas() {
   local vault="$HOME/ponki-atlas"
   local settings="$vault/.obsidian"
@@ -491,6 +516,10 @@ run_install() {
 
   # 4. Accesos locales (cada uno opcional / salta si ya existe)
   step "4/6 Accesos locales (todo se guarda en $CONFIG_DIR con permisos 0600)"
+  if [[ "$os_name" == linux && ! -f "${PONKI_CONFIG_DIR:-$CONFIG_DIR}/agents/primary" ]] &&
+     ask_yes "¿Configurar Antigravity (agy) como agente principal con tu cuenta de Google?" "N"; then
+    configure_antigravity || warn "Configuración incompleta. Para reintentar usa ./install.sh --agy"
+  fi
   if [[ -f "$CONFIG_DIR/worker.json" ]]; then
     ok "Worker ya registrado ($CONFIG_DIR/worker.json)"
   elif ask_yes "¿Registrar esta máquina como worker en PonkiOS ahora? (pide tu token admin)" "S"; then
@@ -527,7 +556,7 @@ run_install() {
   if has_cmd opencode; then
     ok "OpenCode instalado ($(opencode --version 2>/dev/null || echo 'ok'))"
   else
-    warn "OpenCode no detectado en PATH (instálalo desde https://opencode.ai y ejecuta: uv run ponki agent login opencode)"
+    printf '%s\n' "OpenCode es opcional. Para configurarlo consulta docs/SETUP.md, paso 5."
   fi
 
   # 5. Servicios systemd y modo 24/7 (solo cuando systemd --user está disponible)
@@ -574,6 +603,7 @@ run_install() {
 }
 
 case "$MODE" in
+  agy)     configure_antigravity ;;
   atlas)   install_atlas ;;
   check)   run_check ;;
   update)  run_update ;;

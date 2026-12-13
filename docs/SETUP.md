@@ -95,15 +95,46 @@ Cada acceso se crea de nuevo en la PC. Ninguno pide tu contraseña a PonkiOS.
 
 ### 5. Agente de IA
 
-Instala OpenCode (<https://opencode.ai>) y luego:
+#### Antigravity con tu cuenta de Google
+
+El asistente de Linux ofrece configurar Antigravity antes de registrar el worker. Si ya instalaste PonkiOS, actualiza primero el código y ejecuta `./install.sh --agy`. Si falta `agy`, el asistente pide permiso para ejecutar el [instalador oficial de Google](https://antigravity.google/docs/getting-started/). El inicio de sesión se hace en la PC de destino.
+
+Si ya tienes la CLI y prefieres hacerlo manualmente, ejecuta lo siguiente desde la raíz del proyecto.
 
 ```bash
-uv run ponki agent login opencode          # sesión solo para PonkiOS
-uv run ponki agent configure-opencode --model opencode-go/deepseek-v4.1-flash --host opencode.ai --variant low
-uv run ponki agent status                  # debe decir que puede ejecutarse
+uv run ponki agent login antigravity
+uv run ponki agent status
 ```
 
-El modelo y el host son los de la PC actual; cámbialos si usas otro proveedor (`opencode models`).
+Abre el enlace de Google y pega el código únicamente en la terminal que lo solicitó. PonkiOS usa un directorio exclusivo en `~/.config/ponki/agents/antigravity/` y mantiene el llavero de escritorio fuera del proceso. Si no se guarda una sesión privada o falla el aislamiento, el worker no ofrece el agente.
+
+Tras el inicio de sesión correcto, Antigravity queda como principal para el bot, notas, fechas y clases en vivo. Los servicios ya abiertos leen la preferencia al reiniciar. Si la sesión caduca, vuelve a iniciar sesión. No se reenvían datos a otro proveedor automáticamente. Las entregas preautorizadas y los cuestionarios conservan su propia configuración.
+
+```bash
+uv run ponki agent antigravity models
+uv run ponki agent antigravity select --model ID_DEL_MODELO
+uv run ponki agent antigravity usage
+```
+
+Sustituye `ID_DEL_MODELO` por un identificador de la lista. Sin selección explícita, se usa el modelo predeterminado de Antigravity. Para cambiar de agente, usa `uv run ponki agent primary opencode` o `uv run ponki agent primary antigravity`.
+
+**Trabajos remotos.** Antes de encolarlos, aplica la [migración 0006](DATABASE.md), actualiza la API y registra un worker con la capacidad `agent_antigravity`. Los registros existentes conservan sus capacidades. En el panel, consulta **Integraciones** para verificar la conexión local y **Agentes** para elegir Antigravity. No incluyas material académico privado en trabajos enviados a la nube.
+
+#### OpenCode con DeepSeek
+
+Usa el binario nativo de [OpenCode 2.x](https://opencode.ai/docs/) en el `PATH` del worker. La integración se comprobó con 2.4.6. PonkiOS reutiliza la clave de OpenCode Go guardada en su propia sesión. Solo necesitas iniciar sesión si el diagnóstico indica que falta el proveedor.
+
+```bash
+opencode --version
+uv run ponki agent configure-opencode --model opencode-go/deepseek-v4.1-flash --host opencode.ai --variant max
+uv run ponki agent status
+# Solo si falta la sesión
+uv run ponki agent login opencode
+```
+
+El agente ejecuta `opencode run --standalone` con `opencode-go/deepseek-v4.1-flash#max`. El esfuerzo máximo puede consumir más cuota y aumentar la latencia. Para usarlo en el bot y las notas, elige `uv run ponki agent primary opencode`.
+
+Cada ejecución importa únicamente la integración elegida a un perfil temporal. Los [permisos de OpenCode](https://opencode.ai/docs/permissions/) deniegan todo por defecto y permiten consultar archivos dentro del espacio de trabajo. Solo se permite editar cuando el trabajo lo solicita. Los cuestionarios locales ejecutan la CLI por turno y reutilizan un perfil temporal independiente. En modo acumulativo se conserva la sesión mediante `--session`. El arranque por turno puede añadir latencia.
 
 ### 6. Servicios automáticos y PC de escritorio Fedora 24/7
 

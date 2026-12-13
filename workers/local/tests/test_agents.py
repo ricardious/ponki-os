@@ -127,14 +127,20 @@ def test_codex_command_is_restricted_and_hides_the_prompt(adapter, tmp_path, mod
 def test_opencode_denies_everything_but_files(paths, tmp_path, monkeypatch, mode, edit):
     monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: tmp_path / "opencode"))
     agent = OpenCodeAdapter(paths)
+    monkeypatch.setattr(opencode, "version", lambda binary: "opencode v2.4.6")
+    (tmp_path / "auth.json").write_text('{"p":{"type":"api","key":"fake"}}')
     agent.save_settings(
         opencode.OpenCodeSettings(model="p/m", allowed_hosts=frozenset({"api.example.com"}))
     )
     spec = agent.spec(payload(mode=mode), workspace=tmp_path, state=tmp_path)
-    permission = json.loads(spec.env["OPENCODE_CONFIG_CONTENT"])["permission"]
-    assert permission["*"] == "deny"
-    assert permission.get("edit") == edit
-    assert not {"bash", "webfetch", "task", "external_directory"} & set(permission)
+    rules = json.loads(spec.env["OPENCODE_CONFIG_CONTENT"])["permissions"]
+    assert rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
+    allowed = {rule["action"] for rule in rules if rule["effect"] == "allow"}
+    assert allowed == {"read", "glob", "grep", "list"} | ({"edit"} if edit else set())
+    assert "--standalone" in " ".join(spec.argv)
+    assert "fake" not in str(spec.argv) + str(spec.env)
+    assert not spec.mounts[1].writable
+    assert json.loads(spec.mounts[1].source.read_text())[0]["integrationID"] == "p"
     assert "--auto" not in spec.argv
     assert "private prompt" not in " ".join(spec.argv)
     assert spec.allowed_hosts == {"api.example.com"}
@@ -144,11 +150,13 @@ def test_opencode_reasoning_variant(paths, tmp_path, monkeypatch):
     monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: tmp_path / "opencode"))
     agent = OpenCodeAdapter(paths)
     hosts = frozenset({"api.example.com"})
+    monkeypatch.setattr(opencode, "version", lambda binary: "opencode v2.4.6")
+    (tmp_path / "auth.json").write_text('{"p":{"type":"api","key":"fake"}}')
     agent.save_settings(opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts))
-    assert "--variant" not in agent.spec(payload(), workspace=tmp_path, state=tmp_path).argv
-    agent.save_settings(opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts, variant="low"))
+    assert agent.spec(payload(), workspace=tmp_path, state=tmp_path).argv[-1] == "p/m"
+    agent.save_settings(opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts, variant="max"))
     argv = agent.spec(payload(), workspace=tmp_path, state=tmp_path).argv
-    assert argv[-2:] == ("--variant", "low")
+    assert argv[-1] == "p/m#max"
     with pytest.raises(ValueError, match="variant"):
         opencode.OpenCodeSettings(model="p/m", allowed_hosts=hosts, variant="low; rm")
 
@@ -331,8 +339,9 @@ async def test_simulated_cli_inside_the_real_sandbox(paths, tmp_path, monkeypatc
 
 def test_opencode_needs_a_session_for_the_chosen_provider(paths, monkeypatch, tmp_path):
     monkeypatch.setattr(OpenCodeAdapter, "binary", staticmethod(lambda: tmp_path / "opencode"))
-    monkeypatch.setattr(opencode, "version", lambda binary: "1.19.6")
     agent = OpenCodeAdapter(paths)
+    monkeypatch.setattr(opencode, "version", lambda binary: "opencode v2.4.6")
+    (tmp_path / "auth.json").write_text('{"p":{"type":"api","key":"fake"}}')
     agent.save_settings(
         opencode.OpenCodeSettings(model="opencode-go/m", allowed_hosts=frozenset({"opencode.ai"}))
     )
@@ -341,7 +350,9 @@ def test_opencode_needs_a_session_for_the_chosen_provider(paths, monkeypatch, tm
     assert "provider opencode-go" in (agent.problem() or "")
     agent.auth_file.write_text('{"opencode-go": {"type": "api", "key": "x"}}')
     assert agent.problem() is None
-    assert agent.login_command()[0][-2:] == ["--provider", "opencode-go"]
+    assert agent.login_command()[0][-2:] == ["--standalone", "opencode-go"]
+    monkeypatch.setattr(opencode, "version", lambda binary: "1.19.6")
+    assert "2.x required" in agent.problem()
 
 
 def test_opencode_answer_cut_by_the_output_limit(paths):
@@ -358,3 +369,100 @@ async def test_a_cut_answer_fails_an_api_job(adapter, paths, monkeypatch):
     with pytest.raises(HandlerFailedError) as info:
         await AgentRunner(adapter, paths)(payload(), ctx())
     assert info.value.code == "agent_failed"
+
+
+def test_antigravity_session_and_permissions(paths, tmp_path, monkeypatch):
+    from ponki_worker.agents import AntigravityAdapter
+
+    agent = AntigravityAdapter(paths)
+    monkeypatch.setattr(agent, "binary", lambda: tmp_path / "agy")
+    assert agent.problem()
+    argv, env = agent.login_command()
+    assert argv[1:] == ["login", "--no-browser"]
+    assert env["HOME"] == str(paths.session("antigravity"))
+    assert "nonexistent" in env["DBUS_SESSION_BUS_ADDRESS"]
+    assert "GEMINI_API_KEY" not in env
+    (paths.session("antigravity") / "model").write_text("test-model")
+    spec = agent.spec(payload(), workspace=tmp_path, state=tmp_path)
+    assert not spec.workspace_writable
+    assert "private prompt" not in str(spec.argv)
+    assert json.loads(spec.stdin)["message"]["content"] == "private prompt"
+    assert spec.argv[spec.argv.index("--model") + 1] == "test-model"
+    rules = json.loads(spec.argv[spec.argv.index("--settings") + 1])["permissions"]
+    assert {"command(*)", "write_file(*)", "read_file(/home/agent)"} <= set(rules["deny"])
+    assert "--dangerously-skip-permissions" not in spec.argv
+    assert (
+        agent.parse(lines({"event": "result", "result": {"status": "ERROR", "response": "bad"}}))
+        is None
+    )
+    assert agent.parse(lines({"event": "step_update", "text_delta": "unfinished"})) is None
+
+
+async def test_antigravity_in_real_sandbox_with_simulated_cli(paths, tmp_path, monkeypatch):
+    from ponki_worker.agents import AntigravityAdapter
+
+    if reason := await check_isolation():
+        pytest.skip(reason)
+    agent = AntigravityAdapter(paths)
+    cli = tmp_path / "agy"
+    event = {
+        "event": "result",
+        "result": {
+            "status": "SUCCESS",
+            "response": "ok",
+            "usage": {"input_tokens": 15, "output_tokens": 2},
+        },
+    }
+    cli.write_text(
+        "#!/usr/bin/bash\nset -eu\n"
+        'test -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"\n'
+        'read -r prompt\necho "$prompt" > /workspace/out.txt\n'
+        f"echo '{json.dumps(event)}'\n"
+    )
+    cli.chmod(0o755)
+    monkeypatch.setattr(agent, "binary", lambda: cli)
+    agent.auth_file.parent.mkdir(parents=True)
+    base.write_private(agent.auth_file, SECRET.encode())
+    monkeypatch.setattr(base, "run_sandboxed", run_sandboxed)
+    context = ctx()
+    result = await AgentRunner(agent, paths)(payload(mode="workspace_write"), context)
+    assert result.summary == "ok"
+    assert result.usage.input_tokens == 15
+    assert "private prompt" not in (paths.logs / f"{context.job_id}.log").read_text()
+
+
+async def test_opencode_two_quiz_turns_keep_selected_variant(paths, tmp_path, monkeypatch):
+    from ponki_worker.providers.opencode import OpenCodeProvider
+
+    model = "opencode-go/deepseek-v4.1-flash"
+    provider = OpenCodeProvider(paths, model=model)
+    provider.adapter.save_settings(
+        opencode.OpenCodeSettings(model=model, variant="max", allowed_hosts={"opencode.ai"})
+    )
+    provider.adapter.auth_file.parent.mkdir(parents=True)
+    provider.adapter.auth_file.write_text('{"opencode-go":{"type":"api","key":"test-key"}}')
+    executable = tmp_path / "opencode"
+    executable.write_text(
+        """#!/usr/bin/python3
+import sys, json
+if sys.argv[1] == "--version":
+    print("opencode v2.4.6")
+elif sys.argv[1] == "auth":
+    assert json.load(sys.stdin)[0]["value"]["key"] == "test-key"
+else:
+    assert sys.argv[sys.argv.index("--model")+1] == "opencode-go/deepseek-v4.1-flash#max"
+    assert "--standalone" in sys.argv and "--auto" not in sys.argv
+    if sys.stdin.read() == "second":
+        assert sys.argv[sys.argv.index("--session")+1] == "ses_example"
+    print(json.dumps({"type":"text","sessionID":"ses_example","part":{"text":"answer"}}))
+    print(json.dumps({"type":"step_finish","part":{"reason":"stop"}}))
+"""
+    )
+    executable.chmod(0o700)
+    monkeypatch.setattr(provider.adapter, "binary", lambda: executable)
+    try:
+        for prompt in ("first", "second"):
+            result = await provider._turn(prompt, [], cumulative=True, timeout_seconds=5)
+            assert result.summary == "answer"
+    finally:
+        await provider.close()

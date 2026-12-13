@@ -3,11 +3,12 @@
  * Never invent fields that the API does not return.
  */
 
-export type Capability = "echo" | "agent_codex" | "agent_opencode" | "quiz_moodle";
+export type Capability = "echo" | "agent_codex" | "agent_antigravity" | "agent_opencode" | "quiz_moodle";
 
 export type JobType =
   | "echo"
   | "agent_codex"
+  | "agent_antigravity"
   | "agent_opencode"
   | "quiz.moodle"
   | "quiz.moodle.sync_grades";

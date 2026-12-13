@@ -179,6 +179,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                 className="mt-1 w-full border border-line bg-sunken/70 px-3 py-2 text-sm text-fg"
               >
                 <option value="echo">Echo (prueba sin IA)</option>
+                <option value="agent_antigravity">Agente Antigravity</option>
                 <option value="agent_opencode">Agente OpenCode</option>
                 <option value="agent_codex">Agente Codex</option>
               </select>

@@ -161,10 +161,15 @@ class AgentRunner:
         output = self._adapter.parse(result.stdout)
         if result.timed_out or result.exit_code != 0 or output is None:
             log = self._paths.logs / f"local-{uuid4()}.log"
-            write_log(log, result)
+            self._write_log(log, result)
             reason = "timed out" if result.timed_out else "gave no usable result"
             raise HandlerFailedError("agent_failed", f"{self._adapter.name} {reason}; see {log}")
         return replace(output, summary=clean_text(output.summary, secrets))
+
+    def _write_log(self, path: Path, result: SandboxResult) -> None:
+        if self._adapter.name == "antigravity":
+            result = replace(result, stdout=b"", stderr=b"")
+        write_log(path, result)
 
     async def _run(self, payload: AgentRunPayload, ctx: JobContext) -> AgentRunResult:
         job = str(ctx.job_id)
@@ -180,7 +185,7 @@ class AgentRunner:
         try:
             with tempfile.TemporaryDirectory(prefix=SESSION_PREFIX, dir=paths.runs) as tmp:
                 result, secrets = await self._execute(payload, workspace, Path(tmp))
-            write_log(paths.logs / f"{job}.log", result)
+            self._write_log(paths.logs / f"{job}.log", result)
             output = self._adapter.parse(result.stdout)
             if result.timed_out:
                 raise HandlerFailedError("agent_timeout", "the agent exceeded its time limit")
@@ -226,7 +231,8 @@ class AgentRunner:
     ) -> tuple[SandboxResult, set[str]]:
         stored = self._adapter.auth_file
         working = state / stored.name
-        before = read_auth(stored)
+        opaque = self._adapter.name == "antigravity"
+        before = read_auth(stored, opaque=opaque)
         if before is None:
             raise HandlerFailedError("agent_session_missing", "the agent session is not usable")
         write_private(working, before)
@@ -244,7 +250,7 @@ class AgentRunner:
             ) from None
         finally:
             # The CLI may have refreshed its tokens, even if the run was cancelled.
-            after = read_auth(working)
+            after = read_auth(working, opaque=opaque)
             if after is not None and after != before:
                 write_private(stored, after)
                 secrets |= secret_values(after)
@@ -308,13 +314,13 @@ async def session_lock(auth_file: Path) -> AsyncIterator[None]:
         os.close(fd)  # releases the lock
 
 
-def read_auth(path: Path) -> bytes | None:
-    """A regular, reasonably sized JSON object; anything else is treated as absent."""
+def read_auth(path: Path, *, opaque: bool = False) -> bytes | None:
+    """A bounded JSON object or opaque CLI credential; anything else is treated as absent."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as fh:
             data = fh.read(MAX_AUTH_BYTES + 1)
-        valid = len(data) <= MAX_AUTH_BYTES and isinstance(json.loads(data), dict)
+        valid = 0 < len(data) <= MAX_AUTH_BYTES and (opaque or isinstance(json.loads(data), dict))
     except (OSError, ValueError):
         return None
     return data if valid else None
@@ -346,7 +352,10 @@ def secret_values(data: bytes) -> set[str]:
         elif isinstance(value, str) and len(value) >= MIN_SECRET_LENGTH:
             found.add(value)
 
-    walk(json.loads(data))
+    try:
+        walk(json.loads(data))
+    except ValueError:
+        walk(data.decode("utf-8", errors="ignore").strip())
     return found
 
 

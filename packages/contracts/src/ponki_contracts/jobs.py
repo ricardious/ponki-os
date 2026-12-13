@@ -30,6 +30,7 @@ class Capability(StrEnum):
 
     ECHO = "echo"
     AGENT_CODEX = "agent_codex"
+    AGENT_ANTIGRAVITY = "agent_antigravity"
     AGENT_OPENCODE = "agent_opencode"
     QUIZ_MOODLE = "quiz_moodle"
 
@@ -37,6 +38,7 @@ class Capability(StrEnum):
 class JobType(StrEnum):
     ECHO = "echo"
     AGENT_CODEX = "agent_codex"
+    AGENT_ANTIGRAVITY = "agent_antigravity"
     AGENT_OPENCODE = "agent_opencode"
     QUIZ_MOODLE = "quiz.moodle"
     QUIZ_SYNC_GRADES = "quiz.moodle.sync_grades"
@@ -131,6 +133,12 @@ JOB_HANDLERS: dict[JobType, JobHandlerSpec] = {
         payload_model=AgentRunPayload,
         result_model=AgentRunResult,
         required_capabilities=frozenset({Capability.AGENT_CODEX}),
+        retryable=False,
+    ),
+    JobType.AGENT_ANTIGRAVITY: JobHandlerSpec(
+        payload_model=AgentRunPayload,
+        result_model=AgentRunResult,
+        required_capabilities=frozenset({Capability.AGENT_ANTIGRAVITY}),
         retryable=False,
     ),
     JobType.AGENT_OPENCODE: JobHandlerSpec(

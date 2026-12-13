@@ -1,8 +1,19 @@
 # PonkiOS Dashboard
 
-Interfaz web de PonkiOS en dark mode (React 19, TypeScript estricto, Vite, Tailwind CSS v4 y TanStack Query v5). Ver [ADR-0025](../../docs/decisions/0025-hybrid-dashboard.md).
+El [panel web](https://ponki-dashboard.pages.dev) consulta dos fuentes. Puedes comprobar cuál falla según la sección que quieras abrir.
+
+| Sección | Conexión | Acceso |
+|---|---|---|
+| Trabajos, aprobaciones y workers | API de PonkiOS | Token de administrador |
+| Cursos, tareas, calendario y apuntes | Puente en `127.0.0.1:8766` | Token local en **Ajustes** |
+
+Si ves los trabajos pero faltan los cursos, abre el panel en la misma PC que ejecuta el puente y sigue la [guía de diagnóstico](../../docs/OPERATIONS.md#3-recuperación-ante-fallos).
+
+La interfaz usa React 19, TypeScript, Vite, Tailwind CSS v4 y TanStack Query v5. La [decisión de arquitectura](../../docs/decisions/0025-hybrid-dashboard.md) explica la separación de datos.
 
 ## Desarrollo local
+
+Inicia primero la [API local](../../docs/DEVELOPMENT.md) y usa credenciales de desarrollo. Si cambias `PONKI_DEV_API_URL` para apuntar a producción, las acciones del panel afectarán a trabajos reales.
 
 ```bash
 # Terminal 1: puente local de solo lectura en 127.0.0.1:8766 (para Cursos, Tareas, Calendario, Conocimiento e Integraciones)
@@ -12,7 +23,7 @@ uv run ponki dashboard serve
 # Terminal 2: dashboard web
 cd apps/dashboard
 npm ci
-PONKI_DEV_API_URL=https://ponki-api.vercel.app npm run dev
+npm run dev
 ```
 
 Abre `http://127.0.0.1:5173`, deja `/api-proxy` como URL de la API e introduce tu token de administrador (`pka_…`). Para las secciones académicas locales, pega el token de `ponki dashboard token` en **Ajustes** o directamente al abrir Cursos/Tareas/Conocimiento. Ambos tokens se guardan solo en `sessionStorage` de la pestaña activa.

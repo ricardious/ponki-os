@@ -1,6 +1,8 @@
 # PonkiOS — Worker local (`ponki`)
 
-Worker y CLI de la Fase 1. Se comunica **solo** con la API de PonkiOS por HTTP(S) usando los contratos de `ponki_contracts`; nunca se conecta a PostgreSQL.
+El worker recoge trabajos de la API y los ejecuta en tu PC. La herramienta `ponki` permite registrar el equipo, consultar trabajos y administrar integraciones. El worker se comunica con la API por HTTP(S) y nunca se conecta a PostgreSQL.
+
+Para configurar Moodle, Telegram o los servicios automáticos, sigue la [guía de instalación](../../docs/SETUP.md). Para explorar los comandos disponibles, ejecuta `uv run ponki --help` desde la raíz del repositorio.
 
 ## Uso
 

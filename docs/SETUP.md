@@ -1,24 +1,35 @@
 # Instalar PonkiOS en una PC
 
-Guía para poner en marcha la parte local de PonkiOS (worker, bot, alertas, puente web y clases) en Linux (Fedora, Ubuntu/Debian, Arch, openSUSE) o macOS. La API y la base de datos ya están en la nube (Vercel y Neon) y no se reinstalan.
+[Inicio](../README.md) · [Actualizar una PC](#actualizar) · [Diagnóstico y recuperación](OPERATIONS.md)
 
-## Instalación rápida en 1 comando (recomendado)
+Esta guía conecta tu PC a una API de PonkiOS ya instalada. Necesitas Git y, al registrar la máquina, un token de administrador de esa instancia. Para ejecutar tu propia API en local, consulta [Desarrollo](DEVELOPMENT.md).
+
+## Instalación guiada
+
+El instalador admite Linux y macOS. Los ejemplos manuales usan Fedora. Los servicios automáticos de esta guía requieren `systemd --user` y el aislamiento de agentes con `bwrap` y `pasta` requiere Linux.
 
 ```bash
 git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
 cd ~/ponki-os
-./install.sh                # instalación guiada paso a paso
+./install.sh --check
 ```
 
-El instalador detecta automáticamente tu sistema y gestor de paquetes (`dnf`, `apt-get`, `pacman`, `zypper` o `brew`), instala paquetes faltantes + `uv`, corre `uv sync --locked --all-packages` (con opción de Playwright/Chromium), te permite usar tu propia `--api-url`, te guía para registrar el worker, UEDi/Moodle, Telegram y Obsidian, e instala/activa los servicios `systemd --user` y modo 24/7 cuando el entorno tiene `systemd`.
+Revisa el resultado y elige **una** de estas opciones.
 
-- Comprobar requisitos sin cambiar nada: `./install.sh --check`
-- Actualizar una PC ya instalada en 1 comando: `./install.sh --update`
-- Usar otra instancia de API: `./install.sh --api-url https://tu-api.vercel.app`
+| Si quieres conectar… | Ejecuta |
+|---|---|
+| La instancia del proyecto | `./install.sh` |
+| Otra instancia | `./install.sh --api-url https://tu-api.vercel.app` con la URL de tu API |
 
-Si prefieres hacerlo manualmente paso a paso, sigue las secciones de abajo.
+El asistente detecta el gestor de paquetes, instala dependencias y te guía para registrar la PC y conectar UEDi, Telegram y Obsidian. En equipos con systemd también ofrece activar los servicios.
 
-## 1. Programas
+Al terminar, ejecuta `uv run ponki status` para comprobar la conexión y `uv run ponki doctor` para revisar permisos y herramientas. Si algo falla, consulta [recuperación ante fallos](OPERATIONS.md#3-recuperación-ante-fallos).
+
+## Instalación manual
+
+Si ya usaste el asistente, puedes saltar a las opciones de [clases en vivo](#7-clases-en-vivo-opcional) o consultar los pasos individuales para completar un acceso pendiente.
+
+### 1. Programas
 
 ```bash
 sudo dnf install git ffmpeg rclone poppler-utils bubblewrap passt
@@ -34,7 +45,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh   # uv
 | `bwrap`, `pasta` | Aislar a los agentes de IA (ADR-0009) |
 | `opencode` | El agente de IA (ver paso 5) |
 
-## 2. Código
+### 2. Código
 
 ```bash
 git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
@@ -45,7 +56,7 @@ uv run ponki status
 
 `ponki status` debe decir que la API responde.
 
-## 3. Registrar la PC como worker
+### 3. Registrar la PC como worker
 
 Hace falta el token de administrador una sola vez:
 
@@ -56,7 +67,7 @@ uv run ponki worker register --name otra-pc   # pide el token admin (pka_…)
 
 El token del worker queda en `~/.config/ponki/worker.json` (0600). Cada PC tiene su propio worker; no copies ese archivo de otra PC.
 
-## 4. Accesos
+### 4. Accesos
 
 Cada acceso se crea de nuevo en la PC. Ninguno pide tu contraseña a PonkiOS.
 
@@ -68,7 +79,7 @@ Cada acceso se crea de nuevo en la PC. Ninguno pide tu contraseña a PonkiOS.
 | Aprobaciones por Telegram (opcional) | Copia el token admin a `admin.token` con `chmod 600` | `~/.config/ponki/admin.token` |
 | Obsidian | `uv run ponki notes configure --vault RUTA_DE_TU_BOVEDA` | — |
 
-## 5. Agente de IA
+### 5. Agente de IA
 
 Instala OpenCode (<https://opencode.ai>) y luego:
 
@@ -80,7 +91,7 @@ uv run ponki agent status                  # debe decir que puede ejecutarse
 
 El modelo y el host son los de la PC actual; cámbialos si usas otro proveedor (`opencode models`).
 
-## 6. Servicios automáticos y PC de escritorio Fedora 24/7
+### 6. Servicios automáticos y PC de escritorio Fedora 24/7
 
 ```bash
 infrastructure/scripts/install-user-units.sh          # instala; no activa nada
@@ -187,24 +198,22 @@ uv run ponki academic autosubmit disable                                  # apag
 
 ## Actualizar
 
-Forma rápida en 1 comando:
+Desde la raíz del repositorio, comprueba primero que no haya una sincronización en curso. En Linux con systemd, espera a que `systemctl --user is-active ponki-academic-sync.service` indique `inactive`.
 
 ```bash
 ./install.sh --update
 ```
 
-O manualmente:
+Si prefieres actualizar manualmente en Linux, detén los servicios antes de cambiar el código. Si usas Playwright, añade `--extra browser` al comando `uv sync`.
 
 ```bash
-systemctl --user stop ponki-telegram-bot ponki-worker ponki-dashboard-bridge 2>/dev/null || true
+systemctl --user stop ponki-telegram-bot ponki-worker ponki-dashboard-bridge
 git pull --ff-only && uv sync --locked --all-packages
 infrastructure/scripts/install-user-units.sh
 systemctl --user start ponki-worker ponki-telegram-bot ponki-dashboard-bridge
 ```
 
-*(Si usas Playwright para cuestionarios, añade `--extra browser` al comando `uv sync`.)*
-
-Antes de actualizar, comprueba que no haya una sincronización en curso: `systemctl --user is-active ponki-academic-sync.service` tiene que decir `inactive`.
+Después de actualizar, ejecuta `uv run ponki doctor` y comprueba que los servicios que utilizas estén activos.
 
 ## Copia de seguridad y diagnóstico
 

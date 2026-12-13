@@ -1,7 +1,8 @@
 # PonkiOS — Contratos (API v1)
 
-**Estado:** contratos `0.2.0` (Fase 2, ADR-0010); requieren la migración `0002` aplicada **antes** de desplegar la API. Cualquier cambio se solicita al coordinador y se versiona.
-**Fuente de verdad ejecutable:** `packages/contracts/src/ponki_contracts/`. Este documento la resume; si difieren, manda el código y se corrige el documento.
+Esta guía resume el registro de workers, la cola de trabajos y las aprobaciones. Para consultar todas las rutas, incluidas las de cuestionarios, revisa el [catálogo de rutas](../packages/contracts/src/ponki_contracts/routes.py) y los [modelos compartidos](../packages/contracts/src/ponki_contracts/).
+
+Si integras un cliente, empieza por la [tabla de rutas](#2-rutas-ponki_contractsroutesroutes). Si cambias el esquema, comprueba las [migraciones de PostgreSQL](DATABASE.md) antes de desplegar. Los cambios de contrato se coordinan y versionan.
 
 ## 1. Convenciones
 

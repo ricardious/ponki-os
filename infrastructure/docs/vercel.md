@@ -2,15 +2,16 @@
 
 Ejecutada el 2026-12-02 ([evidencia 0003](../../docs/evidence/0003-vercel-validation.md)).
 
-Decisión: [ADR-0008](../../docs/decisions/0008-vercel-hosting-and-eco-polling.md). **Cada despliegue requiere autorización del propietario.**
+Decisión: [ADR-0008](../../docs/decisions/0008-vercel-hosting-and-eco-polling.md). El despliegue a producción se ejecuta automáticamente en cada push a `main` que toque `apps/api/`, `packages/contracts/`, `pyproject.toml` o `uv.lock` mediante [`.github/workflows/api-deploy.yml`](../../.github/workflows/api-deploy.yml) (requiere secretos `VERCEL_TOKEN`, `VERCEL_ORG_ID` y `VERCEL_PROJECT_ID` en GitHub Secrets; las ramas preview siguen desactivadas en `vercel.json`).
 
 ## Configuración en el repositorio
 
 | Archivo | Propósito |
 |---|---|
 | `apps/api/src/index.py` | Entrypoint: `app = create_vercel_app()` |
-| `apps/api/vercel.json` | Región `iad1`, 30 s máximo, sin despliegues desde Git, exclusiones del paquete |
+| `apps/api/vercel.json` | Región `iad1`, 30 s máximo, previews Git desactivados, exclusiones del paquete |
 | `.vercelignore` | Evita subir `pylock.toml` (pensado para Pyodide), entornos, secretos y código ajeno a la API |
+| `.github/workflows/api-deploy.yml` | Despliegue automático a producción en push a `main` y despacho manual (`workflow_dispatch`) |
 
 ## Pasos
 

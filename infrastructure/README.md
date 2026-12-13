@@ -1,6 +1,8 @@
 # PonkiOS — Infraestructura
 
-Workstream 04 de la Fase 1. Desarrollo, pruebas y **futuro** despliegue de la API en Cloudflare Python Workers + Hyperdrive + Neon PostgreSQL. Nada de lo descrito aquí crea recursos cloud ni despliega por sí solo; esas acciones requieren autorización del propietario.
+La API de producción corre en [Vercel Functions](docs/vercel.md) y usa [PostgreSQL en Neon](docs/neon.md). La configuración de Cloudflare Workers con Hyperdrive se conserva como alternativa histórica ([ADR-0008](../docs/decisions/0008-vercel-hosting-and-eco-polling.md)).
+
+Para trabajar en tu equipo, empieza por [Desarrollo local](../docs/DEVELOPMENT.md). Para cambiar el esquema, consulta la [guía de migraciones](docs/migrations.md).
 
 ## Contenido
 

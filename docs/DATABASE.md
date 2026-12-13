@@ -1,11 +1,13 @@
-# PonkiOS — Database Specification
+# PostgreSQL en PonkiOS
 
-**Estado:** migraciones `0001` y `0002` aplicadas en Neon (`0002` el 2026-12-02). Primitivas de cola validadas con PostgreSQL 18 real ([evidencia 0001](evidence/0001-runtime-feasibility.md)). Interfaces de repositorio en `apps/api/src/ponki_api/repositories/interfaces.py`; contratos en [CONTRACTS.md](CONTRACTS.md).
+[Contratos de la API](CONTRACTS.md) · [Repositorios SQL](../apps/api/src/ponki_api/repositories/interfaces.py) · [Migraciones](../infrastructure/docs/migrations.md)
+
+La [última verificación en Neon](PROGRESS.md#producción-y-cicd) registra PostgreSQL 18 con las migraciones `0001` a `0005` aplicadas. Para entender cómo dos workers evitan reservar el mismo trabajo, consulta la [cola transaccional](#cola-transaccional).
 
 ## Motor y acceso
 
-- PostgreSQL como único motor de persistencia de aplicación. Neon es el proveedor cloud preferido, sujeto a validación de cuotas y conectividad.
-- Cloudflare Python Workers se conecta mediante Hyperdrive con caché SQL deshabilitada. Usar `asyncpg` y repositorios SQL parametrizados. No usar SQLAlchemy asíncrono en el runtime cloud.
+- En producción, la API en Vercel abre una conexión directa a Neon por petición con `asyncpg` ([ADR-0008](decisions/0008-vercel-hosting-and-eco-polling.md)).
+- La configuración alternativa para Cloudflare Workers usa Hyperdrive con la caché SQL desactivada. Ambos entornos usan repositorios SQL parametrizados.
 - Migraciones Alembic desde CPython convencional, con driver compatible y URL directa de migraciones; no ejecutarlas desde un Worker ni iniciar migraciones al recibir una petición.
 - Desarrollo: PostgreSQL aislado de desarrollo o contenedor opcional; CI y pruebas de concurrencia con PostgreSQL real. Los mocks solo sirven para pruebas unitarias.
 - Mantener TLS para conexión directa y el tramo Hyperdrive-origen según documentación. Usar el binding y su configuración documentada dentro de Workers; no extrapolar la configuración TLS del socket interno a conexiones directas.

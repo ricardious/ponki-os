@@ -384,6 +384,14 @@ def test_antigravity_session_and_permissions(paths, tmp_path, monkeypatch):
     assert "GEMINI_API_KEY" not in env
     (paths.session("antigravity") / "model").write_text("test-model")
     spec = agent.spec(payload(), workspace=tmp_path, state=tmp_path)
+    assert spec.allowed_hosts == {
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "aicode.googleapis.com",
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+        "antigravity.googleapis.com",
+    }
     assert not spec.workspace_writable
     assert "private prompt" not in str(spec.argv)
     assert json.loads(spec.stdin)["message"]["content"] == "private prompt"

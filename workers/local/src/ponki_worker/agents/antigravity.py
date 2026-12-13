@@ -143,6 +143,8 @@ class AntigravityAdapter:
             allowed_hosts=frozenset(
                 {
                     "oauth2.googleapis.com",
+                    "www.googleapis.com",
+                    "aicode.googleapis.com",
                     "cloudcode-pa.googleapis.com",
                     "daily-cloudcode-pa.googleapis.com",
                     "antigravity.googleapis.com",

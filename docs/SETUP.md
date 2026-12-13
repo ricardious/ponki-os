@@ -121,6 +121,14 @@ uv run ponki agent status
 
 Si ves `antigravity: ready`, conserva la sesión. Si falta o caducó, vuelve a ejecutar `./install.sh --agy`. No renombres los archivos de sesión ni compartas códigos de autorización.
 
+El estado `ready` indica que PonkiOS detectó la sesión local. Para comprobar la conexión con el modelo, envía «Responde solo OK» al bot. Esta prueba consume cuota de tu cuenta. Si falla, revisa el registro en la PC que ejecuta el bot.
+
+```bash
+journalctl --user -u ponki-telegram-bot.service --since "5 min ago" --no-pager -o cat | grep -A 2 -E 'proxy\.|agent failed|isolation'
+```
+
+Desde v1.1.3, el proxy de Antigravity permite conexiones por el puerto 443 a `aicode.googleapis.com` y `www.googleapis.com`. Si ves `proxy.denied` para esos destinos, actualiza con `./install.sh --update` y repite la prueba. Un aviso aislado para `play.googleapis.com` puede aparecer porque ese destino sigue bloqueado. Si necesitas ayuda, comparte solo los dominios y el tipo de error.
+
 Tras el inicio de sesión correcto, Antigravity queda como principal para el bot, notas, fechas y clases en vivo. Los servicios ya abiertos leen la preferencia al reiniciar. Si la sesión caduca, vuelve a iniciar sesión. No se reenvían datos a otro proveedor automáticamente. Las entregas preautorizadas y los cuestionarios conservan su propia configuración.
 
 ```bash

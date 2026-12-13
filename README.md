@@ -61,12 +61,12 @@ Cuando la PC está apagada, los trabajos encolados permanecen en Neon hasta que 
 - [Decisiones arquitectónicas (ADRs)](docs/decisions/README.md)
 - [Política de seguridad](SECURITY.md) y [Instrucciones para agentes](AGENTS.md)
 
-## Instalación rápida (PC Linux / Fedora)
+## Instalación rápida (Linux / macOS)
 
 ```bash
 git clone https://github.com/ricardious/ponki-os.git ~/ponki-os
 cd ~/ponki-os
-./install.sh                  # instalador guiado (paquetes, uv sync, accesos y systemd 24/7)
+./install.sh                  # detecta dnf/apt/pacman/zypper/brew, uv sync, accesos y systemd
 ./install.sh --update         # actualización segura en 1 comando
 ```
 

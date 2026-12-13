@@ -1,32 +1,42 @@
 #!/usr/bin/env bash
-# Interactive installer and updater for PonkiOS on Linux (designed for Fedora).
+# Cross-platform interactive installer and updater for PonkiOS
+# Supports Linux (Fedora/dnf, Debian/Ubuntu/apt, Arch/pacman, openSUSE/zypper) and macOS (brew).
 #
 # Usage:
 #   ./install.sh                # Guided interactive setup (skips already configured steps)
-#   ./install.sh --update       # Safe one-command update for an already installed PC
-#   ./install.sh --check        # Read-only check of tools, venv, config and systemd units
+#   ./install.sh --update       # Safe one-command update for an already installed machine
+#   ./install.sh --check        # Read-only check of tools, venv, config and services
 #   ./install.sh --with-browser # Also install Playwright + Chromium for browser quizzes
-#   ./install.sh --api-url URL  # Custom HTTPS API URL (default: https://ponki-api.vercel.app)
+#   ./install.sh --api-url URL  # Custom HTTPS API URL (default: $PONKI_API_URL or ponki-api)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ponki"
-API_URL="${PONKI_API_URL:-https://ponki-api.vercel.app}"
+DEFAULT_API_URL="https://ponki-api.vercel.app"
+API_URL="${PONKI_API_URL:-$DEFAULT_API_URL}"
+API_URL_EXPLICIT=0
+if [[ -n "${PONKI_API_URL:-}" ]]; then
+  API_URL_EXPLICIT=1
+fi
 
 MODE="install"
 WITH_BROWSER=0
 
 usage() {
   cat <<'EOF'
-PonkiOS — Instalador y actualizador para PC Linux (Fedora)
+PonkiOS — Instalador y actualizador multiplataforma (Linux y macOS)
 
 Uso:
   ./install.sh                  Instalación guiada paso a paso
   ./install.sh --update         Actualización segura (detiene servicios, pull, uv sync, reinicia)
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
   ./install.sh --with-browser   Incluye extra de Playwright + Chromium para cuestionarios
-  ./install.sh --api-url URL    URL HTTPS de la API (por defecto: https://ponki-api.vercel.app)
+  ./install.sh --api-url URL    URL HTTPS de tu API PonkiOS (por defecto: https://ponki-api.vercel.app)
   ./install.sh -h, --help       Muestra esta ayuda
+
+Gestores de paquetes soportados automáticamente:
+  dnf (Fedora/RHEL), apt-get (Ubuntu/Debian), pacman (Arch/Manjaro),
+  zypper (openSUSE) y brew (macOS).
 EOF
 }
 
@@ -50,6 +60,7 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       API_URL="$2"
+      API_URL_EXPLICIT=1
       shift 2
       ;;
     -h|--help)
@@ -94,34 +105,125 @@ has_cmd() {
   command -v "$1" >/dev/null 2>&1
 }
 
+detect_os() {
+  case "$(uname -s)" in
+    Linux)  echo "linux" ;;
+    Darwin) echo "macos" ;;
+    *)      echo "other" ;;
+  esac
+}
+
+detect_pkg_manager() {
+  if [[ -n "${PONKI_PKG_MANAGER:-}" ]]; then
+    echo "$PONKI_PKG_MANAGER"
+    return
+  fi
+  for mgr in dnf apt-get pacman zypper brew; do
+    if has_cmd "$mgr"; then
+      echo "$mgr"
+      return
+    fi
+  done
+  echo "none"
+}
+
+has_systemd_user() {
+  has_cmd systemctl && systemctl --user list-units >/dev/null 2>&1
+}
+
 ensure_uv_on_path() {
   if ! has_cmd uv && [[ -x "$HOME/.local/bin/uv" ]]; then
     export PATH="$HOME/.local/bin:$PATH"
   fi
+  if ! has_cmd uv && [[ -x "$HOME/.cargo/bin/uv" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+}
+
+pkg_name_for() {
+  local bin="$1"
+  local mgr="$2"
+  case "$bin:$mgr" in
+    git:*)               echo "git" ;;
+    ffmpeg:*)            echo "ffmpeg" ;;
+    rclone:*)            echo "rclone" ;;
+    pdftotext:dnf)       echo "poppler-utils" ;;
+    pdftotext:apt-get)   echo "poppler-utils" ;;
+    pdftotext:pacman)    echo "poppler" ;;
+    pdftotext:zypper)    echo "poppler-tools" ;;
+    pdftotext:brew)      echo "poppler" ;;
+    bwrap:*)             echo "bubblewrap" ;;
+    pasta:*)             echo "passt" ;;
+    *)                   echo "$bin" ;;
+  esac
+}
+
+install_system_packages() {
+  local mgr="$1"
+  shift
+  local pkgs=("$@")
+  [[ ${#pkgs[@]} -eq 0 ]] && return 0
+
+  case "$mgr" in
+    dnf)
+      sudo dnf install -y "${pkgs[@]}"
+      ;;
+    apt-get)
+      sudo apt-get update
+      # Older Ubuntu/Debian releases may not carry `passt`; install core packages first.
+      local core=()
+      local opt=()
+      for p in "${pkgs[@]}"; do
+        if [[ "$p" == "passt" ]]; then opt+=("$p"); else core+=("$p"); fi
+      done
+      if [[ ${#core[@]} -gt 0 ]]; then
+        sudo apt-get install -y "${core[@]}"
+      fi
+      if [[ ${#opt[@]} -gt 0 ]]; then
+        sudo apt-get install -y "${opt[@]}" || warn "paquete opcional '${opt[*]}' no disponible en esta versión de apt"
+      fi
+      ;;
+    pacman)
+      sudo pacman -S --needed --noconfirm "${pkgs[@]}"
+      ;;
+    zypper)
+      sudo zypper --non-interactive install "${pkgs[@]}"
+      ;;
+    brew)
+      brew install "${pkgs[@]}"
+      ;;
+    *)
+      warn "Gestor de paquetes no detectado; instala manualmente: ${pkgs[*]}"
+      ;;
+  esac
 }
 
 check_tools() {
+  local os_name="$1"
+  local mgr="$2"
+  local bins=(git ffmpeg rclone pdftotext)
+  if [[ "$os_name" == "linux" ]]; then
+    bins+=(bwrap pasta)
+  fi
+
   local missing_cmds=()
-  local missing_dnf=()
-  local pairs=(
-    "git:git"
-    "ffmpeg:ffmpeg"
-    "rclone:rclone"
-    "pdftotext:poppler-utils"
-    "bwrap:bubblewrap"
-    "pasta:passt"
-  )
-  for pair in "${pairs[@]}"; do
-    local bin="${pair%%:*}"
-    local pkg="${pair##*:}"
+  local missing_pkgs=()
+  for bin in "${bins[@]}"; do
+    local pkg
+    pkg="$(pkg_name_for "$bin" "$mgr")"
     if has_cmd "$bin"; then
       ok "$bin disponible"
     else
       warn "falta $bin (paquete: $pkg)"
       missing_cmds+=("$bin")
-      missing_dnf+=("$pkg")
+      missing_pkgs+=("$pkg")
     fi
   done
+
+  if [[ "$os_name" == "macos" ]]; then
+    warn "macOS detectado: el sandbox bwrap/pasta solo existe en Linux"
+  fi
+
   ensure_uv_on_path
   if has_cmd uv; then
     ok "uv disponible ($(uv --version))"
@@ -130,17 +232,21 @@ check_tools() {
     missing_cmds+=("uv")
   fi
 
-  MISSING_DNF=("${missing_dnf[@]}")
+  MISSING_PKGS=("${missing_pkgs[@]}")
   MISSING_CMDS=("${missing_cmds[@]}")
 }
 
 run_check() {
+  local os_name mgr
+  os_name="$(detect_os)"
+  mgr="$(detect_pkg_manager)"
   step "PonkiOS — Comprobación de entorno (solo lectura)"
+  printf 'Sistema:    %s (gestor: %s)\n' "$os_name" "$mgr"
   printf 'Directorio: %s\n' "$REPO_ROOT"
   printf 'Config dir: %s\n' "$CONFIG_DIR"
   printf 'API URL:    %s\n' "$API_URL"
 
-  check_tools
+  check_tools "$os_name" "$mgr"
 
   step "Estado local"
   if [[ -x "$REPO_ROOT/.venv/bin/ponki" ]]; then
@@ -162,7 +268,7 @@ run_check() {
       warn "$label: sin configurar"
     fi
   done
-  if has_cmd systemctl && systemctl --user list-units >/dev/null 2>&1; then
+  if has_systemd_user; then
     step "Servicios systemd de usuario"
     systemctl --user list-units 'ponki-*' --all --no-pager || true
   fi
@@ -177,14 +283,19 @@ run_update() {
     exit 1
   fi
 
-  if has_cmd systemctl && systemctl --user is-active --quiet ponki-academic-sync.service 2>/dev/null; then
+  local use_systemd=0
+  if has_systemd_user; then
+    use_systemd=1
+  fi
+
+  if [[ "$use_systemd" -eq 1 ]] && systemctl --user is-active --quiet ponki-academic-sync.service 2>/dev/null; then
     err "ponki-academic-sync.service está en ejecución. Espera a que termine y reintenta."
     exit 1
   fi
 
   local services=(ponki-telegram-bot.service ponki-worker.service ponki-dashboard-bridge.service)
   local was_active=()
-  if has_cmd systemctl; then
+  if [[ "$use_systemd" -eq 1 ]]; then
     for svc in "${services[@]}"; do
       if systemctl --user is-active --quiet "$svc" 2>/dev/null; then
         was_active+=("$svc")
@@ -207,10 +318,9 @@ run_update() {
     uv sync --locked --all-packages
   fi
 
-  step "Actualizando unidades systemd de usuario"
-  "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
-
-  if has_cmd systemctl; then
+  if [[ "$use_systemd" -eq 1 ]]; then
+    step "Actualizando unidades systemd de usuario"
+    "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
     systemctl --user reset-failed \
       ponki-worker.service ponki-telegram-bot.service ponki-dashboard-bridge.service \
       ponki-academic-sync.service ponki-academic-alerts.service 2>/dev/null || true
@@ -256,19 +366,33 @@ configure_telegram_interactive() {
 }
 
 run_install() {
-  step "PonkiOS — Instalador guiado para PC Linux (Fedora)"
+  local os_name mgr
+  os_name="$(detect_os)"
+  mgr="$(detect_pkg_manager)"
+  step "PonkiOS — Instalador guiado ($os_name / gestor: $mgr)"
   cd "$REPO_ROOT"
+
+  if [[ "$API_URL_EXPLICIT" -eq 0 ]]; then
+    local custom_url=""
+    read -r -p "URL HTTPS de tu API PonkiOS [$API_URL]: " custom_url || true
+    if [[ -n "$custom_url" ]]; then
+      case "$custom_url" in
+        https://*) API_URL="$custom_url" ;;
+        *) err "La URL de la API debe empezar con https://"; exit 1 ;;
+      esac
+    fi
+  fi
 
   # 1. Herramientas del sistema
   step "1/6 Comprobando herramientas del sistema"
-  check_tools
-  if [[ ${#MISSING_DNF[@]} -gt 0 ]]; then
-    if has_cmd dnf; then
-      if ask_yes "¿Instalar paquetes faltantes con sudo dnf install (${MISSING_DNF[*]})?" "S"; then
-        sudo dnf install -y "${MISSING_DNF[@]}"
+  check_tools "$os_name" "$mgr"
+  if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then
+    if [[ "$mgr" != "none" ]]; then
+      if ask_yes "¿Instalar paquetes faltantes usando $mgr (${MISSING_PKGS[*]})?" "S"; then
+        install_system_packages "$mgr" "${MISSING_PKGS[@]}"
       fi
     else
-      warn "Instala manualmente: ${MISSING_DNF[*]}"
+      warn "Instala manualmente: ${MISSING_PKGS[*]}"
     fi
   fi
 
@@ -310,16 +434,18 @@ run_install() {
   step "4/6 Accesos locales (todo se guarda en $CONFIG_DIR con permisos 0600)"
   if [[ -f "$CONFIG_DIR/worker.json" ]]; then
     ok "Worker ya registrado ($CONFIG_DIR/worker.json)"
-  elif ask_yes "¿Registrar esta PC como worker en PonkiOS ahora? (pide tu token admin)" "S"; then
+  elif ask_yes "¿Registrar esta máquina como worker en PonkiOS ahora? (pide tu token admin)" "S"; then
+    local default_name
+    default_name="$(hostname -s 2>/dev/null || hostname)"
     local wname=""
-    read -r -p "Nombre para esta PC [$(hostname -s)]: " wname || true
-    wname="${wname:-$(hostname -s)}"
+    read -r -p "Nombre para esta máquina [$default_name]: " wname || true
+    wname="${wname:-$default_name}"
     PONKI_API_URL="$API_URL" uv run ponki worker register --name "$wname" --quizzes
   fi
 
   if [[ -f "$CONFIG_DIR/academic/session.json" ]]; then
-    ok "Sesión de UEDi ya configurada"
-  elif ask_yes "¿Conectar tu cuenta de UEDi ahora?" "S"; then
+    ok "Sesión de UEDi/Moodle ya configurada"
+  elif ask_yes "¿Conectar tu cuenta de UEDi/Moodle ahora?" "S"; then
     uv run ponki academic login
   fi
 
@@ -343,38 +469,40 @@ run_install() {
     warn "OpenCode no detectado en PATH (instálalo desde https://opencode.ai y ejecuta: uv run ponki agent login opencode)"
   fi
 
-  # 5. Servicios systemd y modo 24/7 en Fedora
-  step "5/6 Instalando servicios automáticos (systemd --user)"
-  "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
+  # 5. Servicios systemd y modo 24/7 (solo cuando systemd --user está disponible)
+  step "5/6 Servicios automáticos"
+  if has_systemd_user; then
+    "$REPO_ROOT/infrastructure/scripts/install-user-units.sh" "$API_URL"
 
-  if has_cmd systemctl && ask_yes "¿Activar ahora los servicios principales (worker, bot, puente web, sync y alertas)?" "S"; then
-    systemctl --user enable --now \
-      ponki-worker.service \
-      ponki-telegram-bot.service \
-      ponki-dashboard-bridge.service \
-      ponki-academic-sync.timer \
-      ponki-academic-alerts.timer
-    ok "Servicios principales activos"
-  fi
-
-  if ask_yes "¿Activar respaldo automático de tareas y cuestionarios (ADR-0028, cada 5 min)?" "N"; then
-    if ask_yes "¿Incluir también respaldo automático de cuestionarios (--auto-quiz)?" "S"; then
-      uv run ponki academic autosubmit enable --agent opencode --auto-quiz
-    else
-      uv run ponki academic autosubmit enable --agent opencode
+    if ask_yes "¿Activar ahora los servicios principales (worker, bot, puente web, sync y alertas)?" "S"; then
+      systemctl --user enable --now \
+        ponki-worker.service \
+        ponki-telegram-bot.service \
+        ponki-dashboard-bridge.service \
+        ponki-academic-sync.timer \
+        ponki-academic-alerts.timer
+      ok "Servicios principales activos"
     fi
-    if has_cmd systemctl; then
+
+    if ask_yes "¿Activar respaldo automático de tareas y cuestionarios (ADR-0028, cada 5 min)?" "N"; then
+      if ask_yes "¿Incluir también respaldo automático de cuestionarios (--auto-quiz)?" "S"; then
+        uv run ponki academic autosubmit enable --agent opencode --auto-quiz
+      else
+        uv run ponki academic autosubmit enable --agent opencode
+      fi
       systemctl --user enable --now ponki-academic-autosubmit.timer
+      ok "Respaldo automático activado (apágalo con: uv run ponki academic autosubmit disable)"
     fi
-    ok "Respaldo automático activado (puedes apagarlo cuando quieras con: uv run ponki academic autosubmit disable)"
-  fi
 
-  if has_cmd loginctl && ask_yes "¿Activar modo PC 24/7 en Fedora (enable-linger + perfil power-saver)?" "S"; then
-    loginctl enable-linger "$USER"
-    if has_cmd powerprofilesctl; then
-      powerprofilesctl set power-saver || true
+    if has_cmd loginctl && ask_yes "¿Activar modo PC 24/7 (enable-linger + perfil power-saver)?" "S"; then
+      loginctl enable-linger "$USER"
+      if has_cmd powerprofilesctl; then
+        powerprofilesctl set power-saver || true
+      fi
+      ok "Modo 24/7 configurado (desactiva suspensión automática en Energía y activa Restore on AC Power Loss en la BIOS)"
     fi
-    ok "Modo 24/7 configurado (recuerda desactivar suspensión automática en Energía y activar Restore on AC Power Loss en la BIOS)"
+  else
+    warn "systemd --user no disponible en este entorno; puedes ejecutar los procesos manualmente (uv run ponki worker start, uv run ponki bot serve, uv run ponki dashboard serve)."
   fi
 
   # 6. Diagnóstico final

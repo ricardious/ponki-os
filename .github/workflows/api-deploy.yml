@@ -1,0 +1,93 @@
+# Deploys apps/api to Vercel Functions (production project "ponki-api").
+# Runs only when a push to main touches the API, shared contracts, lockfile, or this workflow,
+# or on manual dispatch. Production runtime secrets stay exclusively inside Vercel (never pulled
+# to the runner).
+name: API deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "packages/contracts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".vercelignore"
+      - ".github/workflows/api-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a deploy halfway; queue the next one instead.
+concurrency:
+  group: api-deploy-production
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.10"
+  UV_LOCKED: "1"
+  UV_PYTHON_DOWNLOADS: automatic
+  VERCEL_CLI_VERSION: "68.2.0"
+
+jobs:
+  deploy:
+    name: Test and deploy API to Vercel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check deploy secrets are configured
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          missing=0
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret $name (see infrastructure/docs/vercel.md)."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Sync environment (locked)
+        run: uv sync --locked --all-packages --all-groups
+
+      - name: Contracts and API unit tests
+        run: uv run pytest packages/contracts/tests apps/api/tests/unit -q
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Deploy API to Vercel (production)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: >-
+          npx --yes "vercel@${VERCEL_CLI_VERSION}" deploy
+          --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: Smoke check /health
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            if curl -fsS https://ponki-api.vercel.app/health | grep -q '"ok"'; then
+              echo "API health check OK"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::API /health did not return ok after deploy"
+          exit 1

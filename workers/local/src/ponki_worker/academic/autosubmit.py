@@ -42,7 +42,7 @@ from ponki_worker.academic.submit import (
     submitted_text,
 )
 from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
-from ponki_worker.agents.base import AgentOutput, clean_text
+from ponki_worker.agents.base import AgentOutput, clean_text, session_lock
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.notes.pdf import read_pdf
 from ponki_worker.notes.vault import NoteCourse, NotesStore, line, render_note, safe_name
@@ -150,6 +150,8 @@ class AutoDraftRecord(BaseModel):
     due: AwareDatetime
     fallback_at: AwareDatetime
     status: DraftStatus = "draft_ready"
+    chat_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    statement: str = ""
     baseline_modified: int = 0
     moodle_draft_saved: bool = False
     deliverable_files: list[str] = Field(default_factory=list)
@@ -199,6 +201,10 @@ class AutoDraftStore:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(path, 0o700)
         return path
+
+    def files_for(self, record: AutoDraftRecord) -> Path:
+        root = self.draft_dir(record.assignment_id)
+        return root / record.chat_version if record.chat_version else root
 
     def find_by_code(self, state: AutoDraftState, code_or_id: str) -> AutoDraftRecord | None:
         token = code_or_id.strip().lower()
@@ -507,25 +513,16 @@ async def inspect_live_assignment(
 # ---------------------------------------------------------------- PDF & file formatting
 
 
+RENDERABLE_TYPES = {".txt", ".md", ".pdf", ".py", ".html", ".csv", ".json", ".sql", ".c", ".cpp"}
+
+
 def choose_file_extension(filetypeslist: str, requested_name: str | None = None) -> str | None:
     """Pick a safe file extension accepted by Moodle, or ``None`` if only unverifiable groups."""
-    allowed_requested = {
-        ".txt",
-        ".md",
-        ".pdf",
-        ".py",
-        ".html",
-        ".csv",
-        ".json",
-        ".sql",
-        ".c",
-        ".cpp",
-    }
     if requested_name:
         verdict = _accepts(filetypeslist, requested_name)
         if verdict is True:
             ext = Path(requested_name).suffix.lower()
-            if ext in allowed_requested:
+            if ext in RENDERABLE_TYPES:
                 return ext
     for candidate in ("entrega.pdf", "entrega.md", "entrega.txt", "entrega.html", "entrega.py"):
         if _accepts(filetypeslist, candidate) is True:
@@ -768,7 +765,7 @@ async def _read_intro_attachments(
                 continue
             dest = tmp / f"att_{idx}{ext}"
             try:
-                await client.download(url, dest, expected_size=size or None)
+                await client.download(url, dest, expected_size=size)
                 if ext == ".pdf":
                     doc = read_pdf(dest)
                     extracted = "\n".join(p.text for p in doc.pages)
@@ -929,6 +926,7 @@ async def generate_draft_bundle(
     due = info.due or (now + timedelta(minutes=config.margin_minutes))
     fallback_at = due - timedelta(minutes=config.fallback_minutes)
 
+    manual = trigger_reason == "manual"
     if info.problems:
         status: DraftStatus = "aborted_owner_activity" if info.has_owner_work else "rejected"
         rec = AutoDraftRecord(
@@ -952,7 +950,7 @@ async def generate_draft_bundle(
     target_ext: str | None = None
     if info.takes_files:
         target_ext = choose_file_extension(info.filetypeslist)
-        if target_ext is None:
+        if target_ext is None or (manual and target_ext not in RENDERABLE_TYPES):
             return AutoDraftRecord(
                 assignment_id=assignment_id,
                 course_id=course_id,
@@ -975,9 +973,16 @@ async def generate_draft_bundle(
     attachments = await _read_intro_attachments(client, info.intro_attachments)
     prompt = build_draft_prompt(info, attachments, target_ext)
     output = await run_agent(prompt, config.timeout_seconds)
+    if not output.complete:
+        raise PonkiError("incomplete draft")
     parsed = parse_agent_draft_response(output.summary)
 
     draft_dir = store.draft_dir(assignment_id)
+    version = uuid4().hex if manual else None
+    if version:
+        draft_dir = draft_dir / version
+        draft_dir.mkdir(mode=0o700)
+        write_private(draft_dir / "source.json", parsed.deliverable.model_dump_json())
     deliverable_files: list[str] = []
     local_files: list[LocalFile] = []
     online_text: str | None = None
@@ -987,6 +992,8 @@ async def generate_draft_bundle(
         assert target_ext is not None  # noqa: S101
         ext = choose_file_extension(info.filetypeslist, parsed.deliverable.filename) or target_ext
         fname = _safe_deliverable_name(parsed.deliverable.filename, info.name, ext)
+        if manual and fname.lower() in ("source.json", ONLINE_TEXT_FILENAME):
+            fname = "entrega_" + fname
         raw_content = parsed.deliverable.content.strip() or parsed.deliverable.online_text.strip()
         if not raw_content:
             raise PonkiError("agent returned empty deliverable content")
@@ -1013,6 +1020,8 @@ async def generate_draft_bundle(
 
     # Pre-validate against ADR-0012 live plan before accepting the draft.
     live_plan = await plan(client, course_id, assignment_id, local_files, online_text)
+    if manual and (live_plan.has_owner_work or live_plan.modified != info.modified):
+        raise ConfigurationError("Assignment changed during generation")
     if live_plan.problems:
         return AutoDraftRecord(
             assignment_id=assignment_id,
@@ -1033,6 +1042,9 @@ async def generate_draft_bundle(
 
     bundle_sha = compute_bundle_sha256(local_files, online_text)
     short_code = bundle_sha[:8]
+    if version:
+        binding = f"{assignment_id}:{version}:{bundle_sha}"
+        short_code = hashlib.sha256(binding.encode()).hexdigest()[:8]
 
     # Write separate study guide (NEVER part of deliverable_files).
     guide_md = render_study_guide_markdown(
@@ -1059,7 +1071,7 @@ async def generate_draft_bundle(
 
     baseline_modified = live_plan.modified
     moodle_draft_saved = False
-    if config.upload_moodle_draft and live_plan.drafts:
+    if not manual and config.upload_moodle_draft and live_plan.drafts:
         saved, new_mod, _ = await save_draft_only(client, live_plan)
         if saved:
             moodle_draft_saved = True
@@ -1076,6 +1088,8 @@ async def generate_draft_bundle(
         due=due,
         fallback_at=fallback_at,
         status="draft_ready",
+        chat_version=version,
+        statement=live_plan.statement if manual else "",
         baseline_modified=baseline_modified,
         moodle_draft_saved=moodle_draft_saved,
         deliverable_files=deliverable_files,
@@ -1123,7 +1137,9 @@ async def execute_draft_submission(
             ),
         )
 
-    draft_dir = store.draft_dir(record.assignment_id)
+    if record.trigger_reason == "manual" and mode == "fallback":
+        return updated(detail="manual drafts have no automatic fallback")
+    draft_dir = store.files_for(record)
     if any(Path(name).name.lower() == STUDY_GUIDE_FILENAME for name in record.deliverable_files):
         return updated(status="failed", detail="study guide must never be submitted to Moodle")
 
@@ -1153,10 +1169,10 @@ async def execute_draft_submission(
     except (ConfigurationError, MoodleError) as exc:
         return updated(status="failed", detail=f"live plan check failed: {exc}")
 
-    if live_plan.status == "submitted":
+    if live_plan.status == "submitted" or (record.chat_version and live_plan.has_owner_work):
         return updated(
             status="aborted_owner_activity",
-            detail="ya existe una entrega enviada en Moodle; no se tocó nada",
+            detail="Ya hay trabajo en Moodle. No se modificó.",
         )
     if live_plan.modified != record.baseline_modified:
         return updated(
@@ -1167,6 +1183,8 @@ async def execute_draft_submission(
         )
     if live_plan.problems:
         return updated(status="rejected", detail="; ".join(live_plan.problems))
+    if record.chat_version and live_plan.statement != record.statement:
+        return updated(status="rejected", detail="La declaración de Moodle cambió.")
     if live_plan.statement and not accept_statement:
         return updated(
             status="rejected",
@@ -1322,6 +1340,27 @@ class AutoSubmitCoordinator:
         dry_run: bool = False,
         sender: TelegramSender | None = None,
     ) -> TickSummary:
+        self.draft_store.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        async with session_lock(self.draft_store.state_path):
+            return await self._tick(
+                client=client,
+                snapshot=snapshot,
+                run_agent=run_agent,
+                now=now,
+                dry_run=dry_run,
+                sender=sender,
+            )
+
+    async def _tick(
+        self,
+        *,
+        client: MoodleWriter | None = None,
+        snapshot: Snapshot,
+        run_agent: AgentRunFn | None = None,
+        now: datetime | None = None,
+        dry_run: bool = False,
+        sender: TelegramSender | None = None,
+    ) -> TickSummary:
         now = now or datetime.now(UTC)
         config = self.config_store.load()
         state = self.draft_store.load()
@@ -1331,7 +1370,7 @@ class AutoSubmitCoordinator:
 
         # 1. Process pending drafts that reached their T - 10 min fallback window.
         for key, rec in list(state.drafts.items()):
-            if rec.status != "draft_ready":
+            if rec.status != "draft_ready" or rec.trigger_reason == "manual":
                 continue
             if now >= rec.due:
                 state.drafts[key] = rec.model_copy(
@@ -1506,9 +1545,13 @@ class AutoSubmitTelegramController:
         if cmd == "/repasar":
             return self._review(arg, html=html)
         if cmd == "/cancelar":
-            return self._cancel(arg, html=html)
+            async with session_lock(self.draft_store.state_path):
+                return self._cancel(arg, html=html)
         if cmd == "/entregar":
-            return await self._submit_now(arg, html=html)
+            if len(parts) not in (2, 3) or (len(parts) == 3 and parts[2].lower() != "acepto"):
+                return "Usa /entregar CÓDIGO con el código completo de /borradores."
+            async with session_lock(self.draft_store.state_path):
+                return await self._submit_now(arg, html=html, accepted=len(parts) == 3)
         return f"Comando no reconocido: {fmt.code(cmd)}."
 
     def _list_drafts(self, *, html: bool) -> str:
@@ -1517,11 +1560,17 @@ class AutoSubmitTelegramController:
         ready = [r for r in state.drafts.values() if r.status == "draft_ready"]
         recent = sorted(state.drafts.values(), key=lambda r: r.updated_at, reverse=True)[:5]
         if not ready and not recent:
-            return "✅ No hay borradores automáticos registrados."
+            return "✅ No hay borradores registrados."
         blocks: list[str] = []
         if ready:
             blocks.append(f"📝 {fmt.b('Borradores listos para entrega')} ({len(ready)})")
             for rec in sorted(ready, key=lambda r: r.due):
+                if rec.trigger_reason == "manual":
+                    blocks.append(
+                        f"• {fmt.code(rec.code)} — {fmt.esc(rec.name)} · solo manual\n"
+                        f"{fmt.code(f'/ver {rec.code}')} · {fmt.code(f'/repasar {rec.code}')}"
+                    )
+                    continue
                 blocks.append(
                     f"• {fmt.code(rec.code)} — {fmt.b(clean_course_name(rec.course))}\n"
                     f"  {fmt.esc(rec.name)}\n"
@@ -1574,22 +1623,30 @@ class AutoSubmitTelegramController:
             }
         )
         self.draft_store.save(state)
+        if rec.chat_version:
+            return f"Borrador {fmt.code(rec.code)} cancelado. No se enviará a UEDi."
         return (
             f"🛑 Entrega automática cancelada para {fmt.b(rec.name)} ({fmt.code(rec.code)}).\n"
             f"No se enviará a T-10 min. Puedes repasar el borrador con "
             f"{fmt.code(f'/repasar {rec.code}')}."
         )
 
-    async def _submit_now(self, ref: str, *, html: bool) -> str:
+    async def _submit_now(self, ref: str, *, html: bool, accepted: bool = False) -> str:
         fmt = Fmt(html=html)
         if not ref:
             return f"Indica el código del borrador: {fmt.code('/entregar <CÓDIGO>')}."
         state = self.draft_store.load()
-        rec = self.draft_store.find_by_code(state, ref)
-        if rec is None:
-            return f"No encontré ningún borrador con código {fmt.code(ref)}."
+        matches = [r for r in state.drafts.values() if r.code == ref.lower()]
+        if len(matches) != 1:
+            return "Código inválido o ambiguo. Consulta /borradores."
+        rec = matches[0]
         if rec.status != "draft_ready":
             return f"Ese borrador ya está en estado {fmt.b(rec.status)}: no hice nada."
+        if rec.chat_version and rec.statement and not accepted:
+            return (
+                f"Declaración de UEDi\n{fmt.esc(rec.statement)}\n"
+                f"Si la aceptas, usa {fmt.code(f'/entregar {rec.code} acepto')}."
+            )
         if self.writer_factory is None:
             return "No hay sesión de UEDi configurada en la PC para entregar."
         config = self.config_store.load()
@@ -1601,7 +1658,9 @@ class AutoSubmitTelegramController:
                     self.journal,
                     rec,
                     mode="manual",
-                    accept_statement=config.accept_submission_statement,
+                    accept_statement=accepted
+                    if rec.chat_version
+                    else config.accept_submission_statement,
                     now=self.now(),
                 )
         except PonkiError as exc:

@@ -768,7 +768,7 @@ async def _read_intro_attachments(
                 await client.download(url, dest, expected_size=size)
                 if ext == ".pdf":
                     doc = read_pdf(dest)
-                    extracted = "\n".join(p.text for p in doc.pages)
+                    extracted = "\n".join(doc.pages)
                 else:
                     extracted = dest.read_text(encoding="utf-8", errors="replace")
             except (MoodleError, OSError, ConfigurationError):

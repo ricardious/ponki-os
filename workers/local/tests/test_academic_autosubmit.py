@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -113,6 +114,7 @@ class FakeMoodle:
         }
         self.extra: dict[str, Any] = {}
         self.attempt: dict[str, Any] = {}
+        self.attachments: dict[str, bytes] = {}
         self.stored: list[tuple[str, bytes]] = []
         self.uploaded_names: list[str] = []
         self.draft_files: list[tuple[str, bytes]] = []
@@ -132,7 +134,7 @@ class FakeMoodle:
         if "pluginfile.php" in path:
             assert form["token"] == TOKEN
             name = path.rsplit("/", 1)[-1]
-            data = dict(self.stored)[name]
+            data = (dict(self.stored) | self.attachments)[name]
             return httpx.Response(200, content=data)
         assert form["wstoken"] == TOKEN
         fn = form["wsfunction"]
@@ -1171,4 +1173,27 @@ async def test_pdf_draft_explains_file_size_rejection(draft_chat):
     reply = await bot.answer("/hacer 9")
     assert "limit of 128 bytes" in reply
     assert len(prompts) == 1
+    assert "upload" not in moodle.calls
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+async def test_chat_draft_reads_intro_pdf_and_replies(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    excerpt = "Usa una tabla con los estados de cada proceso y explica los resultados."
+    name = "instrucciones.pdf"
+    pdf = render_simple_pdf("Instrucciones", excerpt)
+    moodle.attachments[name] = pdf
+    moodle.extra["introattachments"] = [
+        {
+            "filename": name,
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/{name}",
+            "filesize": len(pdf),
+        }
+    ]
+    tg.push_message("/hacer 9")
+    await bot.poll_once(wait=0)
+    assert len(prompts) == 1
+    assert excerpt in prompts[0]
+    assert tg.sent_docs[0][0] == "solucion.pdf"
+    assert controller.draft_store.load().drafts["9"].code in tg.sent_texts[-1]
     assert "upload" not in moodle.calls

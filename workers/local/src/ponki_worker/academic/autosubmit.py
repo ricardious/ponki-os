@@ -23,6 +23,7 @@ from uuid import uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ponki_worker.academic.alerts import LOCAL
+from ponki_worker.academic.document import Document, plain_document
 from ponki_worker.academic.draft_pdf import (
     PDF_TEMPLATES,
     PdfTemplate,
@@ -34,6 +35,7 @@ from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.submit import (
     ALLOWED_PLUGINS,
+    MAX_TEXT_CHARS,
     Journal,
     LocalFile,
     MoodleWriter,
@@ -601,7 +603,7 @@ class _DeliverablePayload(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
     filename: str = ""
-    content: str = ""
+    content: str | Document = ""
     cover: bool = False
     online_text: str = ""
 
@@ -647,6 +649,8 @@ def build_draft_prompt(
     info: LiveAssignmentInfo,
     attachment_texts: list[tuple[str, str]],
     target_extension: str | None,
+    *,
+    structured: bool = False,
 ) -> str:
     """Build a strict untrusted-data prompt producing both deliverable + study guide."""
     parts = [
@@ -672,7 +676,9 @@ def build_draft_prompt(
             {
                 "deliverable": {
                     "filename": f"entrega{target_extension or '.txt'}",
-                    "content": "Contenido completo del archivo entregable (si acepta archivo).",
+                    "content": [{"kind": "paragraph", "text": "Contenido del párrafo."}]
+                    if structured
+                    else "Contenido completo del archivo entregable (si acepta archivo).",
                     "online_text": "Texto limpio para entrega en línea (si acepta texto en línea).",
                 },
                 "learning": {
@@ -962,12 +968,18 @@ async def generate_draft_bundle(
             raise DraftError("UEDi ya no permite el PDF original. Consulta /requisitos.")
     else:
         attachments = await _read_intro_attachments(client, info.intro_attachments)
-        prompt = build_draft_prompt(info, attachments, target_ext)
+        prompt = build_draft_prompt(
+            info, attachments, target_ext, structured=bool(pdf_template and target_ext == ".pdf")
+        )
         if pdf_template and target_ext == ".pdf":
             prompt += (
                 f"\nPlantilla PDF {pdf_template}. {PDF_TEMPLATES[pdf_template].structure} "
-                "Si el enunciado exige otra estructura, respétala. En content, usa encabezados "
-                "Markdown ## y tablas simples separadas por | cuando ayuden. "
+                "Si el enunciado exige otra estructura, respétala. En deliverable.content devuelve "
+                "una lista de bloques JSON sin Markdown. Elige solo los necesarios. "
+                "Cada bloque usa kind y text para heading, paragraph, code, equation (Unicode) "
+                "o quote. Para list o steps usa kind e items (lista de cadenas). "
+                "Para table usa kind y rows (matriz de cadenas, encabezado primero, hasta "
+                "8 columnas de igual longitud). No repitas la portada ni el título. "
                 "Añade deliverable.cover=true solo si se solicita una portada. "
                 "PonkiOS aplica el diseño del PDF. Omite datos personales que no te hayan dado."
             )
@@ -984,12 +996,19 @@ async def generate_draft_bundle(
         elif restyle is None and PDF_TEMPLATES[pdf_template].cover:
             parsed.deliverable.cover = True
 
+    content = parsed.deliverable.content
+    if isinstance(content, list) and not (manual and info.takes_files and pdf_template):
+        raise DraftError("El agente usó bloques fuera de un PDF manual.")
+    plain_content = content.strip() if isinstance(content, str) else plain_document(content)
     draft_dir = store.draft_dir(assignment_id)
     version = uuid4().hex if manual else None
     if version:
         draft_dir = draft_dir / version
         draft_dir.mkdir(mode=0o700)
-        write_private(draft_dir / "source.json", parsed.deliverable.model_dump_json())
+        source = parsed.deliverable.model_dump_json()
+        if len(source) > MAX_TEXT_CHARS:
+            raise DraftError("El borrador es demasiado extenso para conservarlo y corregirlo.")
+        write_private(draft_dir / "source.json", source)
     deliverable_files: list[str] = []
     local_files: list[LocalFile] = []
     online_text: str | None = None
@@ -1002,7 +1021,9 @@ async def generate_draft_bundle(
         fname = _safe_deliverable_name(parsed.deliverable.filename, info.name, ext)
         if manual and fname.lower() in ("source.json", ONLINE_TEXT_FILENAME):
             fname = "entrega_" + fname
-        raw_content = parsed.deliverable.content.strip() or parsed.deliverable.online_text.strip()
+        if isinstance(content, list) and ext != ".pdf":
+            raise DraftError("El formato de archivo elegido no admite bloques de PDF.")
+        raw_content = plain_content or parsed.deliverable.online_text.strip()
         if not raw_content:
             raise DraftError("El agente devolvió un archivo vacío.")
         if ext == ".pdf" and pdf_template:
@@ -1011,7 +1032,7 @@ async def generate_draft_bundle(
                 file_bytes = render_draft_pdf(
                     info.name,
                     info.course,
-                    raw_content,
+                    content if isinstance(content, list) else raw_content,
                     pdf_template,
                     cover=parsed.deliverable.cover,
                     profile=pdf_profile if manual else None,
@@ -1028,7 +1049,7 @@ async def generate_draft_bundle(
         local_files.append(LocalFile(fname, file_bytes))
 
     if info.takes_text:
-        text_body = parsed.deliverable.online_text.strip() or parsed.deliverable.content.strip()
+        text_body = parsed.deliverable.online_text.strip() or plain_content
         if not text_body:
             raise DraftError("El agente devolvió vacío el texto para UEDi.")
         online_text = text_body + "\n"

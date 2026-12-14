@@ -275,6 +275,41 @@ En el chat privado, prueba «Revisa qué archivos necesita la tarea de sistemas 
 
 Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Telegram confirma cuando recibe la solicitud y avisa cuando el agente empieza a generar. Espera el archivo o el aviso de error antes de repetir el comando. Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
 
+### Redacción y revisión de borradores
+
+El estilo controla cómo redacta la IA. La plantilla controla cómo se ve el PDF. Elige el estilo en el chat privado antes de pedir `/hacer` o una corrección de contenido.
+
+| Comando | Efecto |
+| --- | --- |
+| `/estilo academico` | Opción inicial. Explica conceptos y sustenta las conclusiones. |
+| `/estilo tecnico` | Da prioridad a precisión, unidades, condiciones y casos límite. |
+| `/estilo personal` | Usa las muestras confirmadas, incluso al cambiar de proveedor o modelo. |
+| `/estilo ver` | Muestra la configuración actual y la propuesta pendiente. |
+| `/estilo voz primera`, `/estilo voz impersonal` o `/estilo voz auto` | Ajusta la voz del estilo personal o vuelve a la estimación automática. |
+| `/estilo olvidar` | Borra el perfil de escritura y vuelve al estilo académico. Conserva los datos de portada, los borradores y los mensajes. |
+
+#### Enseñarle tu estilo
+
+1. Elige un fragmento tuyo de al menos 40 palabras, por ejemplo un párrafo que hayas corregido. Envía `/estilo aprender` seguido del texto en el mismo mensaje, hasta 2000 caracteres contando el comando. El mensaje pasa por Telegram. También puedes elegir un archivo en la PC como se indica abajo.
+2. Lee la propuesta. Usa `/estilo confirmar` para incorporarla al perfil y activar el estilo personal, o `/estilo descartar` para mantener el perfil anterior.
+3. Repite con otros fragmentos propios. Confirma cada uno antes de proponer el siguiente. Una nueva muestra válida sustituye la propuesta pendiente. Las conversaciones y correcciones no se incorporan automáticamente.
+
+Para procesar una nota de Obsidian directamente en la PC del bot, indica la ruta de **un archivo**. Se admite Markdown, texto UTF-8 o PDF con texto extraíble, hasta 100 000 caracteres. El bot no recorre la bóveda. Confirma la propuesta en Telegram.
+
+```bash
+uv run ponki academic style-sample "$HOME/ponki-atlas/Mis notas/Ejemplo.md"
+```
+
+El análisis local estima la longitud media de oraciones y párrafos, el uso de primera persona y la frecuencia de algunos conectores en español. Son aproximaciones que pueden variar según las muestras. PonkiOS guarda solo estadísticas y preferencias en `writing_profile.json` con permisos `0600`. En modo personal el agente recibe una descripción breve. La muestra original no se copia al perfil ni se envía al modelo para entrenarlo.
+
+#### Revisar sin modificar
+
+El agente recibe instrucciones para revisar ortografía, coherencia y requisitos durante la generación. Para pedir una segunda lectura usa `/revisar CÓDIGO` con el código vigente de `/borradores`. Esta consulta adicional consume cuota y envía al proveedor el contenido guardado, el enunciado actual de UEDi y extractos de adjuntos compatibles. La revisión se refiere al contenido, no a la apariencia del PDF. Comprueba tú las fuentes, los cálculos y los requisitos que dependan de material no disponible.
+
+La revisión mantiene el código y el borrador. Para aplicar un cambio concreto usa, por ejemplo, `/corregir CÓDIGO Explica cómo se calculó la media`. Esta acción genera otra versión. Ninguna de las dos acciones entrega la tarea.
+
+Los PDF manuales nuevos piden al agente bloques JSON de párrafo, título, lista, pasos, cita, ecuación Unicode, tabla o código. PonkiOS valida su estructura y aplica la plantilla localmente. También admite respuestas y borradores anteriores en Markdown. El respaldo automático conserva su flujo independiente.
+
 ### Plantillas PDF e instrucciones
 
 `/hacer ID -- instrucciones` pasa instrucciones al agente al crear el borrador. Añade `--plantilla laboratorio` antes de `--` para elegir el diseño de ese documento.

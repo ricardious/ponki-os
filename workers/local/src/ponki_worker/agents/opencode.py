@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import ClassVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from ponki_contracts.jobs import AgentMode, AgentRunPayload, Capability, JobType
 from ponki_worker.agents.base import (
@@ -74,7 +74,8 @@ class OpenCodeAdapter:
     job_type: ClassVar[JobType] = JobType.AGENT_OPENCODE
     capability: ClassVar[Capability] = Capability.AGENT_OPENCODE
 
-    def __init__(self, paths: AgentPaths) -> None:
+    def __init__(self, paths: AgentPaths, *, profile: OpenCodeSettings | None = None) -> None:
+        self._profile = profile
         self._home = paths.session(self.name)
 
     @property
@@ -86,13 +87,29 @@ class OpenCodeAdapter:
         return self._home / "settings.json"
 
     def settings(self) -> OpenCodeSettings | None:
+        if self._profile is not None:
+            return self._profile
         try:
             return OpenCodeSettings.model_validate_json(self.settings_file.read_bytes())
         except (OSError, ValidationError):
             return None
 
+    def profiles(self) -> dict[str, OpenCodeSettings]:
+        profiles = {}
+        path = self._home / "profiles.json"
+        if path.exists():
+            saved = TypeAdapter(list[OpenCodeSettings]).validate_json(path.read_bytes())
+            profiles.update({item.model: item for item in saved})
+        if current := self.settings():
+            profiles[current.model] = current
+        return profiles
+
     def save_settings(self, settings: OpenCodeSettings) -> None:
         self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        profiles = self.profiles()
+        profiles[settings.model] = settings
+        data = [item.model_dump(mode="json") for item in profiles.values()]
+        write_private(self._home / "profiles.json", json.dumps(data).encode())
         write_private(self.settings_file, settings.model_dump_json().encode())
 
     @staticmethod

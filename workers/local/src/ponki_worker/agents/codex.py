@@ -47,7 +47,11 @@ class CodexAdapter:
     job_type: ClassVar[JobType] = JobType.AGENT_CODEX
     capability: ClassVar[Capability] = Capability.AGENT_CODEX
 
-    def __init__(self, paths: AgentPaths) -> None:
+    def __init__(
+        self, paths: AgentPaths, *, model: str | None = None, effort: str | None = None
+    ) -> None:
+        self._model = model
+        self._effort = effort
         self._home = paths.session(self.name)
 
     @property
@@ -89,6 +93,10 @@ class CodexAdapter:
             *("-c", "cli_auth_credentials_store=file"),
             *("-c", "web_search=disabled"),
         ]
+        if self._model:
+            argv += ["--model", self._model]
+        if self._effort:
+            argv += ["-c", f'model_reasoning_effort="{self._effort}"']
         for feature in DISABLED_FEATURES:
             argv += ["--disable", feature]
         return SandboxSpec(

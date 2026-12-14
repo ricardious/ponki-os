@@ -32,6 +32,7 @@ class Request:
     target: str = ""
     changes: str = ""
     template: str | None = None
+    cover: bool | None = None
 
 
 def normalize(text: str) -> str:
@@ -55,6 +56,11 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
         split = re.split(r"(?<!\S)--(?!\S)", arg, maxsplit=1)
         option_text = split[0]
         instructions = split[1] if len(split) == 2 else ""
+        flags = re.findall(r"(?<!\S)--(portada|sin-portada)(?!\S)", option_text)
+        if len(flags) > 1:
+            return Request("invalid_cover")
+        cover = flags[0] == "portada" if flags else None
+        option_text = re.sub(r"(?<!\S)--(?:portada|sin-portada)(?!\S)", "", option_text)
         parts = re.split(r"(?<!\S)--plantilla(?!\S)", option_text, maxsplit=1)
         target = parts[0].strip()
         template = normalize(parts[1]) if len(parts) > 1 else None
@@ -62,7 +68,7 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
             code_and_changes = target.split(maxsplit=1)
             target = code_and_changes[0] if code_and_changes else ""
             instructions = code_and_changes[1] if len(code_and_changes) > 1 else ""
-        return Request(command[1:], normalize(target), instructions.strip(), template)
+        return Request(command[1:], normalize(target), instructions.strip(), template, cover)
     line = normalize(text).removeprefix("por favor ").strip(" ¿?!.")
     match = re.fullmatch(
         r"(?:(?:puedes|podrias) )?(?:haz|hacer|realiza|resolver|resuelve|prepara|genera)"
@@ -178,7 +184,9 @@ def configure_template(
     if not request.target:
         rows = [f"{key} · {value}" for key, value in sorted(config.pdf_templates.items())]
         return (
-            "Plantillas PDF: academico, laboratorio y ejercicios.\n"
+            f"Plantillas PDF: {', '.join(PDF_TEMPLATES)}.\n"
+            "universitaria e informe incluyen portada. latex tiene estilo de artículo.\n"
+            "Para cambiar solo el diseño sin IA: /corregir CÓDIGO --plantilla latex --portada\n"
             "Usa /plantilla ID_CURSO NOMBRE o /plantilla ID_CURSO default. "
             "Consulta los IDs con ponki academic courses.\n" + "\n".join(rows[:40])
         ).rstrip()
@@ -197,7 +205,7 @@ def configure_template(
     else:
         selected = template_name(name)
         if selected is None:
-            return "Elige academico, laboratorio, ejercicios o default."
+            return f"Elige {', '.join(PDF_TEMPLATES)} o default."
         config.pdf_templates[course.id] = selected
     controller.config_store.save(config)
     return f"Plantilla del curso {course.id} · {config.pdf_templates.get(course.id, 'academico')}."
@@ -215,6 +223,8 @@ async def handle_draft(
 ) -> tuple[str, int | None]:
     fmt = Fmt(html=html)
     store = controller.draft_store
+    if request.action == "invalid_cover":
+        return "Elige solo --portada o --sin-portada.", focus
     if request.action == "plantilla":
         return configure_template(controller, request, snapshot), focus
     templates = ", ".join(PDF_TEMPLATES)
@@ -239,7 +249,7 @@ async def handle_draft(
         previous = records[0]
         if action == "ver":
             return await preview(store, previous, sender, fmt), previous.assignment_id
-        if not request.changes and not request.template:
+        if not request.changes and not request.template and request.cover is None:
             return "Usa /corregir CÓDIGO cambios.", focus
         course_id, assignment_id = previous.course_id, previous.assignment_id
     else:
@@ -292,7 +302,9 @@ async def handle_draft(
                 lines.append(f"Para generar el borrador usa /hacer {assignment_id}. Consume cuota.")
             return fmt.esc("\n".join(lines)), assignment_id
         if previous and previous.status == "draft_ready" and action == "hacer":
-            if (request.changes or request.template) and previous.chat_version:
+            if (
+                request.changes or request.template or request.cover is not None
+            ) and previous.chat_version:
                 return (
                     f"Ya hay un borrador. Usa /corregir {previous.code} para cambiar "
                     "la plantilla o añadir instrucciones.",
@@ -309,7 +321,8 @@ async def handle_draft(
         source = ""
         if action == "corregir":
             documents(store, previous)
-            source = read_text(store.files_for(previous) / "source.json")
+            if request.changes:
+                source = read_text(store.files_for(previous) / "source.json")
 
         async def generate(prompt: str, timeout_seconds: int) -> AgentOutput:
             if source:
@@ -343,6 +356,8 @@ async def handle_draft(
             trigger_reason="manual",
             run_agent=generate,
             pdf_template=pdf_template,
+            cover=request.cover,
+            restyle=previous if action == "corregir" and not request.changes else None,
             now=controller.now(),
         )
     if rec.status != "draft_ready":

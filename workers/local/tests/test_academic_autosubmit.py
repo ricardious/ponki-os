@@ -1197,3 +1197,30 @@ async def test_chat_draft_reads_intro_pdf_and_replies(draft_chat):
     assert tg.sent_docs[0][0] == "solucion.pdf"
     assert controller.draft_store.load().drafts["9"].code in tg.sent_texts[-1]
     assert "upload" not in moodle.calls
+
+
+async def test_chat_reports_progress_before_generation_finishes(draft_chat):
+    import asyncio
+
+    bot, _controller, tg, _moodle, _prompts = draft_chat
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    original_ask = bot.ask
+
+    async def slow_agent(prompt):
+        started.set()
+        await finish.wait()
+        return await original_ask(prompt)
+
+    bot.ask = slow_agent
+    tg.push_message("/hacer 9")
+    request = asyncio.create_task(bot.poll_once(wait=0))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        assert "Recibí tu solicitud" in tg.sent_texts[0]
+        assert "El agente está preparando" in tg.sent_texts[1]
+        assert not tg.sent_docs
+    finally:
+        finish.set()
+        await asyncio.wait_for(request, timeout=3)
+    assert tg.sent_docs[0][0] == "solucion.pdf"

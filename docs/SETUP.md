@@ -273,7 +273,7 @@ En el chat privado, prueba «Revisa qué archivos necesita la tarea de sistemas 
 | Corrige el segundo apartado | `/corregir CÓDIGO cambios` | Crea otra versión a partir del contenido anterior. |
 | Muéstrame cómo quedó | `/ver CÓDIGO` | Reenvía el entregable vigente sin generar otro. |
 
-Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
+Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Telegram confirma cuando recibe la solicitud y avisa cuando el agente empieza a generar. Espera el archivo o el aviso de error antes de repetir el comando. Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
 
 **Privacidad y consumo.** Generar y corregir usan la cuota del agente de `/provider` y cuentan para el límite diario. El modelo recibe el enunciado, extractos de adjuntos compatibles y, al corregir, el contenido anterior. PonkiOS prepara un archivo PDF o de texto según el formato admitido, texto en línea o ambos. No genera archivos de Office ni ZIP. Si ya hay trabajo tuyo en Moodle, el bot lo respeta.
 

@@ -294,6 +294,14 @@ El bot atiende una ejecución de IA por vez y admite hasta cinco solicitudes en 
 
 La cola vive en memoria en la PC del bot. Al reiniciar, los procesos pendientes se pierden y no se vuelven a ejecutar. Consulta `/borradores` antes de repetir una petición. Estos controles no administran los trabajos de la API, los cuestionarios ni los temporizadores de respaldo.
 
+### Borradores para tareas grupales
+
+Si UEDi marca la actividad como grupal, `/requisitos ID` lo indica y puedes pedir `/hacer ID` en el chat privado. PonkiOS prepara el borrador localmente y te lo envía por Telegram con un nombre de archivo neutro. No necesitas cambiar tu perfil.
+
+El PDF omite tu nombre y carné, incluso con portada y después de usar `/corregir CÓDIGO --datos`. Conserva los campos configurados de universidad, facultad, carrera, docente y sección. Se pide al agente que omita los datos de los estudiantes. Revisa el contenido antes de compartirlo, especialmente si el enunciado o los adjuntos incluyen nombres.
+
+Puedes usar `/ver`, `/corregir`, `/revisar` y `/repasar` con el código del borrador. La entrega corresponde al equipo en UEDi. PonkiOS no guarda un borrador en Moodle ni permite `/entregar` o el respaldo automático para el grupo. Las demás restricciones de la actividad siguen vigentes.
+
 ### Redacción y revisión de borradores
 
 El estilo controla cómo redacta la IA. La plantilla controla cómo se ve el PDF. Elige el estilo en el chat privado antes de pedir `/hacer` o una corrección de contenido.

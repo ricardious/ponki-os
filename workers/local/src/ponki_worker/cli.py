@@ -1954,6 +1954,8 @@ def academic_autosubmit_submit(
         raise _abort(f"unknown draft code: {code}")
     if rec.status != "draft_ready":
         raise _abort(f"draft {rec.code} is already {rec.status}")
+    if rec.group:
+        raise _abort("Group drafts are local only. Submit in Moodle.")
     if rec.chat_version and (rec.code != code.lower() or rec.statement):
         raise _abort("Use /entregar with the current full code in the private Telegram chat.")
     writer_factory = _autosubmit_writer_factory(state)

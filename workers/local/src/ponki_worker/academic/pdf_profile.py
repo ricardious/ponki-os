@@ -45,8 +45,11 @@ class PdfProfile(BaseModel):
         except FileNotFoundError:
             return cls()
 
-    def lines(self, course_id: int | None = None) -> list[str]:
+    def lines(self, course_id: int | None = None, *, group: bool = False) -> list[str]:
         fields = dict(self.student)
+        if group:
+            fields.pop("nombre", None)
+            fields.pop("carne", None)
         if course_id is not None:
             fields.update(self.courses.get(course_id, {}))
         return [f"{label}: {fields[key]}" for key, label in LABELS.items() if key in fields]

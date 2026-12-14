@@ -1810,3 +1810,107 @@ async def test_late_stop_cannot_interrupt_delivery(draft_chat, monkeypatch):
         assert len(tg.sent_docs) == 1
     finally:
         await bot.processes.close()
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+async def test_group_chat_draft_omits_student_identity_without_changing_profile(draft_chat):
+    from ponki_worker.notes.pdf import read_pdf
+
+    bot, controller, tg, moodle, prompts = draft_chat
+    moodle.extra["teamsubmission"] = 1
+    moodle.requires_statement = True
+    for command in (
+        "/perfil nombre PersonaPrivada",
+        "/perfil carne 00987654",
+        "/perfil universidad UniversidadEjemplo",
+        "/perfil 7 docente DocenteEjemplo",
+        "/perfil 7 seccion B",
+    ):
+        await bot.answer(command)
+    requirements = await bot.answer("/requisitos 9")
+    assert "grupal" in requirements
+    assert "/hacer 9" in requirements
+    assert "Bloqueo" not in requirements
+    tg.push_message("/hacer 9 --plantilla universitaria")
+    await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
+    store = controller.draft_store
+    rec = store.load().drafts["9"]
+    assert rec.group
+    assert not rec.statement
+    assert not rec.moodle_draft_saved
+    assert tg.sent_docs[0][0] == "borrador-grupal.pdf"
+    assert "Grupal" in tg.sent_texts[-1]
+    assert "/entregar" not in tg.sent_texts[-1]
+    assert "grupal" in await bot.answer("/borradores")
+    assert "Tarea grupal" in prompts[0]
+    assert "PersonaPrivada" not in prompts[0]
+    assert "00987654" not in prompts[0]
+    for change in ("--plantilla minimalista --sin-portada", "--datos", "Resume el texto."):
+        text = " ".join(read_pdf(store.files_for(rec) / rec.deliverable_files[0]).pages)
+        assert "PersonaPrivada" not in text
+        assert "00987654" not in text
+        assert "UniversidadEjemplo" in text
+        assert "DocenteEjemplo" in text
+        assert "Sección: B" in text
+        assert "privado" in await bot.answer(f"/entregar {rec.code} acepto")
+        assert "/entregar" not in await bot.answer(f"/corregir {rec.code} {change}")
+        rec = store.load().drafts["9"]
+        assert rec.group
+    assert len(prompts) == 2
+    assert "PersonaPrivada" in await bot.answer("/perfil")
+    moodle.extra["teamsubmission"] = 0
+    assert "privado" in await bot.answer(f"/entregar {rec.code}")
+    assert "modalidad" in await bot.answer(f"/corregir {rec.code} --datos")
+    assert store.load().drafts["9"] == rec
+    assert set(moodle.calls) == {"mod_assign_get_assignments", "mod_assign_get_submission_status"}
+
+
+async def test_group_online_text_and_submission_guards(draft_chat):
+    from ponki_worker.academic.submit import plan, save_draft_only, submit
+    from ponki_worker.errors import ConfigurationError
+
+    bot, controller, _tg, moodle, _prompts = draft_chat
+    moodle.attempt["teamsubmission"] = {"status": "new", "timemodified": 0}
+    moodle.takes_files = False
+    moodle.takes_text = True
+    assert "Grupal" in await bot.answer("/hacer 9")
+    rec = controller.draft_store.load().drafts["9"]
+    assert rec.online_text_file
+    assert rec.group
+    async with controller.writer_factory() as client:
+        for mode in ("manual", "fallback"):
+            result = await execute_draft_submission(
+                client, controller.draft_store, controller.journal, rec, mode=mode
+            )
+            assert result.status == "draft_ready"
+            assert "grupal" in result.detail
+        current = await plan(client, 7, 9, [], "Texto local")
+        assert current.problems
+        assert not current.draft_problems
+        saved, _, _ = await save_draft_only(client, current)
+        assert not saved
+        with pytest.raises(ConfigurationError, match="group submission"):
+            await submit(client, current, controller.journal, accepted=True)
+    assert set(moodle.calls) == {"mod_assign_get_assignments", "mod_assign_get_submission_status"}
+
+
+async def test_group_draft_rejects_other_blocks_or_echoed_student_id(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    moodle.extra["teamsubmission"] = 1
+    moodle.attempt["locked"] = True
+    assert "locked" in await bot.answer("/hacer 9")
+    assert not prompts
+    moodle.attempt["locked"] = False
+    moodle.file_configs["maxsubmissionsizebytes"] = "10"
+    assert "over the limit" in await bot.answer("/hacer 9")
+    await bot.answer("/perfil carne 12345678")
+
+    async def echo(_prompt):
+        return AgentOutput(summary=_agent_json(content="Participante 12345678"))
+
+    bot.ask = echo
+    assert "nombre o carné" in await bot.answer("/hacer 9")
+    assert not controller.draft_store.load().drafts
+    assert not tg.sent_docs
+    assert "upload" not in moodle.calls

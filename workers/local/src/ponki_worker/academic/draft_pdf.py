@@ -2,12 +2,13 @@
 
 import json
 import re
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import typst
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 
 PdfTemplate = Literal[
     "minimalista",
@@ -22,17 +23,8 @@ PdfTemplate = Literal[
 
 
 @dataclass(frozen=True)
-class SimpleLayout:
-    accent: str
-    margin: int
-    width: int
-    leading: int
-
-
-@dataclass(frozen=True)
 class PdfStyle:
     structure: str
-    layout: SimpleLayout | None = None
     cover: bool = False
 
 
@@ -46,15 +38,12 @@ PDF_TEMPLATES: dict[PdfTemplate, PdfStyle] = {
     ),
     "academico": PdfStyle(
         "Usa introducción, secciones y referencias si corresponden.",
-        SimpleLayout("0.12 0.22 0.36", 64, 82, 16),
     ),
     "laboratorio": PdfStyle(
         "Organiza en objetivos, procedimiento, resultados y conclusiones.",
-        SimpleLayout("0.08 0.33 0.31", 54, 86, 15),
     ),
     "ejercicios": PdfStyle(
         "Enumera los problemas y separa desarrollo y respuesta.",
-        SimpleLayout("0.30 0.22 0.39", 60, 84, 17),
     ),
 }
 
@@ -123,37 +112,84 @@ def encode_pdf(pages: list[list[str]]) -> bytes:
     return bytes(buf)
 
 
-def _blocks(body: str, template: PdfTemplate) -> list[dict]:
-    blocks = []
-    section = 0
-    rows: list[list[str]] = []
-    for raw in body.splitlines():
-        line = raw.strip().replace("**", "")
-        if line.count("|") >= 2:
-            cells = [part.strip() for part in line.strip("|").split("|")]
-            if all(re.fullmatch(r"[:-]+", cell) for cell in cells):
-                continue
-            if 2 <= len(cells) <= 8:
-                if not rows or len(rows[0]) != len(cells):
-                    rows = []
-                    blocks.append({"kind": "table", "value": rows})
-                rows.append(cells)
-                continue
-        rows = []
-        if not line:
+def _normalize_tables(body: str, root: SyntaxTreeNode) -> str:
+    """Preserve old pipe tables and inline code without changing fenced examples."""
+    # Normalize only detected table/paragraph spans, leaving fenced examples untouched.
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for node in reversed(root.children):
+        if node.type not in {"paragraph", "table"} or not node.map:
             continue
-        if match := re.match(r"^#{1,6}\s+(.+)", line):
-            name = match[1]
-            if template not in ("informe", "minimalista", "word") and not (
-                template == "latex" and name.lower() == "resumen"
-            ):
+        start, end = node.map
+        rows = lines[start:end]
+        if len(rows) < 2 or not all("|" in row for row in rows):
+            continue
+        if node.type == "paragraph" and not all(
+            row.strip().startswith("|") and row.strip().endswith("|") for row in rows
+        ):
+            continue
+        # A pipe in inline code is data, not a cell separator.
+        rows = [
+            re.sub(r"`[^`]+?`", lambda m: re.sub(r"(?<!\\)\|", r"\\|", m[0]), row) for row in rows
+        ]
+        if node.type == "paragraph":
+            widths = {len(re.findall(r"(?<!\\)\|", row)) - 1 for row in rows}
+            if len(widths) != 1 or not 2 <= min(widths) <= 8:
+                continue
+            rows.insert(1, "|" + "---|" * min(widths))
+        lines[start:end] = rows
+    return "\n".join(lines)
+
+
+def _blocks(body: str, template: PdfTemplate) -> list[dict]:
+    """Parse Markdown into data only. Never compile user input as Typst or load external assets."""
+    parser = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+    root = SyntaxTreeNode(parser.parse(body))
+    if len(root.children) == 1 and root.children[0].type == "fence":
+        fence = root.children[0]
+        if fence.info.strip().lower() in {"markdown", "md"}:
+            body = fence.content
+            root = SyntaxTreeNode(parser.parse(body))
+
+    normalized = _normalize_tables(body, root)
+    if normalized != body:
+        root = SyntaxTreeNode(parser.parse(normalized))
+
+    section = 0
+
+    def convert(node: SyntaxTreeNode) -> dict:
+        nonlocal section
+        kind = node.type
+        if kind in {"text", "code_inline", "fence", "code_block"}:
+            return {"kind": kind, "value": node.content}
+        if kind == "table":
+            rows = [
+                [convert(cell) for cell in row.children]
+                for group in node.children
+                for row in group.children
+            ]
+            return {"kind": "table", "value": rows}
+        result = {"kind": kind, "value": [convert(child) for child in node.children]}
+        if kind == "heading":
+            title = node.children[0].content.strip()
+            numbered = template in {"academico", "laboratorio", "universitaria", "latex"}
+            if numbered and not (template == "latex" and title.casefold() == "resumen"):
                 section += 1
-                if not re.match(r"^\d+[.)]?\s", name):
-                    name = f"{section}. {name}"
-            blocks.append({"kind": "heading", "value": name})
-        else:
-            blocks.append({"kind": "paragraph", "value": line})
-    return blocks
+                if not re.match(r"^\d+[.)]?\s", title):
+                    result["value"].insert(0, {"kind": "text", "value": f"{section}. "})
+        elif kind == "ordered_list":
+            result["start"] = int(node.attrs.get("start", 1))
+        elif kind in {"link", "image"}:
+            # Keep references readable, without active links or resource fetching.
+            url = str(node.attrs.get("href" if kind == "link" else "src", ""))
+            if (
+                url
+                and not url.startswith("data:")
+                and not (len(node.children) == 1 and node.children[0].content == url)
+            ):
+                result["value"].append({"kind": "text", "value": f" ({url})"})
+        return result
+
+    return [convert(child) for child in root.children]
 
 
 def render_draft_pdf(
@@ -165,131 +201,19 @@ def render_draft_pdf(
     cover: bool | None = None,
     profile: list[str] | None = None,
 ) -> bytes:
-    style = PDF_TEMPLATES[template].layout
-    if cover is None:
-        cover = PDF_TEMPLATES[template].cover
-    if style is None:
-        document = {
-            "title": title,
-            "profile": profile or [],
-            "course": course,
-            "cover": cover,
-            "style": template,
-            "blocks": _blocks(body, template),
-        }
-        try:
-            return typst.compile(
-                Path(__file__).with_name("academic.typ"),
-                sys_inputs={"document": json.dumps(document, ensure_ascii=False)},
-                timestamp=0,
-            )
-        except typst.TypstError as exc:
-            raise ValueError("PDF layout failed") from exc
-    left = style.margin
-    right = 612 - left
-    pages: list[list[str]] = []
-    page: list[str] = []
-    y = 0
-    section = 0
-    in_table = False
-
-    def text(
-        value: str,
-        x: float,
-        baseline: int,
-        size: int = 10,
-        *,
-        bold: bool = False,
-        accent: bool = False,
-    ) -> None:
-        color = style.accent if accent else "0.14 0.16 0.20"
-        page.append(
-            f"BT {color} rg /F{2 if bold else 1} {size} Tf {x:.1f} {baseline} Td "
-            f"({pdf_escape(value)}) Tj ET"
+    document = {
+        "title": title,
+        "profile": profile or [],
+        "course": course,
+        "cover": PDF_TEMPLATES[template].cover if cover is None else cover,
+        "style": template,
+        "blocks": _blocks(body, template),
+    }
+    try:
+        return typst.compile(
+            Path(__file__).with_name("academic.typ"),
+            sys_inputs={"document": json.dumps(document, ensure_ascii=False)},
+            timestamp=0,
         )
-
-    def rule(baseline: int, *, table: bool = False) -> None:
-        color = "0.77 0.80 0.83" if table else style.accent
-        page.append(f"{color} RG 0.6 w {left} {baseline} m {right} {baseline} l S")
-
-    def start_page() -> None:
-        nonlocal page, y
-        page = []
-        pages.append(page)
-        text(course[:82], left, 753, 9, accent=True)
-        rule(741)
-        rule(53)
-        text(f"Página {len(pages)}", right - 49, 37, 9, accent=True)
-        y = 713
-
-    def ensure_space(height: int) -> None:
-        if y - height < 65:
-            start_page()
-
-    start_page()
-    if cover:
-        y = 490
-    for line in textwrap.wrap(title, width=41):
-        ensure_space(27)
-        text(line, left, y, 20, bold=True, accent=True)
-        y -= 27
-    for field in profile or []:
-        for entry in textwrap.wrap(field, width=48):
-            ensure_space(15)
-            text(entry, left, y, 10)
-            y -= 15
-    if cover:
-        start_page()
-    else:
-        y -= 15
-
-    for raw in body.splitlines():
-        line = raw.strip()
-        if not line:
-            in_table = False
-            y -= 7
-            continue
-        heading = re.match(r"^#{1,6}\s+(.+)", line)
-        if heading:
-            in_table = False
-            if section:
-                y -= 5
-            section += 1
-            name = heading[1].replace("**", "")
-            if template != "ejercicios" and not re.match(r"^\d+[.)]\s", name):
-                name = f"{section}. {name}"
-            for entry in textwrap.wrap(name, width=style.width - 14):
-                ensure_space(style.leading * 2)
-                text(entry, left, y, 13, bold=True, accent=True)
-                y -= style.leading + 3
-            continue
-        if line.count("|") >= 2:
-            cells = [cell.strip().replace("**", "") for cell in line.strip("|").split("|")]
-            if all(re.fullmatch(r"[:-]+", cell) for cell in cells):
-                continue
-            if 2 <= len(cells) <= 6:
-                widths = [
-                    textwrap.wrap(cell, max(8, style.width // len(cells) - 4)) or [""]
-                    for cell in cells
-                ]
-                for row in range(max(map(len, widths))):
-                    ensure_space(style.leading)
-                    for column, cell in enumerate(widths):
-                        x = left + 4 + column * (right - left) / len(cells)
-                        text(
-                            cell[row] if row < len(cell) else "",
-                            x,
-                            y,
-                            9,
-                            bold=not in_table,
-                        )
-                    y -= style.leading
-                rule(y + style.leading - 4, table=True)
-                in_table = True
-                continue
-        in_table = False
-        for entry in textwrap.wrap(line.replace("**", ""), width=style.width):
-            ensure_space(style.leading)
-            text(entry, left, y)
-            y -= style.leading
-    return encode_pdf(pages)
+    except typst.TypstError as exc:
+        raise ValueError("PDF layout failed") from exc

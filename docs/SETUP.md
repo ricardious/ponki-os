@@ -331,7 +331,15 @@ Busca el código vigente con `/borradores`. Elige **una** de estas opciones y su
 
 Si solo cambias el diseño, PonkiOS reutiliza el texto y la guía de estudio **sin llamar a la IA**. Comprueba los requisitos en UEDi y devuelve el PDF por Telegram con un código nuevo. El código anterior deja de funcionar. No se entrega nada. Este cambio requiere un PDF manual con su fuente guardada en la PC.
 
-Puedes combinar las opciones, por ejemplo `/hacer 123 --plantilla latex --portada`. Las carátulas usan el curso y el título de la tarea. Estos cinco diseños se generan localmente con Typst, instalado por `uv`. La opción `latex` reproduce el estilo visual de un artículo y trata las fórmulas como texto Unicode. No ejecuta código TeX.
+Puedes combinar las opciones, por ejemplo `/hacer 123 --plantilla latex --portada`. Las carátulas usan el curso y el título de la tarea. Las ocho plantillas de PDF manuales se generan localmente con Typst, instalado por `uv`. La opción `latex` reproduce el estilo visual de un artículo y trata las fórmulas como texto Unicode. No ejecuta código TeX.
+
+#### Si el PDF muestra marcas de Markdown
+
+Para regenerar un PDF manual anterior, busca su código en `/borradores` y envía `/corregir CÓDIGO --datos`. El bot usa el contenido guardado, la misma plantilla y el perfil actual. Devuelve el PDF con un código nuevo sin llamar a la IA. `/ver` solo reenvía el archivo guardado.
+
+Las plantillas interpretan encabezados, negrita, cursiva, listas, citas, tablas y código. Las comillas invertidas que delimitan código desaparecen y se conserva la sangría dentro de los bloques. Los símbolos que pertenecen al código se mantienen. Los enlaces y las referencias a imágenes se muestran como texto, sin descargar archivos externos. Esto se aplica al PDF de chat, no al archivo fuente, al texto en línea ni al respaldo automático.
+
+![El mismo borrador antes y después de interpretar Markdown](pdf-markdown.png)
 
 Las correcciones conservan la plantilla del borrador salvo que elijas otra. Los márgenes, fuentes, encabezados, tablas y números de página dependen de la plantilla. El modelo prepara el contenido siguiendo los requisitos de la tarea. Las plantillas solo cambian los PDF de borradores solicitados por chat.
 

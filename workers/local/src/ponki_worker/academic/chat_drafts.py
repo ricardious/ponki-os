@@ -185,11 +185,14 @@ async def preview(
     template = f" · Plantilla {fmt.code(rec.pdf_template)}" if rec.pdf_template else ""
     review = f"{fmt.code(f'/revisar {rec.code}')} · consume cuota\n" if rec.chat_version else ""
     mode = "Solo manual" if rec.chat_version else "Con respaldo automático"
+    if rec.group:
+        mode = "Grupal · solo local · sin nombre ni carné del perfil"
+    delivery = "El equipo entrega en UEDi" if rec.group else fmt.code(f"/entregar {rec.code}")
     return (
         f"{fmt.b(rec.course)} · {fmt.esc(rec.name)}\n{mode} · {fmt.code(rec.code)}{template}\n"
         f"{fmt.esc(rec.summary)}\n{review}"
         f"{fmt.code(f'/corregir {rec.code} cambios') if rec.chat_version else ''}\n"
-        f"{fmt.code(f'/repasar {rec.code}')} · {fmt.code(f'/entregar {rec.code}')}"
+        f"{fmt.code(f'/repasar {rec.code}')} · {delivery}"
     )
 
 
@@ -278,6 +281,9 @@ async def handle_draft(
     state = store.load()
     action = request.action
     if action == "entregar":
+        current = state.drafts.get(str(focus))
+        if current and current.group:
+            return "Borrador grupal privado. La entrega se hace en UEDi. No envié nada.", focus
         return "Revisa /borradores y confirma con /entregar CÓDIGO. No envié nada.", focus
     if action == "revisar" and not request.target:
         return "Usa /revisar CÓDIGO de /borradores. Consume una consulta de IA.", focus
@@ -370,6 +376,10 @@ async def handle_draft(
                 client, course_id, assignment_id, now=controller.now()
             )
             lines = [f"{info.course} · {info.name}", info.intro[:1800] or "Sin descripción."]
+            if info.group:
+                lines.append(
+                    "Tarea grupal · borrador privado sin nombre ni carné. Entrega en UEDi."
+                )
             if info.due:
                 lines.append(f"Cierre · {info.due.astimezone():%d/%m/%Y %H:%M %Z}")
             if info.takes_files:
@@ -452,7 +462,8 @@ async def handle_draft(
             trigger_reason="manual",
             run_agent=generate,
             pdf_template=pdf_template,
-            pdf_profile=PdfProfile.load(profile_path).lines(course_id),
+            pdf_profile=PdfProfile.load(profile_path),
+            previous_group=previous.group if action == "corregir" and previous else None,
             cover=request.cover,
             restyle=previous if action == "corregir" and not request.changes else None,
             now=controller.now(),

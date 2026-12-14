@@ -32,6 +32,7 @@ from ponki_worker.academic.draft_pdf import (
     render_draft_pdf,
 )
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
+from ponki_worker.academic.pdf_profile import PdfProfile
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.submit import (
     ALLOWED_PLUGINS,
@@ -42,6 +43,7 @@ from ponki_worker.academic.submit import (
     Outcome,
     _accepts,
     _submission,
+    group_assignment,
     plan,
     read_files,
     read_text,
@@ -165,6 +167,7 @@ class AutoDraftRecord(BaseModel):
     due: AwareDatetime
     fallback_at: AwareDatetime
     status: DraftStatus = "draft_ready"
+    group: bool = False
     chat_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     pdf_template: PdfTemplate | None = None
     statement: str = ""
@@ -433,6 +436,7 @@ class LiveAssignmentInfo:
     status: str
     modified: int
     has_owner_work: bool
+    group: bool = False
     intro_attachments: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
@@ -482,8 +486,6 @@ async def inspect_live_assignment(
         problems.append("assignment accepts neither files nor online text")
     if extra := sorted(plugins - ALLOWED_PLUGINS):
         problems.append(f"unsupported plugins: {', '.join(extra)}")
-    if item.get("teamsubmission"):
-        problems.append("group submission is rejected")
     if item.get("timelimit") or attempt.get("timelimit"):
         problems.append("timed assignment is rejected")
     if not attempt.get("submissionsenabled", True) or attempt.get("locked"):
@@ -521,6 +523,7 @@ async def inspect_live_assignment(
         status=cur_status,
         modified=int(submission.get("timemodified") or 0),
         has_owner_work=has_owner_work,
+        group=group_assignment(item, attempt),
         intro_attachments=attachments,
         problems=problems,
     )
@@ -889,7 +892,8 @@ async def generate_draft_bundle(
     pdf_template: PdfTemplate | None = None,
     cover: bool | None = None,
     restyle: AutoDraftRecord | None = None,
-    pdf_profile: list[str] | None = None,
+    pdf_profile: PdfProfile | None = None,
+    previous_group: bool | None = None,
     notes_store: NotesStore | None = None,
     now: datetime | None = None,
 ) -> AutoDraftRecord:
@@ -900,6 +904,10 @@ async def generate_draft_bundle(
     fallback_at = due - timedelta(minutes=config.fallback_minutes)
 
     manual = trigger_reason == "manual"
+    if previous_group is not None and info.group != previous_group:
+        raise DraftError("Cambió la modalidad de la tarea. Revisa /requisitos antes de continuar.")
+    if info.group and not manual:
+        info.problems.append("group submission is rejected")
     if info.problems:
         status: DraftStatus = "aborted_owner_activity" if info.has_owner_work else "rejected"
         rec = AutoDraftRecord(
@@ -983,6 +991,12 @@ async def generate_draft_bundle(
                 "Añade deliverable.cover=true solo si se solicita una portada. "
                 "PonkiOS aplica el diseño del PDF. Omite datos personales que no te hayan dado."
             )
+        if info.group:
+            prompt += (
+                "\nTarea grupal. Prepara solo un borrador para el equipo. Omite los nombres "
+                "y carnés de estudiantes, firmas, campos de autor y marcadores de identidad "
+                "en el archivo y en el texto en línea. Usa un nombre de archivo neutro."
+            )
         output = await run_agent(prompt, config.timeout_seconds)
         if not output.complete:
             raise DraftError("La respuesta del agente quedó incompleta.")
@@ -1000,6 +1014,20 @@ async def generate_draft_bundle(
     if isinstance(content, list) and not (manual and info.takes_files and pdf_template):
         raise DraftError("El agente usó bloques fuera de un PDF manual.")
     plain_content = content.strip() if isinstance(content, str) else plain_document(content)
+    if info.group:
+        # The source is reused for corrections, so never keep a model-supplied author filename.
+        requested_filename = parsed.deliverable.filename
+        parsed.deliverable.filename = ""
+        if target_ext:
+            ext = choose_file_extension(info.filetypeslist, requested_filename) or target_ext
+            parsed.deliverable.filename = f"borrador-grupal{ext}"
+    if info.group and pdf_profile:
+        # Refuse an echoed identifier before saving or sending any deliverable.
+        visible = " ".join((info.course, info.name, plain_content, parsed.deliverable.online_text))
+        for key in ("nombre", "carne"):
+            value = pdf_profile.student.get(key)
+            if value and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", visible, flags=re.I):
+                raise DraftError("El borrador grupal contiene tu nombre o carné. Revisa el texto.")
     draft_dir = store.draft_dir(assignment_id)
     version = uuid4().hex if manual else None
     if version:
@@ -1035,7 +1063,9 @@ async def generate_draft_bundle(
                     content if isinstance(content, list) else raw_content,
                     pdf_template,
                     cover=parsed.deliverable.cover,
-                    profile=pdf_profile if manual else None,
+                    profile=pdf_profile.lines(course_id, group=info.group)
+                    if manual and pdf_profile
+                    else None,
                 )
             except ValueError:
                 raise DraftError("No pude maquetar el PDF. Prueba otra plantilla.") from None
@@ -1061,9 +1091,12 @@ async def generate_draft_bundle(
 
     # Pre-validate against ADR-0012 live plan before accepting the draft.
     live_plan = await plan(client, course_id, assignment_id, local_files, online_text)
+    if live_plan.group != info.group:
+        raise DraftError("Cambió la modalidad de la tarea mientras se preparaba el borrador.")
     if manual and (live_plan.has_owner_work or live_plan.modified != info.modified):
         raise DraftError("La entrega en UEDi cambió mientras se preparaba el borrador.")
-    if live_plan.problems:
+    problems = live_plan.draft_problems if manual else live_plan.problems
+    if problems:
         return AutoDraftRecord(
             assignment_id=assignment_id,
             course_id=course_id,
@@ -1078,7 +1111,7 @@ async def generate_draft_bundle(
             baseline_modified=info.modified,
             created_at=now,
             updated_at=now,
-            detail="; ".join(live_plan.problems),
+            detail="; ".join(problems),
         )
 
     bundle_sha = compute_bundle_sha256(local_files, online_text)
@@ -1130,8 +1163,9 @@ async def generate_draft_bundle(
         fallback_at=fallback_at,
         status="draft_ready",
         chat_version=version,
+        group=info.group,
         pdf_template=used_template,
-        statement=live_plan.statement if manual else "",
+        statement=live_plan.statement if manual and not info.group else "",
         baseline_modified=baseline_modified,
         moodle_draft_saved=moodle_draft_saved,
         deliverable_files=deliverable_files,
@@ -1166,6 +1200,8 @@ async def execute_draft_submission(
     def updated(**changes: Any) -> AutoDraftRecord:
         return record.model_copy(update={"updated_at": now, **changes})
 
+    if record.group:
+        return updated(detail="Borrador grupal privado. La entrega se hace en UEDi.")
     if record.status != "draft_ready":
         return updated(detail=f"draft is already {record.status}")
 
@@ -1605,11 +1641,12 @@ class AutoSubmitTelegramController:
             return "✅ No hay borradores registrados."
         blocks: list[str] = []
         if ready:
-            blocks.append(f"📝 {fmt.b('Borradores listos para entrega')} ({len(ready)})")
+            blocks.append(f"📝 {fmt.b('Borradores listos')} ({len(ready)})")
             for rec in sorted(ready, key=lambda r: r.due):
                 if rec.trigger_reason == "manual":
+                    mode = "grupal · solo local" if rec.group else "solo manual"
                     blocks.append(
-                        f"• {fmt.code(rec.code)} — {fmt.esc(rec.name)} · solo manual\n"
+                        f"• {fmt.code(rec.code)} — {fmt.esc(rec.name)} · {mode}\n"
                         f"{fmt.code(f'/ver {rec.code}')} · {fmt.code(f'/repasar {rec.code}')}"
                     )
                     continue
@@ -1684,6 +1721,8 @@ class AutoSubmitTelegramController:
         rec = matches[0]
         if rec.status != "draft_ready":
             return f"Ese borrador ya está en estado {fmt.b(rec.status)}: no hice nada."
+        if rec.group:
+            return "Borrador grupal privado. La entrega se hace en UEDi. No envié nada."
         if rec.chat_version and rec.statement and not accepted:
             return (
                 f"Declaración de UEDi\n{fmt.esc(rec.statement)}\n"

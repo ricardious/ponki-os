@@ -101,8 +101,16 @@ class Plan:
     text: str | None = None  # what will be in the online text; None: not used
     new_text: bool = False
     statement: str = ""  # must be accepted by the owner when not empty
-    problems: list[str] = field(default_factory=list)
+    group: bool = False
+    draft_problems: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+
+    @property
+    def problems(self) -> list[str]:
+        """A local file can be valid even when writing for the whole group is forbidden."""
+        if self.group:
+            return [*self.draft_problems, "group submission: submit it in Moodle"]
+        return self.draft_problems
 
 
 def read_files(paths: list[Path]) -> list[LocalFile]:
@@ -125,9 +133,17 @@ def read_files(paths: list[Path]) -> list[LocalFile]:
     return found
 
 
+def group_assignment(item: dict[str, Any], attempt: dict[str, Any]) -> bool:
+    return bool(item.get("teamsubmission") or attempt.get("teamsubmission"))
+
+
 def _submission(status: dict[str, Any]) -> dict[str, Any]:
     attempt = status.get("lastattempt") or {}
-    return attempt.get("submission") or {}
+    for key in ("submission", "teamsubmission"):
+        value = attempt.get(key)
+        if isinstance(value, dict) and value:
+            return value
+    return {}
 
 
 def submitted_text(status: dict[str, Any]) -> str | None:
@@ -207,6 +223,7 @@ async def plan(
     extension = when(attempt.get("extensionduedate"))
     result = Plan(
         assignment_id=assignment_id,
+        group=group_assignment(item, attempt),
         course=plain(course.get("fullname")),
         name=plain(item.get("name")),
         due=extension or when(item.get("duedate")),
@@ -226,7 +243,7 @@ async def plan(
     plugins = {c.get("plugin") for c in configs}
     setting = {c.get("name"): str(c.get("value")) for c in configs if c.get("plugin") == "file"}
     now = datetime.now(UTC)
-    refuse = result.problems.append
+    refuse = result.draft_problems.append
     result.takes_files = "file" in plugins
     if result.takes_files and not files:
         refuse("give the files: the ones in Moodle are replaced by exactly these")
@@ -244,8 +261,6 @@ async def plan(
         refuse("nothing to submit")
     if extra := sorted(str(p) for p in plugins - ALLOWED_PLUGINS):
         refuse(f"it also asks for {', '.join(extra)}: submit it in Moodle")
-    if item.get("teamsubmission"):
-        refuse("group submission: submit it in Moodle")
     if item.get("timelimit") or attempt.get("timelimit"):
         refuse("timed assignment: submit it in Moodle")
     if item.get("requiresubmissionstatement"):
@@ -317,6 +332,8 @@ async def submit(
     client: MoodleWriter, current: Plan, journal: Journal, *, accepted: bool = False
 ) -> tuple[Outcome, str]:
     """Steps 5 to 8 of ADR-0012. Never retries a write."""
+    if current.group:
+        raise ConfigurationError("group submission: submit it in Moodle")
     if current.statement and not accepted:
         raise ConfigurationError("the submission statement was not accepted")
     record: dict[str, Any] = {
@@ -422,6 +439,8 @@ async def save_draft_only(client: MoodleWriter, current: Plan) -> tuple[bool, in
     Only permitted when ``current.drafts`` is True (otherwise saving would submit immediately).
     Returns ``(saved, new_timemodified, detail)``.
     """
+    if current.group:
+        return False, current.modified, "group submission: local drafts only"
     if not current.drafts:
         return False, current.modified, "assignment does not support non-final drafts"
     plugindata: dict[str, int | str] = {}

@@ -27,6 +27,7 @@ from ponki_worker.academic.submit import read_files, read_text
 from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
 from ponki_worker.academic.writing import WritingProfile, change_style
 from ponki_worker.agents.base import AgentOutput, clean_text, session_lock
+from ponki_worker.draft_processes import Process
 from ponki_worker.telegram import Fmt, TelegramSender
 
 
@@ -248,6 +249,7 @@ async def handle_draft(
     sender: TelegramSender | None,
     *,
     html: bool,
+    process: Process | None = None,
 ) -> tuple[str, int | None]:
     fmt = Fmt(html=html)
     store = controller.draft_store
@@ -320,6 +322,9 @@ async def handle_draft(
         course, assignment = options[0]
         course_id, assignment_id = course.id, assignment.id
         previous = state.drafts.get(str(assignment_id))
+    if process:
+        course_label = previous.course if action in ("corregir", "revisar") else course.name
+        process.target = f"{course_label[:70]} · Tarea {assignment_id}"
     if controller.writer_factory is None:
         return "Configura la sesión de UEDi en la PC.", focus
     async with controller.writer_factory() as client:
@@ -398,6 +403,8 @@ async def handle_draft(
                     "la plantilla o añadir instrucciones.",
                     assignment_id,
                 )
+            if process:
+                process.finish()
             return await preview(store, previous, sender, fmt), assignment_id
         if previous and previous.status == "draft_ready" and not previous.chat_version:
             return (
@@ -463,6 +470,8 @@ async def handle_draft(
             assignment_id
         ):
             return "La tarea cambió mientras preparaba el borrador. Revisa /borradores.", focus
+        if process:
+            process.finish()
         latest.drafts[str(assignment_id)] = rec
         store.save(latest)
     return await preview(store, rec, sender, fmt), assignment_id

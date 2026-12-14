@@ -275,6 +275,25 @@ En el chat privado, prueba «Revisa qué archivos necesita la tarea de sistemas 
 
 Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Telegram confirma cuando recibe la solicitud y avisa cuando el agente empieza a generar. Espera el archivo o el aviso de error antes de repetir el comando. Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
 
+### Consultar y detener procesos en Telegram
+
+Cuando envías `/hacer`, `/corregir` o `/revisar`, el bot te da un ID de proceso y un botón **Detener**. Puedes seguir usando comandos mientras trabaja. Las preguntas normales de IA también aparecen en `/estado`. Solo el propietario puede usar los controles en su chat privado.
+
+| Comando | Qué hace |
+| --- | --- |
+| `/procesos` o `/estado` | Muestra la actividad actual, la fase, el tiempo transcurrido y cuántas solicitudes esperan. |
+| `/estado ID` | Busca una solicitud activa o en espera. |
+| `/cola` | Lista las solicitudes pendientes en orden de llegada y sus IDs. |
+| `/detener ID` | Interrumpe el proceso activo o retira una solicitud de la cola. Admite también `#ID`. |
+
+Por ejemplo, si recibes `#ab12cd34`, usa `/estado ab12cd34` y, si hace falta, `/detener ab12cd34`. Durante la generación se muestran el proveedor y el tiempo de IA frente al límite configurado, en minutos y segundos. El límite corresponde al agente. La comprobación de UEDi y el envío a Telegram pueden añadir tiempo.
+
+**El ID del proceso y el código del borrador sirven para acciones distintas.** Si detienes una corrección antes de guardar, sigue vigente el borrador anterior. Una vez guardado, el bot termina de enviar el resultado. Usa `/borradores` para consultar su código. `/cancelar CÓDIGO` cancela un borrador listo o su entrega automática.
+
+El bot atiende una ejecución de IA por vez y admite hasta cinco solicitudes en espera. Usa la configuración vigente al iniciar cada solicitud. Retirar una solicitud en espera no consume cuota. Interrumpir una ejecución iniciada no recupera el consumo previo.
+
+La cola vive en memoria en la PC del bot. Al reiniciar, los procesos pendientes se pierden y no se vuelven a ejecutar. Consulta `/borradores` antes de repetir una petición. Estos controles no administran los trabajos de la API, los cuestionarios ni los temporizadores de respaldo.
+
 ### Redacción y revisión de borradores
 
 El estilo controla cómo redacta la IA. La plantilla controla cómo se ve el PDF. Elige el estilo en el chat privado antes de pedir `/hacer` o una corrección de contenido.

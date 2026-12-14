@@ -1147,7 +1147,28 @@ async def test_chat_draft_uses_selected_provider_and_tracks_quota(
 async def test_chat_rejects_unsupported_files_without_charging(draft_chat):
     bot, controller, _tg, moodle, prompts = draft_chat
     moodle.file_configs["filetypeslist"] = ".docx"
-    assert "no admite" in await bot.answer("/hacer 9")
+    assert "no puede generar" in await bot.answer("/requisitos 9")
+    assert "no puede generar" in await bot.answer("/hacer 9")
     assert not prompts
     assert bot.state.asked == 0
     assert not controller.draft_store.load().drafts
+
+
+async def test_pdf_draft_explains_moodle_edit_block(draft_chat):
+    bot, _controller, _tg, moodle, prompts = draft_chat
+    moodle.attempt["canedit"] = False
+    report = await bot.answer("/requisitos 9")
+    assert ".pdf" in report
+    assert "Moodle does not allow editing" in report
+    assert "/hacer 9" not in report
+    assert "Moodle does not allow editing" in await bot.answer("/hacer 9")
+    assert not prompts
+
+
+async def test_pdf_draft_explains_file_size_rejection(draft_chat):
+    bot, _controller, _tg, moodle, prompts = draft_chat
+    moodle.file_configs["maxsubmissionsizebytes"] = "128"
+    reply = await bot.answer("/hacer 9")
+    assert "limit of 128 bytes" in reply
+    assert len(prompts) == 1
+    assert "upload" not in moodle.calls

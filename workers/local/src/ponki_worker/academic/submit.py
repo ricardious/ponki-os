@@ -267,7 +267,7 @@ async def plan(
     if size := int(setting.get("maxsubmissionsizebytes") or 0):
         refuse_many = [f.name for f in files if len(f.data) > size]
         if refuse_many:
-            refuse(f"over {size // 1024} KiB: {', '.join(refuse_many)}")
+            refuse(f"over the limit of {size} bytes per file: {', '.join(refuse_many)}")
     for f in files:
         verdict = _accepts(setting.get("filetypeslist", ""), f.name)
         if verdict is None:

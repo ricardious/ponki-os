@@ -966,7 +966,9 @@ async def generate_draft_bundle(
                 created_at=now,
                 updated_at=now,
                 detail=(
-                    "accepted file types use Moodle groups that cannot be verified automatically"
+                    "PonkiOS no puede generar un archivo en los formatos admitidos por la tarea."
+                    if manual
+                    else "accepted file types use Moodle groups that cannot be verified"
                 ),
             )
 

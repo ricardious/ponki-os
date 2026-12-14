@@ -7,10 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ponki_worker.academic.autosubmit import (
+    RENDERABLE_TYPES,
     AgentRunFn,
     AutoDraftRecord,
     AutoDraftStore,
     AutoSubmitTelegramController,
+    choose_file_extension,
     compute_bundle_sha256,
     generate_draft_bundle,
     inspect_live_assignment,
@@ -222,9 +224,14 @@ async def handle_draft(
                 lines.append("Admite texto en línea.")
             for item in info.intro_attachments[:5]:
                 lines.append("Adjunto · " + plain(str(item.get("filename", "")))[:120])
-            if info.has_owner_work:
-                lines.append("Ya hay trabajo guardado en UEDi.")
-            if not info.problems:
+            if info.problems:
+                lines.append("Bloqueo detectado · " + "; ".join(info.problems)[:800])
+            elif (
+                info.takes_files
+                and choose_file_extension(info.filetypeslist) not in RENDERABLE_TYPES
+            ):
+                lines.append("PonkiOS no puede generar un archivo en los formatos admitidos.")
+            else:
                 lines.append(f"Para generar el borrador usa /hacer {assignment_id}. Consume cuota.")
             return fmt.esc("\n".join(lines)), assignment_id
         if previous and previous.status == "draft_ready" and action == "hacer":
@@ -267,7 +274,7 @@ async def handle_draft(
         if rec.status == "aborted_owner_activity":
             return "Ya hay trabajo tuyo en UEDi. No lo modifiqué.", assignment_id
         return (
-            "UEDi no admite este borrador. Consulta /requisitos antes de continuar.",
+            f"PonkiOS detuvo el borrador. {fmt.esc((rec.detail or 'Revisa /requisitos.')[:1000])}",
             assignment_id,
         )
     async with session_lock(store.state_path):

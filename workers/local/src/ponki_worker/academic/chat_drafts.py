@@ -20,6 +20,7 @@ from ponki_worker.academic.autosubmit import (
     inspect_live_assignment,
 )
 from ponki_worker.academic.draft_pdf import PDF_TEMPLATES, PdfTemplate
+from ponki_worker.academic.pdf_profile import PdfProfile, edit_profile
 from ponki_worker.academic.submit import read_files, read_text
 from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
 from ponki_worker.agents.base import AgentOutput, session_lock
@@ -33,6 +34,7 @@ class Request:
     changes: str = ""
     template: str | None = None
     cover: bool | None = None
+    refresh: bool = False
 
 
 def normalize(text: str) -> str:
@@ -47,6 +49,8 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
     words = text.split(maxsplit=1)
     command = words[0].split("@")[0].lower()
     arg = words[1] if len(words) > 1 else ""
+    if command == "/perfil":
+        return Request("perfil", changes=arg)
     if command == "/plantilla":
         parts = arg.split(maxsplit=1)
         return Request("plantilla", parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
@@ -56,6 +60,10 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
         split = re.split(r"(?<!\S)--(?!\S)", arg, maxsplit=1)
         option_text = split[0]
         instructions = split[1] if len(split) == 2 else ""
+        refresh = False
+        if command == "/corregir":
+            option_text, count = re.subn(r"(?<!\S)--datos(?!\S)", "", option_text)
+            refresh = bool(count)
         flags = re.findall(r"(?<!\S)--(portada|sin-portada)(?!\S)", option_text)
         if len(flags) > 1:
             return Request("invalid_cover")
@@ -68,7 +76,9 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
             code_and_changes = target.split(maxsplit=1)
             target = code_and_changes[0] if code_and_changes else ""
             instructions = code_and_changes[1] if len(code_and_changes) > 1 else ""
-        return Request(command[1:], normalize(target), instructions.strip(), template, cover)
+        return Request(
+            command[1:], normalize(target), instructions.strip(), template, cover, refresh
+        )
     line = normalize(text).removeprefix("por favor ").strip(" ¿?!.")
     match = re.fullmatch(
         r"(?:(?:puedes|podrias) )?(?:haz|hacer|realiza|resolver|resuelve|prepara|genera)"
@@ -185,30 +195,39 @@ def configure_template(
         rows = [f"{key} · {value}" for key, value in sorted(config.pdf_templates.items())]
         return (
             f"Plantillas PDF: {', '.join(PDF_TEMPLATES)}.\n"
+            f"Predeterminada: {config.default_pdf_template}. Usa /plantilla global word.\n"
+            "minimalista y word son diseños sencillos. Guarda tus datos con /perfil.\n"
             "universitaria e informe incluyen portada. latex tiene estilo de artículo.\n"
             "Para cambiar solo el diseño sin IA: /corregir CÓDIGO --plantilla latex --portada\n"
             "Usa /plantilla ID_CURSO NOMBRE o /plantilla ID_CURSO default. "
             "Consulta los IDs con ponki academic courses.\n" + "\n".join(rows[:40])
         ).rstrip()
+    if normalize(request.target) == "global":
+        if request.changes:
+            name = normalize(request.changes)
+            selected = "academico" if name == "default" else template_name(name)
+            if selected is None:
+                return f"Elige {', '.join(PDF_TEMPLATES)} o default."
+            config.default_pdf_template = selected
+            controller.config_store.save(config)
+        return f"Plantilla predeterminada · {config.default_pdf_template}."
     if not snapshot:
         return "Sincroniza UEDi en la PC con ponki academic sync."
     course = next((c for c in snapshot.courses if str(c.id) == request.target), None)
     if course is None:
         return "No encontré ese curso. Consulta el ID con ponki academic courses."
     name = normalize(request.changes)
-    if not name:
-        return (
-            f"Plantilla del curso {course.id} · {config.pdf_templates.get(course.id, 'academico')}."
-        )
-    if name == "default":
-        config.pdf_templates.pop(course.id, None)
-    else:
-        selected = template_name(name)
-        if selected is None:
-            return f"Elige {', '.join(PDF_TEMPLATES)} o default."
-        config.pdf_templates[course.id] = selected
-    controller.config_store.save(config)
-    return f"Plantilla del curso {course.id} · {config.pdf_templates.get(course.id, 'academico')}."
+    if name:
+        if name == "default":
+            config.pdf_templates.pop(course.id, None)
+        else:
+            selected = template_name(name)
+            if selected is None:
+                return f"Elige {', '.join(PDF_TEMPLATES)} o default."
+            config.pdf_templates[course.id] = selected
+        controller.config_store.save(config)
+    current = config.pdf_templates.get(course.id, config.default_pdf_template)
+    return f"Plantilla del curso {course.id} · {current}."
 
 
 async def handle_draft(
@@ -223,6 +242,18 @@ async def handle_draft(
 ) -> tuple[str, int | None]:
     fmt = Fmt(html=html)
     store = controller.draft_store
+    profile_path = controller.config_store.path.with_name("pdf_profile.json")
+    if request.action == "perfil":
+        args = request.changes.split(maxsplit=1)
+        course_id = None
+        if args and args[0].isdecimal():
+            course_id = int(args[0])
+            if not snapshot or not any(c.id == course_id for c in snapshot.courses):
+                return "Consulta el ID con ponki academic courses y sincroniza UEDi.", focus
+            args = args[1].split(maxsplit=1) if len(args) > 1 else []
+        field = normalize(args[0]) if args else ""
+        value = args[1] if len(args) > 1 else ""
+        return fmt.esc(edit_profile(profile_path, course_id, field, value)), focus
     if request.action == "invalid_cover":
         return "Elige solo --portada o --sin-portada.", focus
     if request.action == "plantilla":
@@ -249,7 +280,12 @@ async def handle_draft(
         previous = records[0]
         if action == "ver":
             return await preview(store, previous, sender, fmt), previous.assignment_id
-        if not request.changes and not request.template and request.cover is None:
+        if (
+            not request.changes
+            and not request.template
+            and request.cover is None
+            and not request.refresh
+        ):
             return "Usa /corregir CÓDIGO cambios.", focus
         course_id, assignment_id = previous.course_id, previous.assignment_id
     else:
@@ -345,7 +381,7 @@ async def handle_draft(
         pdf_template: PdfTemplate = (
             template_name(request.template)
             or (previous.pdf_template if action == "corregir" and previous else None)
-            or config.pdf_templates.get(course_id, "academico")
+            or config.pdf_templates.get(course_id, config.default_pdf_template)
         )
         rec = await generate_draft_bundle(
             client,
@@ -356,6 +392,7 @@ async def handle_draft(
             trigger_reason="manual",
             run_agent=generate,
             pdf_template=pdf_template,
+            pdf_profile=PdfProfile.load(profile_path).lines(course_id),
             cover=request.cover,
             restyle=previous if action == "corregir" and not request.changes else None,
             now=controller.now(),

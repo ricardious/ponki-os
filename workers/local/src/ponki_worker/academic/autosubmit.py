@@ -87,6 +87,7 @@ class AutoSubmitConfig(BaseModel):
     accept_submission_statement: bool = True
     upload_moodle_draft: bool = True
     save_to_obsidian: bool = True
+    default_pdf_template: PdfTemplate = "academico"
     pdf_templates: dict[int, PdfTemplate] = Field(default_factory=dict)
     auto_quiz_enabled: bool = False
     quiz_target: str | None = None
@@ -882,6 +883,7 @@ async def generate_draft_bundle(
     pdf_template: PdfTemplate | None = None,
     cover: bool | None = None,
     restyle: AutoDraftRecord | None = None,
+    pdf_profile: list[str] | None = None,
     notes_store: NotesStore | None = None,
     now: datetime | None = None,
 ) -> AutoDraftRecord:
@@ -1012,6 +1014,7 @@ async def generate_draft_bundle(
                     raw_content,
                     pdf_template,
                     cover=parsed.deliverable.cover,
+                    profile=pdf_profile if manual else None,
                 )
             except ValueError:
                 raise DraftError("No pude maquetar el PDF. Prueba otra plantilla.") from None

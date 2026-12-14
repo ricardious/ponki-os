@@ -96,6 +96,7 @@ class Plan:
     current: list[str]
     status: str
     modified: int
+    has_owner_work: bool = False
     takes_files: bool = True
     text: str | None = None  # what will be in the online text; None: not used
     new_text: bool = False
@@ -215,6 +216,11 @@ async def plan(
         current=[plain(f.get("filename")) for f in submitted_files(status)],
         status=plain(submission.get("status") or "new"),
         modified=int(submission.get("timemodified") or 0),
+    )
+    result.has_owner_work = bool(
+        result.current
+        or result.status in ("draft", "submitted")
+        or plain(submitted_text(status) or "")
     )
     configs = [c for c in item.get("configs") or [] if c.get("subtype") == "assignsubmission"]
     plugins = {c.get("plugin") for c in configs}

@@ -262,6 +262,25 @@ uv run ponki quiz practice export <RUN_ID> -o practica.html   # hoja HTML offlin
 uv run ponki quiz practice reminder-hour 20                   # hora local del recordatorio nocturno
 ```
 
+## Preparar una tarea desde Telegram
+
+En el chat privado, prueba «Revisa qué archivos necesita la tarea de sistemas operativos». PonkiOS busca el nombre en la última sincronización, pide el ID si hay varias coincidencias y consulta en vivo el enunciado, los adjuntos y los formatos admitidos en UEDi. Si falta la tarea, ejecuta `uv run ponki academic sync` en la PC.
+
+| Mensaje de ejemplo | Comando equivalente | Resultado |
+|---|---|---|
+| Revisa qué archivos necesita la tarea de álgebra | `/requisitos álgebra` | Consulta la tarea sin llamar al modelo. |
+| Haz la tarea de álgebra | `/hacer álgebra` | Genera un borrador y manda el archivo o el texto a Telegram. |
+| Corrige el segundo apartado | `/corregir CÓDIGO cambios` | Crea otra versión a partir del contenido anterior. |
+| Muéstrame cómo quedó | `/ver CÓDIGO` | Reenvía el entregable vigente sin generar otro. |
+
+Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
+
+**Privacidad y consumo.** Generar y corregir usan la cuota del agente de `/provider` y cuentan para el límite diario. El modelo recibe el enunciado, extractos de adjuntos compatibles y, al corregir, el contenido anterior. PonkiOS prepara un archivo PDF o de texto según el formato admitido, texto en línea o ambos. No genera archivos de Office ni ZIP. Si ya hay trabajo tuyo en Moodle, el bot lo respeta.
+
+**Entrega manual.** No hace falta habilitar `autosubmit`. Un borrador creado por chat queda fuera del respaldo automático, incluso si tienes el temporizador activo. Si la tarea ya tiene un borrador automático pendiente, el bot lo muestra y conserva su programación. Para sustituirlo, revisa y cancela primero ese respaldo con `/cancelar CÓDIGO`.
+
+Revisa los archivos y usa `/entregar CÓDIGO` solo cuando quieras enviarlos a UEDi. Cada corrección válida reemplaza el código de la versión anterior. Si Moodle exige una declaración, lee el texto y escribe `/entregar CÓDIGO acepto` únicamente si la aceptas. La guía de estudio nunca se entrega.
+
 ## 9. Borrador automático y respaldo de entregas (opcional, ADR-0028)
 
 Desactivado por defecto hasta que lo preautorices localmente en `~/.config/ponki/auto_submit.json` (`0600`). Cuando está activo:

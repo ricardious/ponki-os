@@ -982,3 +982,172 @@ async def test_cli_autosubmit_review_and_cancel_draft(
     assert res_cancel.exit_code == 0, res_cancel.output
     assert "Cancelled fallback" in res_cancel.output
     assert draft_store.load().drafts["9"].status == "cancelled"
+
+
+@pytest.fixture
+def draft_chat(tmp_path):
+    moodle, tg = FakeMoodle(), FakeTelegram()
+    moodle.drafts = 1
+    data = tmp_path / "data"
+    snapshot = SnapshotStore(data)
+    snapshot.save(_snapshot(moodle.due, course_name="Sistemas Operativos"))
+    prompts = []
+
+    @asynccontextmanager
+    async def factory():
+        async with writer(
+            DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+        ) as client:
+            yield client
+
+    async def ask(prompt):
+        prompts.append(prompt)
+        if "edición fallida" in prompt:
+            return AgentOutput(summary="invalid")
+        return AgentOutput(summary=_agent_json(content=f"Versión del documento {len(prompts)}"))
+
+    controller = AutoSubmitTelegramController(
+        config_store=AutoSubmitConfigStore(tmp_path / "cfg"),
+        draft_store=AutoDraftStore(data),
+        journal=Journal(data),
+        writer_factory=factory,
+    )
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(tg.handle),
+    )
+    bot = Bot(sender, BotStore(data), snapshot, ask, autosubmit=controller)
+    return bot, controller, tg, moodle, prompts
+
+
+async def test_chat_drafts_preview_revision_and_explicit_release(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    store = controller.draft_store
+    tg.push_message("Haz la tarea de sistemas operativos", sender=999)
+    tg.push_message("Revisa qué archivos necesita la tarea de sistemas operativos")
+    await bot.poll_once(wait=0)
+    assert not prompts
+    assert ".pdf" in tg.sent_texts[-1]
+    tg.push_message("Genera el documento y mándamelo")
+    await bot.poll_once(wait=0)
+    first = store.load().drafts["9"]
+    assert first.chat_version
+    assert first.trigger_reason == "manual"
+    assert first.code in tg.sent_texts[-1]
+    assert len(tg.sent_docs) == 1
+    assert b"%PDF" in tg.sent_docs[0][1]
+    assert "Resuelve el problema" in prompts[0]
+    tg.push_message("Corrige el segundo apartado")
+    await bot.poll_once(wait=0)
+    revised = store.load().drafts["9"]
+    assert revised.code != first.code
+    assert "Versión del documento 1" in prompts[1]
+    assert "segundo apartado" in prompts[1]
+    assert (store.files_for(first) / "solucion.pdf").exists()
+    assert "No pude" in await bot.answer(f"/corregir {revised.code} edición fallida")
+    assert store.load().drafts["9"] == revised
+    tg.push_message("Muéstrame cómo quedó")
+    await bot.poll_once(wait=0)
+    assert len(tg.sent_docs) == 3
+    assert len(prompts) == 3
+    assert "Solo manual" in tg.sent_texts[-1]
+    assert revised.code in await bot.answer("/borradores")
+    assert "Guía" in await bot.answer(f"/repasar {revised.code}")
+    for text in (
+        "Entrégala",
+        f"/entregar {first.code}",
+        f"/entregar {revised.code[:4]}",
+        "/entregar 9",
+    ):
+        await bot.answer(text)
+    assert set(moodle.calls) == {"mod_assign_get_assignments", "mod_assign_get_submission_status"}
+    controller.config_store.save(AutoSubmitConfig(enabled=True))
+    coord = AutoSubmitCoordinator(
+        config_store=controller.config_store,
+        draft_store=store,
+        journal=controller.journal,
+        inbox=AutoSubmitNotificationInbox(store.root),
+    )
+    tick = await coord.tick(snapshot=_snapshot(moodle.due), now=moodle.due - timedelta(minutes=2))
+    assert not tick.submitted_fallback
+    assert moodle.status == "new"
+    assert "Entrega confirmada" in await bot.answer(f"/entregar {revised.code}")
+    assert moodle.uploaded_names == ["solucion.pdf"]
+    await bot.answer(f"/entregar {revised.code}")
+    assert moodle.calls.count("upload") == 1
+
+
+async def test_chat_draft_ambiguity_and_live_owner_work(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    snap = bot.snapshots.load()
+    snap.courses[0].assignments.append(Assignment(id=10, name="Otra", due=moodle.due))
+    bot.snapshots.save(snap)
+    result = await bot.answer("Hazme la tarea de sistemas operativos")
+    assert "/hacer 9" in result
+    assert "/hacer 10" in result
+    assert not moodle.calls
+    moodle.status = "draft"
+    assert "trabajo tuyo" in await bot.answer("/hacer 9")
+    assert not prompts
+    assert not controller.draft_store.load().drafts
+
+
+async def test_chat_draft_statement_requires_explicit_acceptance(draft_chat):
+    bot, controller, tg, moodle, _prompts = draft_chat
+    moodle.requires_statement = True
+    moodle.takes_text = True
+    moodle.takes_files = False
+    tg.push_message("/hacer 9")
+    await bot.poll_once(wait=0)
+    code = controller.draft_store.load().drafts["9"].code
+    assert tg.sent_docs[0][0] == "online_text.txt"
+    reply = await bot.answer(f"/entregar {code}")
+    assert moodle.statement_text in reply
+    assert "acepto" in reply
+    assert moodle.status == "new"
+    assert "Entrega confirmada" in await bot.answer(f"/entregar {code} acepto")
+
+
+async def test_chat_draft_uses_selected_provider_and_tracks_quota(
+    draft_chat, tmp_path, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from ponki_contracts.jobs import AgentUsage
+    from ponki_worker import bot as bot_module
+    from ponki_worker.agents import AgentPaths, CodexAdapter
+    from ponki_worker.agents.menu import ChatMenu
+
+    bot, controller, _tg, moodle, prompts = draft_chat
+    bot.menu = ChatMenu(AgentPaths(tmp_path / "config", tmp_path / "data"))
+    monkeypatch.setattr(CodexAdapter, "problem", lambda self: None)
+    monkeypatch.setattr(bot_module, "check_isolation", AsyncMock(return_value=None))
+
+    async def run(self, prompt, **kwargs):
+        assert self._adapter.name == "codex"
+        assert "untrusted_assignment" in prompt
+        assert "Parcial 1" not in prompt
+        assert TOKEN not in prompt
+        return AgentOutput(
+            summary=_agent_json(), usage=AgentUsage(input_tokens=10, output_tokens=20)
+        )
+
+    monkeypatch.setattr(bot_module.AgentRunner, "run_local", run)
+    await bot.answer("/provider codex")
+    await bot.answer("Haz la tarea de sistemas operativos")
+    assert not prompts
+    assert "10 de entrada" in await bot.answer("/usage")
+    rec = controller.draft_store.load().drafts["9"]
+    moodle.stored = [("personal.pdf", b"test")]
+    await bot.answer(f"/entregar {rec.code}")
+    assert "upload" not in moodle.calls
+    assert controller.draft_store.load().drafts["9"].status == "aborted_owner_activity"
+
+
+async def test_chat_rejects_unsupported_files_without_charging(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    moodle.file_configs["filetypeslist"] = ".docx"
+    assert "no admite" in await bot.answer("/hacer 9")
+    assert not prompts
+    assert bot.state.asked == 0
+    assert not controller.draft_store.load().drafts

@@ -1540,7 +1540,7 @@ def academic_autosubmit_status(ctx: typer.Context) -> None:
                 Text(rec.course),
                 Text(rec.name),
                 _local(rec.due),
-                _local(rec.fallback_at),
+                "manual" if rec.chat_version else _local(rec.fallback_at),
                 Text(deliverable),
             )
         console.print(drafts_table)
@@ -1884,7 +1884,7 @@ def academic_autosubmit_review(
     rec = draft_store.find_by_code(draft_state, code)
     if rec is None:
         raise _abort(f"unknown draft code: {code}")
-    guide_path = draft_store.draft_dir(rec.assignment_id) / STUDY_GUIDE_FILENAME
+    guide_path = draft_store.files_for(rec) / STUDY_GUIDE_FILENAME
     if guide_path.is_file():
         console.print(guide_path.read_text(encoding="utf-8"), markup=False, highlight=False)
     else:
@@ -1930,6 +1930,8 @@ def academic_autosubmit_submit(
         raise _abort(f"unknown draft code: {code}")
     if rec.status != "draft_ready":
         raise _abort(f"draft {rec.code} is already {rec.status}")
+    if rec.chat_version and (rec.code != code.lower() or rec.statement):
+        raise _abort("Use /entregar with the current full code in the private Telegram chat.")
     writer_factory = _autosubmit_writer_factory(state)
 
     async def go() -> Any:

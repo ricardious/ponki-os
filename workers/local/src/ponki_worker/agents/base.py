@@ -163,7 +163,8 @@ class AgentRunner:
             log = self._paths.logs / f"local-{uuid4()}.log"
             self._write_log(log, result)
             reason = "timed out" if result.timed_out else "gave no usable result"
-            raise HandlerFailedError("agent_failed", f"{self._adapter.name} {reason}; see {log}")
+            code = "agent_timeout" if result.timed_out else "agent_failed"
+            raise HandlerFailedError(code, f"{self._adapter.name} {reason}; see {log}")
         return replace(output, summary=clean_text(output.summary, secrets))
 
     def _write_log(self, path: Path, result: SandboxResult) -> None:

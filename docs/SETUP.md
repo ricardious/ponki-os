@@ -275,6 +275,20 @@ En el chat privado, prueba «Revisa qué archivos necesita la tarea de sistemas 
 
 Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Telegram confirma cuando recibe la solicitud y avisa cuando el agente empieza a generar. Espera el archivo o el aviso de error antes de repetir el comando. Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
 
+### Plantillas PDF e instrucciones
+
+`/hacer ID -- instrucciones` pasa instrucciones al agente al crear el borrador. Añade `--plantilla laboratorio` antes de `--` para elegir el diseño de ese documento.
+
+```text
+/hacer 123 --plantilla laboratorio -- Incluye una portada y una tabla de resultados.
+/plantilla 45 ejercicios
+/corregir CÓDIGO --plantilla academico -- Resume las conclusiones.
+```
+
+`academico` es la opción predeterminada. `laboratorio` propone objetivos, procedimiento, resultados y conclusiones. `ejercicios` organiza problemas con desarrollo y respuesta. `/plantilla` muestra las opciones, y `/plantilla ID_CURSO default` restaura el diseño predeterminado del curso. Puedes ver los IDs de curso con `uv run ponki academic courses`.
+
+Las correcciones conservan la plantilla del borrador salvo que elijas otra. PonkiOS aplica márgenes, fuentes, encabezados, tablas simples y números de página en PDF. El modelo prepara el contenido siguiendo los requisitos de la tarea. Las plantillas solo cambian los PDF de borradores solicitados por chat.
+
 **Privacidad y consumo.** Generar y corregir usan la cuota del agente de `/provider` y cuentan para el límite diario. El modelo recibe el enunciado, extractos de adjuntos compatibles y, al corregir, el contenido anterior. PonkiOS prepara un archivo PDF o de texto según el formato admitido, texto en línea o ambos. No genera archivos de Office ni ZIP. Si ya hay trabajo tuyo en Moodle, el bot lo respeta.
 
 **Entrega manual.** No hace falta habilitar `autosubmit`. Un borrador creado por chat queda fuera del respaldo automático, incluso si tienes el temporizador activo. Si la tarea ya tiene un borrador automático pendiente, el bot lo muestra y conserva su programación. Para sustituirlo, revisa y cancela primero ese respaldo con `/cancelar CÓDIGO`.

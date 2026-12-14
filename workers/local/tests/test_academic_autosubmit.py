@@ -1265,3 +1265,53 @@ async def test_chat_reports_uedi_session_failure(draft_chat, monkeypatch):
     assert "sesión de UEDi" in reply
     assert "detalle privado" not in reply
     assert not prompts
+
+
+async def test_chat_pdf_template_preferences_and_instructions(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    assert "Plantilla inválida" in await bot.answer("/hacer 9 --plantilla desconocida")
+    assert not moodle.calls
+    assert "ejercicios" in await bot.answer("/plantilla 7 ejercicios")
+    assert not controller.config_store.load().enabled
+    reply = await bot.answer("/hacer 9 -- Usa las referencias en APA 7.")
+    assert "Plantilla ejercicios" in reply
+    assert "Usa las referencias en APA 7." in prompts[0]
+    assert "Plantilla PDF ejercicios" in prompts[0]
+    record = controller.draft_store.load().drafts["9"]
+    assert "academico" in await bot.answer("/plantilla 7 default")
+    reply = await bot.answer(f"/corregir {record.code} Resume las conclusiones.")
+    assert "Plantilla ejercicios" in reply
+    record = controller.draft_store.load().drafts["9"]
+    reply = await bot.answer(f"/corregir {record.code} --plantilla laboratorio -- Añade una tabla.")
+    assert "Plantilla laboratorio" in reply
+    assert "Añade una tabla." in prompts[-1]
+    assert controller.draft_store.load().drafts["9"].pdf_template == "laboratorio"
+    assert "upload" not in moodle.calls
+
+
+async def test_one_off_template_keeps_moodle_file_requirements(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    moodle.file_configs["filetypeslist"] = ".txt"
+    await bot.answer("/hacer 9 --plantilla laboratorio -- Añade instrucciones.")
+    record = controller.draft_store.load().drafts["9"]
+    assert record.deliverable_files == ["solucion.txt"]
+    assert record.pdf_template is None
+    assert "Añade instrucciones." in prompts[0]
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+def test_styled_pdf_keeps_headings_tables_and_later_pages(tmp_path):
+    from ponki_worker.academic.draft_pdf import render_draft_pdf
+    from ponki_worker.notes.pdf import read_pdf
+
+    path = tmp_path / "draft.pdf"
+    body = "## Resultados\n| Estado | Tiempo |\n| --- | --- |\n| Listo | 24 ms |\n\n" + "\n".join(
+        f"Observación número {i} sobre el resultado." for i in range(90)
+    )
+    path.write_bytes(render_draft_pdf("Medición", "Laboratorio", body, "laboratorio", cover=True))
+    document = read_pdf(path)
+    assert "Medición" in document.pages[0]
+    assert "1. Resultados" in document.pages[1]
+    assert "24 ms" in document.pages[1]
+    assert "Observación número 89" in document.pages[-1]
+    assert f"Página {len(document.pages)}" in document.pages[-1]

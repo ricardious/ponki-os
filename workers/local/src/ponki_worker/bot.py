@@ -85,6 +85,7 @@ def format_help(*, html: bool = False) -> str:
             "• /requisitos ID — ver el enunciado y los formatos\n"
             "• /ver CÓDIGO — recibir los archivos\n"
             "• /corregir CÓDIGO cambios — generar una nueva versión\n"
+            "• /perfil — guarda tus datos para los PDF en la PC\n"
             "• /plantilla — consulta o cambia la plantilla PDF de un curso\n"
             "• /borradores — borradores listos y recientes\n"
             f"• {fmt.code('/entregar CÓDIGO')} · {fmt.code('/cancelar CÓDIGO')} · "

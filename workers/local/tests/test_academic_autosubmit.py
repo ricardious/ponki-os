@@ -1376,3 +1376,93 @@ def test_typeset_pdf_treats_input_as_text(tmp_path, template, pages):
     assert len(doc.pages) == pages
     assert "panic" in doc.pages[-1]
     assert "Final" in doc.pages[-1]
+
+
+async def test_profile_is_private_local_and_course_specific(draft_chat):
+    from ponki_worker.academic.pdf_profile import PdfProfile
+
+    bot, controller, _tg, moodle, prompts = draft_chat
+    for command in (
+        "/perfil nombre Estudiante <A>",
+        "/perfil carné 0001",
+        "/perfil 7 docente Docente local",
+        "/perfil 7 sección B",
+    ):
+        assert "guardado" in await bot.answer(command)
+    path = controller.config_store.path.with_name("pdf_profile.json")
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "Estudiante &lt;A&gt;" in await bot.answer("/perfil", html=True)
+    assert "Docente local" in await bot.answer("/perfil 7")
+    assert "Docente local" not in await bot.answer("/perfil")
+    assert PdfProfile.load(path).lines(8) == ["Nombre: Estudiante <A>", "Carné: 0001"]
+    assert "inválido" in await bot.answer("/perfil docente Alguien")
+    assert "inválido" in await bot.answer("/perfil nombre " + ("x" * 101))
+    assert "Consulta el ID" in await bot.answer("/perfil 77 seccion C")
+    await bot.answer("/perfil 7 seccion -")
+    assert "Sección: B" not in await bot.answer("/perfil 7")
+    assert "borrado" in await bot.answer("/perfil borrar")
+    assert PdfProfile.load(path) == PdfProfile()
+    assert not prompts
+    assert not bot.state.history
+    assert not moodle.calls
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+async def test_profile_refresh_keeps_identity_out_of_prompts(draft_chat):
+    from ponki_worker.notes.pdf import read_pdf
+
+    bot, controller, _tg, moodle, prompts = draft_chat
+    store = controller.draft_store
+    assert "minimalista" in await bot.answer("/plantilla global minimalista")
+    assert "word" in await bot.answer("/plantilla 7 word")
+    await bot.answer("/perfil nombre EjemploPrivado")
+    await bot.answer("/hacer 9")
+    first = store.load().drafts["9"]
+    assert first.pdf_template == "word"
+
+    def pdf_text(rec):
+        return "\n".join(read_pdf(store.files_for(rec) / rec.deliverable_files[0]).pages)
+
+    assert "EjemploPrivado" in pdf_text(first)
+    assert "EjemploPrivado" not in (store.files_for(first) / "source.json").read_text()
+    await bot.answer("/perfil nombre ReemplazoPrivado")
+    await bot.answer(f"/corregir {first.code} --datos")
+    updated = store.load().drafts["9"]
+    assert updated.code != first.code
+    assert "ReemplazoPrivado" in pdf_text(updated)
+    assert "EjemploPrivado" not in pdf_text(updated)
+    assert "EjemploPrivado" in pdf_text(first)
+    assert len(prompts) == 1
+    await bot.answer(f"/corregir {updated.code} Resume el texto.")
+    assert len(prompts) == 2
+    assert "Privado" not in "".join(prompts)
+    assert "upload" not in moodle.calls
+    assert "minimalista" in await bot.answer("/plantilla 7 default")
+    assert "academico" in await bot.answer("/plantilla global default")
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+@pytest.mark.parametrize(
+    "template", ["minimalista", "word", "latex", "informe", "universitaria", "academico"]
+)
+@pytest.mark.parametrize("cover", [True, False])
+def test_profile_prints_once_on_first_page(tmp_path, template, cover):
+    from ponki_worker.academic.draft_pdf import render_draft_pdf
+    from ponki_worker.notes.pdf import read_pdf
+
+    path = tmp_path / "example.pdf"
+    path.write_bytes(
+        render_draft_pdf(
+            "Prueba",
+            "Curso",
+            "## Tema\nTexto",
+            template,
+            cover=cover,
+            profile=['Nombre: #panic("stop")', "Carné: 0001"],
+        )
+    )
+    pages = read_pdf(path).pages
+    assert len(pages) == (2 if cover else 1)
+    assert "panic" in pages[0]
+    assert "0001" in pages[0]
+    assert "".join(pages).count("0001") == 1

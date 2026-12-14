@@ -9,7 +9,16 @@ from typing import Literal
 
 import typst
 
-PdfTemplate = Literal["academico", "laboratorio", "ejercicios", "universitaria", "latex", "informe"]
+PdfTemplate = Literal[
+    "minimalista",
+    "word",
+    "academico",
+    "laboratorio",
+    "ejercicios",
+    "universitaria",
+    "latex",
+    "informe",
+]
 
 
 @dataclass(frozen=True)
@@ -28,6 +37,8 @@ class PdfStyle:
 
 
 PDF_TEMPLATES: dict[PdfTemplate, PdfStyle] = {
+    "minimalista": PdfStyle("Usa títulos breves y párrafos directos."),
+    "word": PdfStyle("Usa títulos y párrafos convencionales."),
     "universitaria": PdfStyle("Usa secciones y conclusiones.", cover=True),
     "latex": PdfStyle("Usa resumen, secciones y conclusiones. Escribe fórmulas en Unicode."),
     "informe": PdfStyle(
@@ -133,7 +144,9 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
             continue
         if match := re.match(r"^#{1,6}\s+(.+)", line):
             name = match[1]
-            if template != "informe" and not (template == "latex" and name.lower() == "resumen"):
+            if template not in ("informe", "minimalista", "word") and not (
+                template == "latex" and name.lower() == "resumen"
+            ):
                 section += 1
                 if not re.match(r"^\d+[.)]?\s", name):
                     name = f"{section}. {name}"
@@ -144,7 +157,13 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
 
 
 def render_draft_pdf(
-    title: str, course: str, body: str, template: PdfTemplate, *, cover: bool | None = None
+    title: str,
+    course: str,
+    body: str,
+    template: PdfTemplate,
+    *,
+    cover: bool | None = None,
+    profile: list[str] | None = None,
 ) -> bytes:
     style = PDF_TEMPLATES[template].layout
     if cover is None:
@@ -152,6 +171,7 @@ def render_draft_pdf(
     if style is None:
         document = {
             "title": title,
+            "profile": profile or [],
             "course": course,
             "cover": cover,
             "style": template,
@@ -213,6 +233,11 @@ def render_draft_pdf(
         ensure_space(27)
         text(line, left, y, 20, bold=True, accent=True)
         y -= 27
+    for field in profile or []:
+        for entry in textwrap.wrap(field, width=48):
+            ensure_space(15)
+            text(entry, left, y, 10)
+            y -= 15
     if cover:
         start_page()
     else:

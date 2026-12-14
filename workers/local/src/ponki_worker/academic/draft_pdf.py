@@ -1,35 +1,49 @@
 """Deterministic layout for owner-requested assignment PDFs."""
 
+import json
 import re
 import textwrap
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
-PdfTemplate = Literal["academico", "laboratorio", "ejercicios"]
+import typst
+
+PdfTemplate = Literal["academico", "laboratorio", "ejercicios", "universitaria", "latex", "informe"]
 
 
 @dataclass(frozen=True)
-class PdfStyle:
-    structure: str
+class SimpleLayout:
     accent: str
     margin: int
     width: int
     leading: int
 
 
+@dataclass(frozen=True)
+class PdfStyle:
+    structure: str
+    layout: SimpleLayout | None = None
+    cover: bool = False
+
+
 PDF_TEMPLATES: dict[PdfTemplate, PdfStyle] = {
+    "universitaria": PdfStyle("Usa secciones y conclusiones.", cover=True),
+    "latex": PdfStyle("Usa resumen, secciones y conclusiones. Escribe fórmulas en Unicode."),
+    "informe": PdfStyle(
+        "Organiza el informe en objetivos, método, resultados y conclusiones.", cover=True
+    ),
     "academico": PdfStyle(
-        "Usa introducción, secciones y referencias si corresponden.", "0.12 0.22 0.36", 64, 82, 16
+        "Usa introducción, secciones y referencias si corresponden.",
+        SimpleLayout("0.12 0.22 0.36", 64, 82, 16),
     ),
     "laboratorio": PdfStyle(
         "Organiza en objetivos, procedimiento, resultados y conclusiones.",
-        "0.08 0.33 0.31",
-        54,
-        86,
-        15,
+        SimpleLayout("0.08 0.33 0.31", 54, 86, 15),
     ),
     "ejercicios": PdfStyle(
-        "Enumera los problemas y separa desarrollo y respuesta.", "0.30 0.22 0.39", 60, 84, 17
+        "Enumera los problemas y separa desarrollo y respuesta.",
+        SimpleLayout("0.30 0.22 0.39", 60, 84, 17),
     ),
 }
 
@@ -98,10 +112,59 @@ def encode_pdf(pages: list[list[str]]) -> bytes:
     return bytes(buf)
 
 
+def _blocks(body: str, template: PdfTemplate) -> list[dict]:
+    blocks = []
+    section = 0
+    rows: list[list[str]] = []
+    for raw in body.splitlines():
+        line = raw.strip().replace("**", "")
+        if line.count("|") >= 2:
+            cells = [part.strip() for part in line.strip("|").split("|")]
+            if all(re.fullmatch(r"[:-]+", cell) for cell in cells):
+                continue
+            if 2 <= len(cells) <= 8:
+                if not rows or len(rows[0]) != len(cells):
+                    rows = []
+                    blocks.append({"kind": "table", "value": rows})
+                rows.append(cells)
+                continue
+        rows = []
+        if not line:
+            continue
+        if match := re.match(r"^#{1,6}\s+(.+)", line):
+            name = match[1]
+            if template != "informe" and not (template == "latex" and name.lower() == "resumen"):
+                section += 1
+                if not re.match(r"^\d+[.)]?\s", name):
+                    name = f"{section}. {name}"
+            blocks.append({"kind": "heading", "value": name})
+        else:
+            blocks.append({"kind": "paragraph", "value": line})
+    return blocks
+
+
 def render_draft_pdf(
-    title: str, course: str, body: str, template: PdfTemplate, *, cover: bool = False
+    title: str, course: str, body: str, template: PdfTemplate, *, cover: bool | None = None
 ) -> bytes:
-    style = PDF_TEMPLATES[template]
+    style = PDF_TEMPLATES[template].layout
+    if cover is None:
+        cover = PDF_TEMPLATES[template].cover
+    if style is None:
+        document = {
+            "title": title,
+            "course": course,
+            "cover": cover,
+            "style": template,
+            "blocks": _blocks(body, template),
+        }
+        try:
+            return typst.compile(
+                Path(__file__).with_name("academic.typ"),
+                sys_inputs={"document": json.dumps(document, ensure_ascii=False)},
+                timestamp=0,
+            )
+        except typst.TypstError as exc:
+            raise ValueError("PDF layout failed") from exc
     left = style.margin
     right = 612 - left
     pages: list[list[str]] = []

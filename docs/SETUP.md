@@ -287,9 +287,27 @@ Tras consultar los requisitos también puedes escribir «Genera el documento y m
 
 `academico` es la opción predeterminada. `laboratorio` propone objetivos, procedimiento, resultados y conclusiones. `ejercicios` organiza problemas con desarrollo y respuesta. `/plantilla` muestra las opciones, y `/plantilla ID_CURSO default` restaura el diseño predeterminado del curso. Puedes ver los IDs de curso con `uv run ponki academic courses`.
 
+#### Cambiar el aspecto de un PDF que ya tienes
+
+Busca el código vigente con `/borradores`. Elige **una** de estas opciones y sustituye `CÓDIGO` por el del borrador, no por el ID de la tarea.
+
+| Comando de Telegram | Resultado |
+| --- | --- |
+| `/corregir CÓDIGO --plantilla universitaria` | Carátula centrada, tipografía clásica y títulos en vino. |
+| `/corregir CÓDIGO --plantilla latex` | Artículo con título centrado, texto justificado y tablas en blanco y negro. |
+| `/corregir CÓDIGO --plantilla informe` | Carátula alineada a la izquierda y tablas con encabezados azules. |
+| `/corregir CÓDIGO --portada` | Añade una portada al diseño actual. |
+| `/corregir CÓDIGO --sin-portada` | Quita la portada del diseño actual. |
+
+![Universitaria, artículo e informe con el mismo ejemplo ficticio](pdf-templates.png)
+
+Si solo cambias el diseño, PonkiOS reutiliza el texto y la guía de estudio **sin llamar a la IA**. Comprueba los requisitos en UEDi y devuelve el PDF por Telegram con un código nuevo. El código anterior deja de funcionar. No se entrega nada. Este cambio requiere un PDF manual con su fuente guardada en la PC.
+
+Puedes combinar las opciones, por ejemplo `/hacer 123 --plantilla latex --portada`. Las carátulas usan el curso y el título de la tarea. Los tres diseños se generan localmente con Typst, instalado por `uv`. La opción `latex` reproduce el estilo visual de un artículo y trata las fórmulas como texto Unicode. No ejecuta código TeX.
+
 Las correcciones conservan la plantilla del borrador salvo que elijas otra. PonkiOS aplica márgenes, fuentes, encabezados, tablas simples y números de página en PDF. El modelo prepara el contenido siguiendo los requisitos de la tarea. Las plantillas solo cambian los PDF de borradores solicitados por chat.
 
-**Privacidad y consumo.** Generar y corregir usan la cuota del agente de `/provider` y cuentan para el límite diario. El modelo recibe el enunciado, extractos de adjuntos compatibles y, al corregir, el contenido anterior. PonkiOS prepara un archivo PDF o de texto según el formato admitido, texto en línea o ambos. No genera archivos de Office ni ZIP. Si ya hay trabajo tuyo en Moodle, el bot lo respeta.
+**Privacidad y consumo.** Generar y corregir el contenido usan la cuota del agente de `/provider` y cuentan para el límite diario. El modelo recibe el enunciado, extractos de adjuntos compatibles y, al corregir, el contenido anterior. PonkiOS prepara un archivo PDF o de texto según el formato admitido, texto en línea o ambos. No genera archivos de Office ni ZIP. Si ya hay trabajo tuyo en Moodle, el bot lo respeta.
 
 **Entrega manual.** No hace falta habilitar `autosubmit`. Un borrador creado por chat queda fuera del respaldo automático, incluso si tienes el temporizador activo. Si la tarea ya tiene un borrador automático pendiente, el bot lo muestra y conserva su programación. Para sustituirlo, revisa y cancela primero ese respaldo con `/cancelar CÓDIGO`.
 

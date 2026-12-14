@@ -880,6 +880,8 @@ async def generate_draft_bundle(
     trigger_reason: Literal["margin", "short_window", "manual"],
     run_agent: AgentRunFn,
     pdf_template: PdfTemplate | None = None,
+    cover: bool | None = None,
+    restyle: AutoDraftRecord | None = None,
     notes_store: NotesStore | None = None,
     now: datetime | None = None,
 ) -> AutoDraftRecord:
@@ -935,20 +937,50 @@ async def generate_draft_bundle(
                 ),
             )
 
-    attachments = await _read_intro_attachments(client, info.intro_attachments)
-    prompt = build_draft_prompt(info, attachments, target_ext)
-    if pdf_template and target_ext == ".pdf":
-        prompt += (
-            f"\nPlantilla PDF {pdf_template}. {PDF_TEMPLATES[pdf_template].structure} "
-            "Si el enunciado exige otra estructura, respétala. En content, usa encabezados "
-            "Markdown ## y tablas simples separadas por | cuando ayuden. "
-            "Añade deliverable.cover=true solo si se solicita una portada. "
-            "PonkiOS aplica el diseño del PDF. Omite datos personales que no te hayan dado."
-        )
-    output = await run_agent(prompt, config.timeout_seconds)
-    if not output.complete:
-        raise DraftError("La respuesta del agente quedó incompleta.")
-    parsed = parse_agent_draft_response(output.summary)
+    if restyle is not None:
+        if (
+            not manual
+            or not restyle.chat_version
+            or restyle.assignment_id != assignment_id
+            or restyle.course_id != course_id
+            or not any(name.lower().endswith(".pdf") for name in restyle.deliverable_files)
+            or not info.takes_files
+        ):
+            raise DraftError("Solo puedes cambiar el diseño de un PDF creado por chat.")
+        try:
+            parsed = _AgentDraftResponse(
+                deliverable=_DeliverablePayload.model_validate_json(
+                    read_text(store.files_for(restyle) / "source.json")
+                ),
+                learning=_LearningPayload.model_validate(restyle.model_dump()),
+            )
+        except ValidationError:
+            raise DraftError("No pude leer el contenido original del borrador.") from None
+        if choose_file_extension(info.filetypeslist, parsed.deliverable.filename) != ".pdf":
+            raise DraftError("UEDi ya no permite el PDF original. Consulta /requisitos.")
+    else:
+        attachments = await _read_intro_attachments(client, info.intro_attachments)
+        prompt = build_draft_prompt(info, attachments, target_ext)
+        if pdf_template and target_ext == ".pdf":
+            prompt += (
+                f"\nPlantilla PDF {pdf_template}. {PDF_TEMPLATES[pdf_template].structure} "
+                "Si el enunciado exige otra estructura, respétala. En content, usa encabezados "
+                "Markdown ## y tablas simples separadas por | cuando ayuden. "
+                "Añade deliverable.cover=true solo si se solicita una portada. "
+                "PonkiOS aplica el diseño del PDF. Omite datos personales que no te hayan dado."
+            )
+        output = await run_agent(prompt, config.timeout_seconds)
+        if not output.complete:
+            raise DraftError("La respuesta del agente quedó incompleta.")
+        parsed = parse_agent_draft_response(output.summary)
+
+    if pdf_template:
+        if cover is not None:
+            parsed.deliverable.cover = cover
+        elif restyle is not None and restyle.pdf_template != pdf_template:
+            parsed.deliverable.cover = PDF_TEMPLATES[pdf_template].cover
+        elif restyle is None and PDF_TEMPLATES[pdf_template].cover:
+            parsed.deliverable.cover = True
 
     draft_dir = store.draft_dir(assignment_id)
     version = uuid4().hex if manual else None
@@ -973,9 +1005,16 @@ async def generate_draft_bundle(
             raise DraftError("El agente devolvió un archivo vacío.")
         if ext == ".pdf" and pdf_template:
             used_template = pdf_template
-            file_bytes = render_draft_pdf(
-                info.name, info.course, raw_content, pdf_template, cover=parsed.deliverable.cover
-            )
+            try:
+                file_bytes = render_draft_pdf(
+                    info.name,
+                    info.course,
+                    raw_content,
+                    pdf_template,
+                    cover=parsed.deliverable.cover,
+                )
+            except ValueError:
+                raise DraftError("No pude maquetar el PDF. Prueba otra plantilla.") from None
         elif ext == ".pdf":
             file_bytes = render_simple_pdf(info.name, raw_content)
         else:

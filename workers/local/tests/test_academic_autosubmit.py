@@ -1315,3 +1315,64 @@ def test_styled_pdf_keeps_headings_tables_and_later_pages(tmp_path):
     assert "24 ms" in document.pages[1]
     assert "Observación número 89" in document.pages[-1]
     assert f"Página {len(document.pages)}" in document.pages[-1]
+
+
+async def test_restyle_manual_pdf_without_model_or_submission(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    store = controller.draft_store
+    assert "universitaria" in await bot.answer("/plantilla")
+    await bot.answer("/hacer 9")
+    original = store.load().drafts["9"]
+    reply = await bot.answer(f"/corregir {original.code} --plantilla latex --portada")
+    assert "Plantilla latex" in reply
+    updated = store.load().drafts["9"]
+    assert original.code != updated.code
+    assert updated.summary == original.summary
+    assert updated.chat_version != original.chat_version
+    assert updated.code in (store.files_for(updated) / updated.study_guide_file).read_text()
+    source = json.loads((store.files_for(updated) / "source.json").read_text())
+    assert source["cover"]
+    assert source["content"] == "Versión del documento 1"
+    assert "Usa el código" in await bot.answer(f"/ver {original.code}")
+    await bot.answer(f"/corregir {updated.code} --sin-portada")
+    final = store.load().drafts["9"]
+    assert final.pdf_template == "latex"
+    assert not json.loads((store.files_for(final) / "source.json").read_text())["cover"]
+    assert len(prompts) == 1
+    assert "upload" not in moodle.calls
+
+
+async def test_cover_options_and_invalid_restyle(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    assert "Elige solo" in await bot.answer("/hacer 9 --portada --sin-portada")
+    await bot.answer("/hacer 9 --plantilla informe")
+    store = controller.draft_store
+    rec = store.load().drafts["9"]
+    assert json.loads((store.files_for(rec) / "source.json").read_text())["cover"]
+    moodle.file_configs["filetypeslist"] = ".txt"
+    assert "PDF original" in await bot.answer(f"/corregir {rec.code} --plantilla universitaria")
+    assert store.load().drafts["9"] == rec
+    assert len(prompts) == 1
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+@pytest.mark.parametrize(
+    ("template", "pages"), [("universitaria", 2), ("informe", 2), ("latex", 1)]
+)
+def test_typeset_pdf_treats_input_as_text(tmp_path, template, pages):
+    from ponki_worker.academic.draft_pdf import render_draft_pdf
+    from ponki_worker.notes.pdf import read_pdf
+
+    path = tmp_path / "example.pdf"
+    path.write_bytes(
+        render_draft_pdf(
+            "Título",
+            "Curso",
+            '## Prueba\n#panic("stop")\n|Estado|Valor|\n|---|---|\n|Final|25|',
+            template,
+        )
+    )
+    doc = read_pdf(path)
+    assert len(doc.pages) == pages
+    assert "panic" in doc.pages[-1]
+    assert "Final" in doc.pages[-1]

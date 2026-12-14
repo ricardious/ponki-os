@@ -242,6 +242,7 @@ class FakeMoodle:
 class FakeTelegram:
     def __init__(self) -> None:
         self.sent_texts: list[str] = []
+        self.buttons = []
         self.sent_docs: list[tuple[str, bytes]] = []
         self.queue: list[dict[str, Any]] = []
         self.next_id = 1
@@ -277,6 +278,8 @@ class FakeTelegram:
         payload = json.loads(request.content)
         if method == "sendMessage":
             self.sent_texts.append(payload["text"])
+            if "reply_markup" in payload:
+                self.buttons.append(payload["reply_markup"])
         return httpx.Response(200, json={"ok": True, "result": True})
 
 
@@ -1032,6 +1035,7 @@ async def test_chat_drafts_preview_revision_and_explicit_release(draft_chat):
     assert ".pdf" in tg.sent_texts[-1]
     tg.push_message("Genera el documento y mándamelo")
     await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
     first = store.load().drafts["9"]
     assert first.chat_version
     assert first.trigger_reason == "manual"
@@ -1041,6 +1045,7 @@ async def test_chat_drafts_preview_revision_and_explicit_release(draft_chat):
     assert "Resuelve el problema" in prompts[0]
     tg.push_message("Corrige el segundo apartado")
     await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
     revised = store.load().drafts["9"]
     assert revised.code != first.code
     assert "Versión del documento 1" in prompts[1]
@@ -1101,6 +1106,7 @@ async def test_chat_draft_statement_requires_explicit_acceptance(draft_chat):
     moodle.takes_files = False
     tg.push_message("/hacer 9")
     await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
     code = controller.draft_store.load().drafts["9"].code
     assert tg.sent_docs[0][0] == "online_text.txt"
     reply = await bot.answer(f"/entregar {code}")
@@ -1192,6 +1198,7 @@ async def test_chat_draft_reads_intro_pdf_and_replies(draft_chat):
     ]
     tg.push_message("/hacer 9")
     await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
     assert len(prompts) == 1
     assert excerpt in prompts[0]
     assert tg.sent_docs[0][0] == "solucion.pdf"
@@ -1223,6 +1230,7 @@ async def test_chat_reports_progress_before_generation_finishes(draft_chat):
     finally:
         finish.set()
         await asyncio.wait_for(request, timeout=3)
+        await bot.processes.wait_idle()
     assert tg.sent_docs[0][0] == "solucion.pdf"
 
 
@@ -1587,3 +1595,218 @@ async def test_structured_content_survives_restyle_and_rejects_bad_tables(draft_
     assert "formato inválido" in await bot.answer(f"/corregir {new.code} Cambia la tabla.")
     assert store.load().drafts["9"] == new
     assert "upload" not in moodle.calls
+
+
+async def test_live_draft_status_stop_and_queue(draft_chat):
+    import asyncio
+
+    bot, controller, tg, moodle, prompts = draft_chat
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+    original = bot.ask
+
+    async def slow(prompt):
+        if not started.is_set():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+        assert stopped.is_set()
+        return await original(prompt)
+
+    bot.ask = slow
+    tg.push_message("/hacer 9")
+    await asyncio.wait_for(bot.poll_once(wait=0), timeout=2)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    job = bot.processes.active
+    assert job
+    assert "/detener " + job.id in tg.sent_texts[0]
+    assert tg.buttons[0]["inline_keyboard"][0][0]["callback_data"] == "draft-stop:" + job.id
+    try:
+        tg.push_message("/procesos")
+        tg.push_message("/estado #" + job.id)
+        tg.push_message("/borradores")
+        tg.push_message("/hacer 9 -- Segundo")
+        tg.push_message("/hacer 9 -- Tercero")
+        tg.push_message("/cola")
+        await asyncio.wait_for(bot.poll_once(wait=0), timeout=2)
+        assert "Generando contenido" in tg.sent_texts[2]
+        assert "Tarea 9" in tg.sent_texts[2]
+        assert "05:00" in tg.sent_texts[3]
+        pending = [p.id for p, _ in bot.processes.pending]
+        assert len(pending) == 2
+        assert all(ref in tg.sent_texts[-1] for ref in pending)
+        assert "No consumió cuota" in await bot.answer("/detener " + pending[0])
+        assert "ya no está" in await bot.answer("/detener " + pending[0])
+        assert not stopped.is_set()
+        assert bot.state.asked == 1
+        assert "detenido" in await bot.answer("/detener " + job.id)
+        await asyncio.wait_for(bot.processes.wait_idle(), timeout=3)
+        assert stopped.is_set()
+        assert bot.state.asked == 2
+        assert len(prompts) == 1
+        assert "Tercero" in prompts[0]
+        assert len(tg.sent_docs) == 1
+        assert controller.draft_store.load().drafts["9"].code in tg.sent_texts[-1]
+        assert "No hay procesos" in await bot.answer("/procesos")
+        assert "vacía" in await bot.answer("/cola")
+        assert "upload" not in moodle.calls
+    finally:
+        await bot.processes.close()
+
+
+async def test_stop_button_is_owner_only_and_old_code_stays_valid(draft_chat):
+    import asyncio
+
+    bot, controller, tg, moodle, _prompts = draft_chat
+    await bot.answer("/hacer 9")
+    previous = controller.draft_store.load().drafts["9"]
+    started = asyncio.Event()
+
+    async def slow(_prompt):
+        started.set()
+        await asyncio.Event().wait()
+
+    bot.ask = slow
+    tg.push_message(f"/corregir {previous.code} Cambia el cierre")
+    await bot.poll_once(wait=0)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    data = "draft-stop:" + bot.processes.active.id
+
+    def click(sender):
+        tg.next_id += 1
+        tg.queue.append(
+            {
+                "update_id": tg.next_id,
+                "callback_query": {
+                    "id": "button",
+                    "data": data,
+                    "from": {"id": sender, "is_bot": False},
+                    "message": {"chat": {"id": OWNER_CHAT, "type": "private"}},
+                },
+            }
+        )
+
+    try:
+        click(999)
+        await bot.poll_once(wait=0)
+        assert bot.processes.active
+        click(OWNER_CHAT)
+        await bot.poll_once(wait=0)
+        assert "detenido" in tg.sent_texts[-1]
+        assert controller.draft_store.load().drafts["9"] == previous
+        assert "upload" not in moodle.calls
+        click(OWNER_CHAT)
+        await bot.poll_once(wait=0)
+        assert "ya no está" in tg.sent_texts[-1]
+    finally:
+        await bot.processes.close()
+
+
+async def test_process_limit_shutdown_and_no_replay(draft_chat):
+    from ponki_worker.draft_processes import MAX_PENDING
+
+    bot, controller, tg, _moodle, prompts = draft_chat
+    for _ in range(MAX_PENDING + 2):
+        tg.push_message("/hacer 9")
+    await bot.poll_once(wait=0)
+    assert "cola está llena" in tg.sent_texts[-1]
+    assert len(bot.processes.pending) == MAX_PENDING
+    await bot.processes.close()
+    assert not bot.processes.active
+    assert not bot.processes.pending
+    assert not prompts
+    assert not controller.draft_store.load().drafts
+    assert bot.store.load().offset == tg.next_id + 1
+
+
+async def test_review_background_stop_then_queued_question(draft_chat):
+    import asyncio
+
+    bot, controller, tg, _moodle, prompts = draft_chat
+    await bot.answer("/hacer 9")
+    previous = controller.draft_store.load().drafts["9"]
+    started = asyncio.Event()
+
+    async def agent(prompt):
+        if not started.is_set():
+            started.set()
+            await asyncio.Event().wait()
+        return AgentOutput(summary="Respuesta posterior")
+
+    bot.ask = agent
+    tg.push_message(f"/revisar {previous.code}")
+    await bot.poll_once(wait=0)
+    await asyncio.wait_for(started.wait(), timeout=2)
+    try:
+        assert "Revisando contenido" in await bot.answer("/estado")
+        tg.push_message("Pregunta de prueba")
+        tg.push_message("/cola")
+        tg.push_message("/detener " + bot.processes.active.id)
+        await bot.poll_once(wait=0)
+        assert any("Pregunta · Chat" in text for text in tg.sent_texts)
+        await asyncio.wait_for(bot.processes.wait_idle(), timeout=3)
+        assert any("Respuesta posterior" in text for text in tg.sent_texts)
+        assert controller.draft_store.load().drafts["9"] == previous
+        assert len(prompts) == 1
+    finally:
+        await bot.processes.close()
+
+
+async def test_chat_process_can_be_stopped_and_does_not_restore_forgotten_context(draft_chat):
+    import asyncio
+
+    bot, _controller, tg, _moodle, _prompts = draft_chat
+    started = asyncio.Event()
+
+    async def slow(_prompt):
+        started.set()
+        await asyncio.Event().wait()
+
+    bot.ask = slow
+    tg.push_message("Explica las colas de espera")
+    await asyncio.wait_for(bot.poll_once(wait=0), timeout=2)
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert "Respondiendo" in await bot.answer("/estado")
+        tg.push_message("Otra pregunta privada")
+        tg.push_message("/olvidar")
+        tg.push_message("/detener " + bot.processes.active.id)
+        await bot.poll_once(wait=0)
+        await asyncio.wait_for(bot.processes.wait_idle(), timeout=2)
+        assert not bot.state.history
+        assert bot.state.asked == 1
+        assert any("descartada" in text for text in tg.sent_texts)
+    finally:
+        await bot.processes.close()
+
+
+async def test_late_stop_cannot_interrupt_delivery(draft_chat, monkeypatch):
+    import asyncio
+
+    bot, controller, tg, _moodle, _prompts = draft_chat
+    sending = asyncio.Event()
+    finish = asyncio.Event()
+    original = TelegramSender.send_document
+
+    async def slow_send(self, *args, **kwargs):
+        sending.set()
+        await finish.wait()
+        await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(TelegramSender, "send_document", slow_send)
+    tg.push_message("/hacer 9")
+    await bot.poll_once(wait=0)
+    try:
+        await asyncio.wait_for(sending.wait(), timeout=3)
+        ref = bot.processes.active.id
+        assert "enviando" in await bot.answer("/detener " + ref)
+        assert controller.draft_store.load().drafts["9"].status == "draft_ready"
+        await bot.answer("/olvidar")
+        finish.set()
+        await asyncio.wait_for(bot.processes.wait_idle(), timeout=2)
+        assert bot.state.assignment_id is None
+        assert len(tg.sent_docs) == 1
+    finally:
+        await bot.processes.close()

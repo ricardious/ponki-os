@@ -13,6 +13,7 @@ from contextlib import suppress
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from typing import Any, Literal
 from uuid import UUID
 
@@ -26,7 +27,7 @@ from ponki_worker.academic.alerts import (
     utcnow,
 )
 from ponki_worker.academic.autosubmit import AutoSubmitTelegramController, DraftError
-from ponki_worker.academic.chat_drafts import handle_draft, parse_request
+from ponki_worker.academic.chat_drafts import Request, handle_draft, parse_request
 from ponki_worker.academic.moodle import MoodleError, MoodleSessionError, MoodleUnavailableError
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
@@ -35,6 +36,7 @@ from ponki_worker.agents.menu import COMMANDS, ChatMenu
 from ponki_worker.approvals import ApprovalInbox, Approver, code, describe
 from ponki_worker.classes.notices import Notice
 from ponki_worker.classes.notices import describe as describe_notice
+from ponki_worker.draft_processes import ACTIONS, DraftProcesses, Process
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.isolation import check_isolation
@@ -81,6 +83,8 @@ def format_help(*, html: bool = False) -> str:
             "• /pendientes — resultados de agentes por aprobar\n"
             f"• {fmt.code('/aprobar CÓDIGO')} · {fmt.code('/rechazar CÓDIGO')}",
             f"{fmt.b('Borradores y respaldo de entregas')}\n"
+            "• /procesos · /estado [ID] · /cola — consultar actividad del bot\n"
+            "• /detener ID — interrumpir un proceso o retirarlo de la cola\n"
             "• /hacer ID o nombre — preparar un borrador local con IA\n"
             "• /requisitos ID — ver el enunciado y los formatos\n"
             "• /ver CÓDIGO — recibir los archivos\n"
@@ -359,6 +363,9 @@ class Bot:
         self.autoquiz = autoquiz
         self.practice = practice
         self.state = store.load()
+        self.processes = DraftProcesses()
+        self._focus_revision = 0
+        self._history_revision = 0
 
     async def _deliver_reply(self, reply: TelegramReply) -> None:
         await self.sender.send(reply.text, html=True, reply_markup=reply.reply_markup)
@@ -373,7 +380,9 @@ class Bot:
         updates = await self.sender.updates(
             self.state.offset,
             wait=wait,
-            include_callbacks=self.quizzes is not None or self.menu is not None,
+            include_callbacks=self.quizzes is not None
+            or self.menu is not None
+            or self.autosubmit is not None,
         )
         stale = 0
         for update in sorted(updates, key=lambda u: int(u.get("update_id", 0))):
@@ -383,7 +392,12 @@ class Bot:
                 cb_id = str(cb.get("id") or "")
                 cb_data = str(cb.get("data") or "")
                 try:
-                    if self.menu and cb_data.startswith("ai:"):
+                    if cb_data.startswith("draft-stop:"):
+                        toast = "Procesos"
+                        reply = TelegramReply(
+                            text=await self.processes.stop(cb_data.removeprefix("draft-stop:"))
+                        )
+                    elif self.menu and cb_data.startswith("ai:"):
                         result = await asyncio.to_thread(self.menu.click, cb_data)
                         toast, reply = "IA", TelegramReply(text=Fmt(html=True).esc(result.text))
                     elif self.quizzes:
@@ -421,6 +435,18 @@ class Bot:
                 if reply is not None:
                     await self._deliver_reply(reply)
                     continue
+            if (
+                self.autosubmit
+                and isinstance(text, str)
+                and text.strip()
+                and len(text) <= MAX_QUESTION
+            ):
+                request = parse_request(text.strip(), focused=self.state.assignment_id is not None)
+                if request is None and not text.strip().startswith("/"):
+                    request = Request("pregunta")
+                if request and request.action in ACTIONS:
+                    await self._enqueue_process(text, request)
+                    continue
             await self.sender.send(await self.answer(text, html=True), html=True)
         if stale:
             noun = "mensaje" if stale == 1 else "mensajes"
@@ -431,6 +457,59 @@ class Bot:
                 html=True,
             )
         return len(updates)
+
+    async def _enqueue_process(self, text: str, request: Request) -> None:
+        focus = self.state.assignment_id
+        label = request.target or str(focus or "Sin referencia")
+        question = request.action == "pregunta"
+        job = Process(request.action, "Chat" if question else label[:90])
+        revision = self._focus_revision + int(not question)
+        history_revision = self._history_revision
+
+        async def execute(process: Process) -> None:
+            try:
+                if question:
+                    if history_revision != self._history_revision:
+                        await self.sender.send(f"#{process.id} · Pregunta descartada por /olvidar.")
+                        return
+                    process.stage = "Preparando pregunta"
+                    result = await self._ask(
+                        text, self._snapshot(), self.now(), html=True, process=process
+                    )
+                else:
+                    result = await self.answer(
+                        text,
+                        html=True,
+                        process=process,
+                        queued_request=request,
+                        captured_focus=focus,
+                        revision=revision,
+                    )
+            except Exception as exc:
+                logger.warning("draft process error: %s", type(exc).__name__)
+                result = "No pude completar el proceso. Consulta /borradores."
+            process.finish()
+            prefix = "" if question else f"#{process.id} · "
+            await self.sender.send(prefix + result, html=True)
+
+        if not self.processes.submit(job, execute):
+            await self.sender.send("La cola está llena. Consulta /cola o usa /detener ID.")
+            return
+        self._focus_revision = revision
+        if question and self.processes.active is job:
+            return
+        state = (
+            "Estoy comprobando la tarea y los adjuntos."
+            if self.processes.active is job
+            else (
+                f"En cola, posición {len(self.processes.pending)}. "
+                "Usaré la configuración vigente al iniciar."
+            )
+        )
+        await self.sender.send(
+            f"Recibí tu solicitud #{job.id}. {state}\n/estado {job.id} · /detener {job.id}",
+            reply_markup=job.button(),
+        )
 
     async def _try_quiz_text(self, text: str, *, html: bool) -> TelegramReply | None:
         if self.quizzes is None:
@@ -468,7 +547,16 @@ class Bot:
             text=Fmt(html=html).esc(body), reply_markup={"inline_keyboard": rows} if rows else None
         )
 
-    async def answer(self, text: object, *, html: bool = False) -> str:
+    async def answer(
+        self,
+        text: object,
+        *,
+        html: bool = False,
+        process: Process | None = None,
+        queued_request: Request | None = None,
+        captured_focus: int | None = None,
+        revision: int = 0,
+    ) -> str:
         fmt = Fmt(html=html)
         if not isinstance(text, str) or not text.strip():
             return "Por ahora solo entiendo mensajes de texto."
@@ -476,6 +564,12 @@ class Bot:
         if reply := await self._menu_reply(text, html=html):
             return reply.text
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else None
+        if command in ("/estado", "/procesos", "/cola", "/detener"):
+            parts = text.split(maxsplit=1)
+            ref = parts[1].strip().removeprefix("#").lower() if len(parts) > 1 else ""
+            if command == "/detener":
+                return await self.processes.stop(ref)
+            return fmt.esc(self.processes.status(command, ref))
         now = self.now()
         snapshot = self._snapshot()
         if command in ("/start", "/ayuda", "/help"):
@@ -493,6 +587,8 @@ class Bot:
                 return "Aún no hay datos de UEDi ni fechas de clase en la PC."
             return format_weekly_plan(snapshot, now, notices=notices, store=self.notes, html=html)
         if command == "/olvidar":
+            self._history_revision += 1
+            self._focus_revision += 1
             self.state.assignment_id = None
             self.state.history = []
             self.store.save(self.state)
@@ -508,12 +604,21 @@ class Bot:
             argument = text.split()[1] if len(text.split()) > 1 else ""
             return await self._decide(argument, approve=command == "/aprobar", html=html)
         if self.autosubmit and (
-            request := parse_request(text, focused=self.state.assignment_id is not None)
+            request := queued_request
+            or parse_request(text, focused=self.state.assignment_id is not None)
         ):
             if len(text) > MAX_QUESTION:
                 return f"Envía como máximo {MAX_QUESTION} caracteres."
 
-            if html and request.action in ("hacer", "corregir"):
+            if not process and request.action in (
+                "hacer",
+                "corregir",
+                "revisar",
+                "ver",
+                "requisitos",
+            ):
+                self._focus_revision += 1
+            if not process and html and request.action in ("hacer", "corregir"):
                 with suppress(TelegramError):
                     await self.sender.send(
                         "Recibí tu solicitud. Estoy comprobando la tarea y los adjuntos. "
@@ -521,6 +626,8 @@ class Bot:
                     )
 
             async def draft_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
+                if process:
+                    process.stage = "Preparando el agente"
                 if not self._reserve(now):
                     raise DraftError(
                         f"Alcanzaste el límite de {DAILY_LIMIT} solicitudes de IA hoy."
@@ -532,6 +639,15 @@ class Bot:
                         "El agente elegido no está disponible. Consulta /provider y "
                         "ponki agent status en la PC o elige otro agente."
                     ) from None
+                if process:
+                    process.provider = self.state.provider or "Agente local"
+                    process.timeout = timeout_seconds
+                    process.agent_started = monotonic()
+                    process.stage = (
+                        "Revisando contenido"
+                        if request.action == "revisar"
+                        else "Generando contenido"
+                    )
                 typing: asyncio.Task[None] | None = None
                 if html:
                     with suppress(TelegramError):
@@ -549,6 +665,11 @@ class Bot:
                         typing.cancel()
                         with suppress(asyncio.CancelledError):
                             await typing
+                if process:
+                    if process.stopping:
+                        raise asyncio.CancelledError
+                    process.agent_started = None
+                    process.stage = "Validando el resultado"
                 self._record_usage(output)
                 self.store.save(self.state)
                 return output
@@ -558,12 +679,14 @@ class Bot:
                     self.autosubmit,
                     request,
                     snapshot,
-                    self.state.assignment_id,
+                    captured_focus if process else self.state.assignment_id,
                     draft_agent,
                     self.sender if html else None,
                     html=html,
+                    process=process,
                 )
-                self.state.assignment_id = focus
+                if not process or revision == self._focus_revision:
+                    self.state.assignment_id = focus
                 self.store.save(self.state)
                 return result
             except TelegramError:
@@ -752,8 +875,15 @@ class Bot:
         return self.ask
 
     async def _ask(
-        self, question: str, snapshot: Snapshot | None, now: datetime, *, html: bool = False
+        self,
+        question: str,
+        snapshot: Snapshot | None,
+        now: datetime,
+        *,
+        html: bool = False,
+        process: Process | None = None,
     ) -> str:
+        history_revision = self._history_revision
         if len(question) > MAX_QUESTION:
             return f"Es muy largo: envíame como máximo {MAX_QUESTION} caracteres."
         if not self._reserve(now):
@@ -766,6 +896,11 @@ class Bot:
         try:
             ask = await self._selected_agent(300)
             prompt = build_prompt(question, snapshot, self.state.history, now, self._notices())
+            if process:
+                process.stage = "Respondiendo"
+                process.provider = self.state.provider or "Agente local"
+                process.timeout = 300
+                process.agent_started = monotonic()
             output = await ask(prompt)
             self._record_usage(output)
             raw_reply = clean_answer(output)
@@ -776,6 +911,10 @@ class Bot:
             typing.cancel()
             with suppress(asyncio.CancelledError):
                 await typing
+        if process:
+            process.finish()
+        if history_revision != self._history_revision:
+            return "La conversación se borró con /olvidar."
         plain_reply = format_ai_reply(raw_reply, html=False)
         self.state.history = [
             *self.state.history,
@@ -817,9 +956,12 @@ class Bot:
                 await self.sender.typing()
 
     async def serve(self) -> None:
-        while True:
-            try:
-                await self.poll_once()
-            except TelegramError as exc:
-                logger.warning("%s; retrying in %s s", exc, RETRY_SECONDS)
-                await asyncio.sleep(RETRY_SECONDS)
+        try:
+            while True:
+                try:
+                    await self.poll_once()
+                except TelegramError as exc:
+                    logger.warning("%s; retrying in %s s", exc, RETRY_SECONDS)
+                    await asyncio.sleep(RETRY_SECONDS)
+        finally:
+            await self.processes.close()

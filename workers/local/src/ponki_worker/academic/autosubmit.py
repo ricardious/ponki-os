@@ -58,6 +58,10 @@ AgentRunFn = Callable[[str, int], Awaitable[AgentOutput]]
 WriterFactory = Callable[[], Any]
 
 
+class DraftError(PonkiError):
+    """Draft failure with a fixed message suitable for the owner's chat."""
+
+
 # ---------------------------------------------------------------- configuration (0600)
 
 
@@ -434,7 +438,7 @@ async def inspect_live_assignment(
         if item.get("id") == assignment_id
     ]
     if not found:
-        raise ConfigurationError("assignment is no longer visible in Moodle")
+        raise DraftError("La tarea ya no está visible en UEDi.")
     course, item = found[0]
     status_resp = await client.call("mod_assign_get_submission_status", assignid=assignment_id)
     attempt = status_resp.get("lastattempt") or {}
@@ -676,8 +680,8 @@ def parse_agent_draft_response(raw_text: str) -> _AgentDraftResponse:
     try:
         parsed = json.loads(candidate)
         return _AgentDraftResponse.model_validate(parsed)
-    except (ValueError, ValidationError) as exc:
-        raise PonkiError(f"agent did not return valid draft JSON: {exc}") from None
+    except (ValueError, ValidationError):
+        raise DraftError("El agente devolvió un borrador con un formato inválido.") from None
 
 
 def build_draft_prompt(
@@ -976,7 +980,7 @@ async def generate_draft_bundle(
     prompt = build_draft_prompt(info, attachments, target_ext)
     output = await run_agent(prompt, config.timeout_seconds)
     if not output.complete:
-        raise PonkiError("incomplete draft")
+        raise DraftError("La respuesta del agente quedó incompleta.")
     parsed = parse_agent_draft_response(output.summary)
 
     draft_dir = store.draft_dir(assignment_id)
@@ -998,7 +1002,7 @@ async def generate_draft_bundle(
             fname = "entrega_" + fname
         raw_content = parsed.deliverable.content.strip() or parsed.deliverable.online_text.strip()
         if not raw_content:
-            raise PonkiError("agent returned empty deliverable content")
+            raise DraftError("El agente devolvió un archivo vacío.")
         file_bytes = (
             render_simple_pdf(info.name, raw_content)
             if ext == ".pdf"
@@ -1012,18 +1016,18 @@ async def generate_draft_bundle(
     if info.takes_text:
         text_body = parsed.deliverable.online_text.strip() or parsed.deliverable.content.strip()
         if not text_body:
-            raise PonkiError("agent returned empty online text")
+            raise DraftError("El agente devolvió vacío el texto para UEDi.")
         online_text = text_body + "\n"
         online_text_file = ONLINE_TEXT_FILENAME
         write_private(draft_dir / online_text_file, online_text)
 
     if not local_files and not online_text:
-        raise PonkiError("no deliverable produced")
+        raise DraftError("El agente no produjo un archivo ni texto.")
 
     # Pre-validate against ADR-0012 live plan before accepting the draft.
     live_plan = await plan(client, course_id, assignment_id, local_files, online_text)
     if manual and (live_plan.has_owner_work or live_plan.modified != info.modified):
-        raise ConfigurationError("Assignment changed during generation")
+        raise DraftError("La entrega en UEDi cambió mientras se preparaba el borrador.")
     if live_plan.problems:
         return AutoDraftRecord(
             assignment_id=assignment_id,

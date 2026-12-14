@@ -12,6 +12,7 @@ from ponki_worker.academic.autosubmit import (
     AutoDraftRecord,
     AutoDraftStore,
     AutoSubmitTelegramController,
+    DraftError,
     choose_file_extension,
     compute_bundle_sha256,
     generate_draft_bundle,
@@ -20,7 +21,6 @@ from ponki_worker.academic.autosubmit import (
 from ponki_worker.academic.submit import read_files, read_text
 from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
 from ponki_worker.agents.base import AgentOutput, session_lock
-from ponki_worker.errors import ConfigurationError
 from ponki_worker.telegram import Fmt, TelegramSender
 
 
@@ -123,7 +123,7 @@ def documents(store: AutoDraftStore, rec: AutoDraftRecord) -> list[tuple[str, by
     files = read_files([folder / Path(name).name for name in rec.deliverable_files])
     body = read_text(folder / Path(rec.online_text_file).name) if rec.online_text_file else None
     if compute_bundle_sha256(files, body) != rec.bundle_sha256:
-        raise ConfigurationError("Draft integrity check failed")
+        raise DraftError("Los archivos del borrador no coinciden con la versión guardada.")
     result = [(file.name, file.data) for file in files]
     if body:
         result.append(("online_text.txt", body.encode()))

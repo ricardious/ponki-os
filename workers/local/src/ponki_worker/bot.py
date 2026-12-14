@@ -25,8 +25,9 @@ from ponki_worker.academic.alerts import (
     unmatched_notices,
     utcnow,
 )
-from ponki_worker.academic.autosubmit import AutoSubmitTelegramController
+from ponki_worker.academic.autosubmit import AutoSubmitTelegramController, DraftError
 from ponki_worker.academic.chat_drafts import handle_draft, parse_request
+from ponki_worker.academic.moodle import MoodleError, MoodleSessionError, MoodleUnavailableError
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput, AgentRunner
@@ -517,8 +518,16 @@ class Bot:
 
             async def draft_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
                 if not self._reserve(now):
-                    raise ConfigurationError("daily limit")
-                ask = await self._selected_agent(timeout_seconds)
+                    raise DraftError(
+                        f"Alcanzaste el límite de {DAILY_LIMIT} solicitudes de IA hoy."
+                    )
+                try:
+                    ask = await self._selected_agent(timeout_seconds)
+                except ConfigurationError:
+                    raise DraftError(
+                        "El agente elegido no está disponible. Consulta /provider y "
+                        "ponki agent status en la PC o elige otro agente."
+                    ) from None
                 typing: asyncio.Task[None] | None = None
                 if html:
                     with suppress(TelegramError):
@@ -552,15 +561,31 @@ class Bot:
                 self.store.save(self.state)
                 return result
             except TelegramError:
-                return "No pude enviar el archivo. Revisa /borradores y prueba /ver CÓDIGO."
-            except (HandlerFailedError, PonkiError, OSError, ValueError) as exc:
-                logger.warning("draft request failed: %s", type(exc).__name__)
-                if self.state.asked >= DAILY_LIMIT:
-                    return f"Llegué al límite de {DAILY_LIMIT} preguntas a la IA por hoy."
                 return (
-                    "No pude completar el borrador. Revisa /requisitos, la sesión de UEDi "
-                    "y /provider. No envié nada a Moodle."
+                    "Telegram rechazó el envío del archivo o se cortó la conexión. "
+                    "Busca el código en /borradores y prueba /ver CÓDIGO."
                 )
+            except DraftError as exc:
+                return f"No pude completar la solicitud. {fmt.esc(exc)}"
+            except MoodleSessionError:
+                return "La sesión de UEDi venció o fue revocada. Conéctala de nuevo en la PC."
+            except MoodleUnavailableError:
+                return "Falló la conexión con UEDi. Prueba /requisitos ID en unos minutos."
+            except MoodleError:
+                return "UEDi devolvió un error al consultar la tarea. Prueba /requisitos ID."
+            except HandlerFailedError as exc:
+                logger.warning("draft agent failed: %s", exc.code)
+                detail = {
+                    "agent_timeout": "El agente agotó el tiempo de generación.",
+                    "agent_session_missing": "La sesión del agente no está disponible.",
+                    "isolation_unavailable": "El entorno aislado del agente no pudo arrancar.",
+                }.get(exc.code, "El agente terminó sin devolver un resultado utilizable.")
+                return f"{detail} Revisa /provider o prueba con otro modelo."
+            except (PonkiError, OSError, ValueError) as exc:
+                logger.warning("draft request failed: %s", type(exc).__name__)
+                if isinstance(exc, OSError):
+                    return "Falló la lectura o escritura de los archivos del borrador en la PC."
+                return "Falló la preparación del borrador. Revisa el registro del bot en la PC."
         if command in ("/borradores", "/entregar", "/cancelar", "/repasar"):
             if self.autosubmit is None:
                 return (

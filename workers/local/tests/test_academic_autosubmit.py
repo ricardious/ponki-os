@@ -1046,7 +1046,7 @@ async def test_chat_drafts_preview_revision_and_explicit_release(draft_chat):
     assert "Versión del documento 1" in prompts[1]
     assert "segundo apartado" in prompts[1]
     assert (store.files_for(first) / "solucion.pdf").exists()
-    assert "No pude" in await bot.answer(f"/corregir {revised.code} edición fallida")
+    assert "formato inválido" in await bot.answer(f"/corregir {revised.code} edición fallida")
     assert store.load().drafts["9"] == revised
     tg.push_message("Muéstrame cómo quedó")
     await bot.poll_once(wait=0)
@@ -1224,3 +1224,44 @@ async def test_chat_reports_progress_before_generation_finishes(draft_chat):
         finish.set()
         await asyncio.wait_for(request, timeout=3)
     assert tg.sent_docs[0][0] == "solucion.pdf"
+
+
+@pytest.mark.parametrize(
+    ("code", "detail"),
+    [
+        ("agent_timeout", "agotó el tiempo"),
+        ("agent_session_missing", "sesión del agente"),
+        ("isolation_unavailable", "entorno aislado"),
+        ("agent_failed", "resultado utilizable"),
+    ],
+)
+async def test_chat_reports_agent_failure_even_on_last_request(draft_chat, code, detail):
+    from ponki_worker.bot import DAILY_LIMIT
+    from ponki_worker.handlers import HandlerFailedError
+
+    bot, controller, _tg, _moodle, _prompts = draft_chat
+
+    async def fail(_prompt):
+        raise HandlerFailedError(code, "detalle interno que no debe salir")
+
+    bot.ask = fail
+    bot.state.day = bot.now().astimezone().date()
+    bot.state.asked = DAILY_LIMIT - 1
+    reply = await bot.answer("/hacer 9")
+    assert detail in reply
+    assert "detalle interno" not in reply
+    assert not controller.draft_store.load().drafts
+    assert "límite" in await bot.answer("/hacer 9")
+
+
+async def test_chat_reports_uedi_session_failure(draft_chat, monkeypatch):
+    bot, _controller, _tg, moodle, prompts = draft_chat
+    monkeypatch.setattr(
+        moodle,
+        "mod_assign_get_assignments",
+        lambda _form: {"errorcode": "invalidtoken", "message": "detalle privado"},
+    )
+    reply = await bot.answer("/hacer 9")
+    assert "sesión de UEDi" in reply
+    assert "detalle privado" not in reply
+    assert not prompts

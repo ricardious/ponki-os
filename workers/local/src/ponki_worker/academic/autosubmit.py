@@ -23,6 +23,13 @@ from uuid import uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ponki_worker.academic.alerts import LOCAL
+from ponki_worker.academic.draft_pdf import (
+    PDF_TEMPLATES,
+    PdfTemplate,
+    encode_pdf,
+    pdf_escape,
+    render_draft_pdf,
+)
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.submit import (
@@ -80,6 +87,7 @@ class AutoSubmitConfig(BaseModel):
     accept_submission_statement: bool = True
     upload_moodle_draft: bool = True
     save_to_obsidian: bool = True
+    pdf_templates: dict[int, PdfTemplate] = Field(default_factory=dict)
     auto_quiz_enabled: bool = False
     quiz_target: str | None = None
     quiz_fallback_minutes: int = Field(default=10, ge=2, le=60)
@@ -155,6 +163,7 @@ class AutoDraftRecord(BaseModel):
     fallback_at: AwareDatetime
     status: DraftStatus = "draft_ready"
     chat_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    pdf_template: PdfTemplate | None = None
     statement: str = ""
     baseline_modified: int = 0
     moodle_draft_saved: bool = False
@@ -543,11 +552,6 @@ def choose_file_extension(filetypeslist: str, requested_name: str | None = None)
     return None
 
 
-def _pdf_escape(text: str) -> str:
-    encoded = text.encode("latin-1", errors="replace").decode("latin-1")
-    return encoded.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
 def _wrap_lines(text: str, width: int = 86) -> list[str]:
     out: list[str] = []
     for raw_line in text.splitlines():
@@ -575,65 +579,18 @@ def render_simple_pdf(title: str, body: str) -> bytes:
     lines_per_page = 48
     pages = [all_lines[i : i + lines_per_page] for i in range(0, len(all_lines), lines_per_page)]
 
-    objects: list[bytes] = []
-
-    def add_obj(data: bytes) -> int:
-        objects.append(data)
-        return len(objects)
-
-    catalog_id = add_obj(b"")  # placeholder 1
-    pages_id = add_obj(b"")  # placeholder 2
-    font_id = add_obj(
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-    )
-    page_ids: list[int] = []
-    for page_lines in pages:
-        cmds = ["BT", "/F1 11 Tf", "50 760 Td", "14 TL"]
-        for idx, text_line in enumerate(page_lines):
-            escaped = _pdf_escape(text_line)
-            if idx == 0:
-                cmds.append(f"({escaped}) Tj")
-            else:
-                cmds.append(f"T* ({escaped}) Tj")
-        cmds.append("ET")
-        stream = "\n".join(cmds).encode("latin-1", errors="replace")
-        content_id = add_obj(
-            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream"
-        )
-        page_id = add_obj(
-            (
-                f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 612 792] "
-                f"/Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>"
-            ).encode("ascii")
-        )
-        page_ids.append(page_id)
-
-    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
-    objects[pages_id - 1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode(
-        "ascii"
-    )
-    objects[catalog_id - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode("ascii")
-
-    buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-    offsets: list[int] = [0]
-    for idx, obj in enumerate(objects, start=1):
-        offsets.append(len(buf))
-        buf.extend(f"{idx} 0 obj\n".encode("ascii"))
-        buf.extend(obj)
-        buf.extend(b"\nendobj\n")
-
-    xref_pos = len(buf)
-    buf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
-    buf.extend(b"0000000000 65535 f \n")
-    for off in offsets[1:]:
-        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-    buf.extend(
-        (
-            f"trailer\n<< /Size {len(objects) + 1} /Root {catalog_id} 0 R >>\n"
-            f"startxref\n{xref_pos}\n%%EOF\n"
-        ).encode("ascii")
-    )
-    return bytes(buf)
+    streams = [
+        [
+            "BT",
+            "/F1 11 Tf",
+            "50 760 Td",
+            "14 TL",
+            *(f"{'T* ' if idx else ''}({pdf_escape(line)}) Tj" for idx, line in enumerate(page)),
+            "ET",
+        ]
+        for page in pages
+    ]
+    return encode_pdf(streams)
 
 
 # ---------------------------------------------------------------- agent prompt & parsing
@@ -644,6 +601,7 @@ class _DeliverablePayload(BaseModel):
 
     filename: str = ""
     content: str = ""
+    cover: bool = False
     online_text: str = ""
 
 
@@ -921,6 +879,7 @@ async def generate_draft_bundle(
     *,
     trigger_reason: Literal["margin", "short_window", "manual"],
     run_agent: AgentRunFn,
+    pdf_template: PdfTemplate | None = None,
     notes_store: NotesStore | None = None,
     now: datetime | None = None,
 ) -> AutoDraftRecord:
@@ -978,6 +937,14 @@ async def generate_draft_bundle(
 
     attachments = await _read_intro_attachments(client, info.intro_attachments)
     prompt = build_draft_prompt(info, attachments, target_ext)
+    if pdf_template and target_ext == ".pdf":
+        prompt += (
+            f"\nPlantilla PDF {pdf_template}. {PDF_TEMPLATES[pdf_template].structure} "
+            "Si el enunciado exige otra estructura, respétala. En content, usa encabezados "
+            "Markdown ## y tablas simples separadas por | cuando ayuden. "
+            "Añade deliverable.cover=true solo si se solicita una portada. "
+            "PonkiOS aplica el diseño del PDF. Omite datos personales que no te hayan dado."
+        )
     output = await run_agent(prompt, config.timeout_seconds)
     if not output.complete:
         raise DraftError("La respuesta del agente quedó incompleta.")
@@ -993,6 +960,7 @@ async def generate_draft_bundle(
     local_files: list[LocalFile] = []
     online_text: str | None = None
     online_text_file: str | None = None
+    used_template = None
 
     if info.takes_files:
         assert target_ext is not None  # noqa: S101
@@ -1003,11 +971,15 @@ async def generate_draft_bundle(
         raw_content = parsed.deliverable.content.strip() or parsed.deliverable.online_text.strip()
         if not raw_content:
             raise DraftError("El agente devolvió un archivo vacío.")
-        file_bytes = (
-            render_simple_pdf(info.name, raw_content)
-            if ext == ".pdf"
-            else (raw_content + "\n").encode("utf-8")
-        )
+        if ext == ".pdf" and pdf_template:
+            used_template = pdf_template
+            file_bytes = render_draft_pdf(
+                info.name, info.course, raw_content, pdf_template, cover=parsed.deliverable.cover
+            )
+        elif ext == ".pdf":
+            file_bytes = render_simple_pdf(info.name, raw_content)
+        else:
+            file_bytes = (raw_content + "\n").encode("utf-8")
         file_path = draft_dir / fname
         _write_private_bytes(file_path, file_bytes)
         deliverable_files.append(fname)
@@ -1095,6 +1067,7 @@ async def generate_draft_bundle(
         fallback_at=fallback_at,
         status="draft_ready",
         chat_version=version,
+        pdf_template=used_template,
         statement=live_plan.statement if manual else "",
         baseline_modified=baseline_modified,
         moodle_draft_saved=moodle_draft_saved,

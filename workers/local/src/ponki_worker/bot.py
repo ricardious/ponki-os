@@ -85,6 +85,8 @@ def format_help(*, html: bool = False) -> str:
             "• /requisitos ID — ver el enunciado y los formatos\n"
             "• /ver CÓDIGO — recibir los archivos\n"
             "• /corregir CÓDIGO cambios — generar una nueva versión\n"
+            "• /estilo — configura la redacción o aprende de un texto propio\n"
+            "• /revisar CÓDIGO — revisar con IA sin modificar el borrador (consume cuota)\n"
             "• /perfil — guarda tus datos para los PDF en la PC\n"
             "• /plantilla — consulta o cambia la plantilla PDF de un curso\n"
             "• /borradores — borradores listos y recientes\n"
@@ -534,7 +536,9 @@ class Bot:
                 if html:
                     with suppress(TelegramError):
                         await self.sender.send(
-                            "El agente está preparando el borrador. Esto consume cuota. "
+                            "El agente está revisando el borrador. Esto consume cuota."
+                            if request.action == "revisar"
+                            else "El agente está preparando el borrador. Esto consume cuota. "
                             "Te enviaré el resultado cuando termine."
                         )
                     typing = asyncio.create_task(self._typing())

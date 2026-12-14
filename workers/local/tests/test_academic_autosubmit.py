@@ -1466,3 +1466,124 @@ def test_profile_prints_once_on_first_page(tmp_path, template, cover):
     assert "panic" in pages[0]
     assert "0001" in pages[0]
     assert "".join(pages).count("0001") == 1
+
+
+WRITING_SAMPLE = (
+    "Por ejemplo, yo comparo los resultados de cada prueba con los valores anteriores. "
+    "Por eso, creo que observar un solo dato no explica el comportamiento del sistema. "
+    "Siempre reviso las unidades de cada columna antes de concluir que el cambio funciona. "
+    "DatoConfidencial no debe aparecer en el perfil."
+)
+
+
+async def test_writing_profile_is_local_opt_in_and_provider_independent(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    path = controller.config_store.path.with_name("writing_profile.json")
+    assert "40 palabras" in await bot.answer("/estilo aprender muy corto")
+    assert not path.exists()
+    assert "Propuesta" in await bot.answer("/estilo aprender " + WRITING_SAMPLE)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "DatoConfidencial" not in path.read_text()
+    assert not bot.state.history
+    assert "academico" in await bot.answer("/estilo ver")
+    assert "Muestras: 1" in await bot.answer("/estilo confirmar")
+    assert not prompts
+    assert not moodle.calls
+    await bot.answer("/hacer 9")
+    assert "Estilo personal" in prompts[0]
+    assert "por ejemplo" in prompts[0]
+    assert "DatoConfidencial" not in prompts[0]
+    assert "bloques JSON" in prompts[0]
+    assert "ortografía" in prompts[0]
+    assert "Tono impersonal" in await bot.answer("/estilo voz impersonal")
+    await bot.answer("/estilo aprender " + WRITING_SAMPLE)
+    assert "Muestras: 1" in await bot.answer("/estilo descartar")
+    await bot.answer("/estilo tecnico")
+    rec = controller.draft_store.load().drafts["9"]
+    await bot.answer(f"/corregir {rec.code} Acorta el cierre.")
+    assert "Estilo técnico" in prompts[1]
+    assert "Conectores frecuentes" not in prompts[1]
+    assert "Muestras: 1" in await bot.answer("/estilo personal")
+    await bot.answer("/estilo olvidar")
+    assert "Muestras: 0" in await bot.answer("/estilo ver")
+
+
+def test_style_sample_cli_reads_one_note(tmp_path):
+    from ponki_worker.academic.writing import WritingProfile, change_style
+
+    note = tmp_path / "note.md"
+    note.write_text("---\ntags: privado\n---\n# Título\n" + WRITING_SAMPLE)
+    cfg = tmp_path / "cfg"
+    state = cli.CliState(store=CredentialStore(cfg), data_dir=tmp_path / "data")
+    result = CliRunner().invoke(cli.app, ["academic", "style-sample", str(note)], obj=state)
+    assert result.exit_code == 0, result.output
+    path = cfg / "writing_profile.json"
+    assert WritingProfile.load(path).pending.examples == 1
+    assert "DatoConfidencial" not in result.output + path.read_text()
+    change_style(path, "confirmar")
+    change_style(path, "aprender", WRITING_SAMPLE)
+    change_style(path, "confirmar")
+    assert WritingProfile.load(path).active.examples == 2
+
+
+async def test_review_uses_current_requirements_without_changing_draft(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    await bot.answer("/perfil nombre PrivadoXYZ")
+    await bot.answer("/hacer 9")
+    rec = controller.draft_store.load().drafts["9"]
+    assert "Consume" in await bot.answer("/revisar")
+    assert "Usa el código" in await bot.answer("/revisar inexistente")
+
+    async def reviewer(prompt):
+        prompts.append(prompt)
+        return AgentOutput(summary="Falta justificar <dato>.")
+
+    bot.ask = reviewer
+    reply = await bot.answer(f"/revisar {rec.code}", html=True)
+    assert "Falta justificar &lt;dato&gt;" in reply
+    assert "Versión del documento 1" in prompts[-1]
+    assert "PrivadoXYZ" not in prompts[-1]
+    assert "ortografía" in prompts[-1]
+    assert len(prompts) == 2
+    assert controller.draft_store.load().drafts["9"] == rec
+    assert not tg.sent_docs
+    assert "upload" not in moodle.calls
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+async def test_structured_content_survives_restyle_and_rejects_bad_tables(draft_chat):
+    from ponki_worker.notes.pdf import read_pdf
+
+    bot, controller, _tg, moodle, prompts = draft_chat
+    blocks = [
+        {"kind": "heading", "text": "Medición"},
+        {"kind": "paragraph", "text": "Comparamos las muestras."},
+        {"kind": "equation", "text": "x = 2"},
+        {"kind": "table", "rows": [["Clave", "Valor"], ["Dato", "452"]]},
+        {"kind": "code", "text": "if valid:\n    print('ok')"},
+        {"kind": "list", "items": ["Primero", "Segundo"]},
+        {"kind": "steps", "items": ["Probar", "Comparar"]},
+        {"kind": "quote", "text": "Texto citado."},
+    ]
+
+    async def writer_agent(prompt):
+        prompts.append(prompt)
+        return AgentOutput(summary=_agent_json(content=blocks))
+
+    bot.ask = writer_agent
+    store = controller.draft_store
+    await bot.answer("/hacer 9 --plantilla minimalista")
+    rec = store.load().drafts["9"]
+    assert json.loads((store.files_for(rec) / "source.json").read_text())["content"] == blocks
+    await bot.answer(f"/corregir {rec.code} --plantilla latex")
+    new = store.load().drafts["9"]
+    assert new.pdf_template == "latex"
+    assert len(prompts) == 1
+    text = " ".join(read_pdf(store.files_for(new) / new.deliverable_files[0]).pages)
+    assert "x=2" in text.replace(" ", "")
+    for token in ("Medición", "452", "print", "Segundo", "Comparar", "Texto citado"):
+        assert token in text
+    blocks[3]["rows"][1].pop()
+    assert "formato inválido" in await bot.answer(f"/corregir {new.code} Cambia la tabla.")
+    assert store.load().drafts["9"] == new
+    assert "upload" not in moodle.calls

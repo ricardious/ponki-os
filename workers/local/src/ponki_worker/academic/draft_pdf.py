@@ -10,6 +10,8 @@ import typst
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
+from ponki_worker.academic.document import Document, typeset
+
 PdfTemplate = Literal[
     "minimalista",
     "word",
@@ -195,7 +197,7 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
 def render_draft_pdf(
     title: str,
     course: str,
-    body: str,
+    body: str | Document,
     template: PdfTemplate,
     *,
     cover: bool | None = None,
@@ -207,7 +209,13 @@ def render_draft_pdf(
         "course": course,
         "cover": PDF_TEMPLATES[template].cover if cover is None else cover,
         "style": template,
-        "blocks": _blocks(body, template),
+        "blocks": _blocks(body, template)
+        if isinstance(body, str)
+        else typeset(
+            body,
+            numbered=template in {"academico", "laboratorio", "universitaria", "latex"},
+            article=template == "latex",
+        ),
     }
     try:
         return typst.compile(

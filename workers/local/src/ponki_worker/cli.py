@@ -103,6 +103,7 @@ from ponki_worker.academic.submit import (
 )
 from ponki_worker.academic.submit import writer as submit_writer
 from ponki_worker.academic.sync import plain
+from ponki_worker.academic.writing import change_style
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.antigravity import MODEL_ID, AntigravityAdapter
 from ponki_worker.agents.artifacts import verify
@@ -1213,6 +1214,29 @@ def academic_courses(ctx: typer.Context) -> None:
     for c in _snapshot(_state(ctx)).courses:
         table.add_row(str(c.id), Text(c.name), str(len(c.assignments)), str(len(c.materials)))
     console.print(table)
+
+
+@academic_app.command("style-sample")
+def academic_style_sample(
+    ctx: typer.Context,
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+) -> None:
+    """Preview writing patterns from one owner-selected Markdown, text or PDF file locally."""
+    path = _state(ctx).agent_paths().config_dir / "writing_profile.json"
+    try:
+        if not file.is_file() or file.suffix.lower() not in {".md", ".txt", ".pdf"}:
+            raise _abort("Choose a Markdown, text or PDF file.")
+        if file.suffix.lower() == ".pdf":
+            sample = "\n\n".join(read_pdf(file).pages)
+        else:
+            with file.open(encoding="utf-8") as stream:
+                sample = stream.read(100_001)
+        if len(sample) > 100_000:
+            raise _abort("Choose a sample of at most 100000 characters.")
+        message = change_style(path, "aprender", sample)
+    except (OSError, ValueError, ConfigurationError):
+        raise _abort("Cannot read this sample or save the writing profile.") from None
+    console.print(message, markup=False)
 
 
 @academic_app.command("tasks")

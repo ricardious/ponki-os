@@ -124,6 +124,8 @@
     if kind == "heading" {
       let size = if minimal { 12pt } else if classic { 13pt } else if article { 15pt } else { 16pt }
       heading(level: 1, text(size, fill: accent, weight: if word { "regular" } else { "bold" }, body))
+    } else if kind == "equation" {
+      align(center, text(font: "Libertinus Serif", size: 13pt, body))
     } else if kind == "paragraph" {
       par(body)
     } else if kind == "strong" {

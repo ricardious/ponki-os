@@ -508,15 +508,32 @@ class Bot:
             if len(text) > MAX_QUESTION:
                 return f"Envía como máximo {MAX_QUESTION} caracteres."
 
+            if html and request.action in ("hacer", "corregir"):
+                with suppress(TelegramError):
+                    await self.sender.send(
+                        "Recibí tu solicitud. Estoy comprobando la tarea y los adjuntos. "
+                        "Te aviso cuando haya un borrador o si encuentro un problema."
+                    )
+
             async def draft_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
                 if not self._reserve(now):
                     raise ConfigurationError("daily limit")
                 ask = await self._selected_agent(timeout_seconds)
+                typing: asyncio.Task[None] | None = None
                 if html:
-                    await self.sender.send(
-                        "Prepararé el borrador con IA. Consume cuota y no lo subiré a UEDi."
-                    )
-                output = await ask(prompt)
+                    with suppress(TelegramError):
+                        await self.sender.send(
+                            "El agente está preparando el borrador. Esto consume cuota. "
+                            "Te enviaré el resultado cuando termine."
+                        )
+                    typing = asyncio.create_task(self._typing())
+                try:
+                    output = await ask(prompt)
+                finally:
+                    if typing is not None:
+                        typing.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await typing
                 self._record_usage(output)
                 self.store.save(self.state)
                 return output

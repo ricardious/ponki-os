@@ -9,6 +9,7 @@ announces it. No polling of the API: Neon stays asleep while nothing happens.
 """
 
 import json
+import os
 import stat
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -64,14 +65,29 @@ class ApprovalInbox:
 def load_admin_token(config_dir: Path) -> SecretStr | None:
     """None when approvals from Telegram are not enabled on this PC."""
     path = config_dir / ADMIN_TOKEN_FILE
+    if path.is_symlink():
+        raise ConfigurationError(f"{path} must not be a symbolic link")
     if not path.exists():
         return None
-    if stat.S_IMODE(path.stat().st_mode) & 0o077:
+    if not path.is_file() or stat.S_IMODE(path.stat().st_mode) & 0o077:
         raise ConfigurationError(f"{path} must be private: chmod 600 {path}")
     try:
         return parse_admin_token(path.read_text(encoding="utf-8").strip())
-    except OSError:
+    except (OSError, UnicodeError):
         raise ConfigurationError(f"cannot read {path}") from None
+
+
+def save_admin_token(config_dir: Path, token: SecretStr) -> None:
+    """Create a private credential without replacing an existing file."""
+    path = config_dir / ADMIN_TOKEN_FILE
+    try:
+        config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open(
+            path, "x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)
+        ) as f:
+            f.write(token.get_secret_value() + "\n")
+    except OSError:
+        raise ConfigurationError(f"cannot create {path} without overwriting") from None
 
 
 @dataclass

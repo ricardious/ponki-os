@@ -277,3 +277,161 @@ async def test_class_dates_in_quick_summaries(make_bot, agent):
     assert "<b>Primer parcial</b>" in await bot.answer("/tareas", html=True)
     await bot.answer("¿qué viene esta semana?")
     assert "Fechas anunciadas en clase" in agent.prompts[-1]
+
+
+def save_lesson(tmp_path, *, name="SO2", ref="live-20261215-0930", when=NOW, text="Paginación"):
+    from ponki_worker.classes.chat import reference
+    from ponki_worker.classes.transcript import ClassStore, Cue, Transcript
+
+    item = Transcript(
+        drive_id=ref,
+        title=name,
+        recorded_at=when,
+        cues=[Cue(start=65, end=76, speaker="Catedrático", text=text)],
+    )
+    ClassStore(tmp_path).save(item)
+    return reference(item)
+
+
+async def test_meet_today_and_archive(make_bot, agent, tmp_path):
+    bot = make_bot()
+    bot.now = lambda: datetime(2026, 12, 15, 5, 55, tzinfo=UTC)
+    assert "Sin transcripciones" in await bot.answer("/clases")
+    yesterday = save_lesson(tmp_path, when=bot.now() - timedelta(days=1))
+    today = save_lesson(tmp_path, name="<curso>", ref="live-20261214-2330", when=bot.now())
+    listed = await bot.answer("/clases hoy", html=True)
+    assert today in listed
+    assert "&lt;curso&gt;" in listed
+    assert yesterday not in listed
+    assert yesterday in await bot.answer("/clases")
+    assert "Elige" in await bot.answer("/clase ../../bad")
+    assert not agent.prompts
+
+
+async def test_meet_summary_queue_cache_and_owner(make_bot, telegram, agent, tmp_path):
+    ref = save_lesson(tmp_path)
+    bot = make_bot()
+    telegram.message(f"/clase {ref}", sender=1)
+    telegram.message(f"/clase {ref}")
+    await bot.poll_once()
+    await bot.processes.wait_idle()
+    assert "cuota" in telegram.sent[0]
+    assert "respuesta 1" in telegram.sent[-1]
+    assert len(agent.prompts) == 1
+    assert "Paginación" in agent.prompts[0]
+    assert "respuesta 1" in await make_bot().answer(f"/clase {ref}")
+    assert len(agent.prompts) == 1
+    save_lesson(tmp_path, text="Otro texto")
+    assert "respuesta 2" in await bot.answer(f"/clase {ref}")
+
+
+async def test_meet_study_question_and_clear(make_bot, agent, tmp_path):
+    bot = make_bot()
+    ref = save_lesson(tmp_path, name="Sistemas Operativos", when=NOW - timedelta(days=1))
+    save_lesson(tmp_path, name="Redes", ref="live-20261215-1020", text="enrutamiento")
+    await bot.answer("¿Qué explicó el profesor en la última clase de sistemas operativos?")
+    assert "Paginación" in agent.prompts[-1]
+    assert "enrutamiento" not in agent.prompts[-1]
+    assert "No encontré" in await bot.answer("¿Qué vimos en la última clase de Física?")
+    assert "/salir" in await bot.answer(f"/estudiar {ref}")
+    await bot.answer("¿Cómo funciona?")
+    assert "[01:05]" in agent.prompts[-1]
+    assert "Paginación" in agent.prompts[-1]
+    assert not bot.state.history
+    await bot.answer("¿Otro ejemplo?")
+    assert "¿Cómo funciona?" in agent.prompts[-1]
+    await bot.answer("/salir")
+    assert not bot.classes.previous
+    assert bot.classes.focus is None
+    await bot.answer(f"/estudiar {ref}")
+    await bot.answer("/olvidar")
+    assert bot.classes.focus is None
+
+
+async def test_meet_drive_consent_and_export(make_bot, agent, tmp_path, monkeypatch):
+    bot = make_bot()
+    ref = save_lesson(tmp_path, ref="drive_test_file")
+    for cmd in ("/clase", "/estudiar", "/apuntes"):
+        assert "confirmar" in await bot.answer(f"{cmd} {ref}")
+    assert "confirmar" in await bot.answer("¿Qué vimos en la última clase?")
+    documents = []
+
+    async def send(filename, data, **kwargs):
+        documents.append((filename, data.decode()))
+
+    monkeypatch.setattr(bot.sender, "send_document", send)
+    await bot.answer(f"/transcripcion {ref}", html=True)
+    assert documents == [(f"clase-{ref}.txt", "[01:05] Catedrático: Paginación")]
+    assert not agent.prompts
+    assert "respuesta 1" in await bot.answer(f"/clase {ref} confirmar")
+
+
+async def test_meet_notes_select_course_reuse_and_preserve_edits(make_bot, tmp_path):
+    from ponki_worker.notes import NotesStore
+
+    notes = NotesStore(tmp_path / "cfg", tmp_path)
+    vault = tmp_path / "vault"
+    notes.configure(vault)
+    bot = make_bot(notes=notes)
+    ref = save_lesson(tmp_path, name="Otra materia", text="Paginación de memoria virtual")
+    prompts = []
+
+    async def generate(prompt):
+        prompts.append(prompt)
+        return AgentOutput(
+            summary=json.dumps(
+                {
+                    "concepts": [
+                        {
+                            "name": "Paginación",
+                            "claims": [
+                                {
+                                    "page": 1,
+                                    "text": "Una explicación",
+                                    "quote": "Paginación de memoria virtual",
+                                }
+                            ],
+                        }
+                    ]
+                }
+            )
+        )
+
+    bot.ask = generate
+    assert f"/apuntes {ref} 7" in await bot.answer(f"/apuntes {ref}")
+    assert not prompts
+    assert "Universidad/SO2" in await bot.answer(f"/apuntes {ref} 7")
+    course = vault / "Universidad/SO2"
+    assert list((course / "Fuentes").glob("*.md"))
+    concept = next((course / "Conceptos").glob("*.md"))
+    concept.write_text("edición personal")
+    await bot.answer(f"/apuntes {ref} 7")
+    assert concept.read_text() == "edición personal"
+    assert len(prompts) == 1
+
+
+async def test_meet_cancellation_and_limit(make_bot, telegram, agent, tmp_path):
+    import asyncio
+
+    bot = make_bot()
+    ref = save_lesson(tmp_path)
+    started = asyncio.Event()
+
+    async def wait(prompt):
+        started.set()
+        await asyncio.Event().wait()
+
+    bot.ask = wait
+    telegram.message(f"/clase {ref}")
+    await bot.poll_once()
+    await asyncio.wait_for(started.wait(), timeout=2)
+    active = bot.processes.active
+    assert active
+    assert "Clase" in await bot.answer("/procesos")
+    assert "detenido" in await bot.answer(f"/detener {active.id}")
+    await bot.processes.wait_idle()
+    assert not (tmp_path / "classes/summaries").exists()
+    bot.ask = agent
+    bot.state.asked = DAILY_LIMIT
+    assert "límite" in await bot.answer(f"/clase {ref}")
+    assert not agent.prompts

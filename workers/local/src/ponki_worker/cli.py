@@ -2786,8 +2786,10 @@ def classes_live(
     )
     receiver = Receiver(live, token, port)
     started = datetime.now().astimezone()
+    summary = None
 
     async def main() -> None:
+        nonlocal summary
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -2812,7 +2814,7 @@ def classes_live(
         )
         console.print("Class over: writing the final summary…", markup=False)
         try:
-            await reporter.final()
+            summary = await reporter.final()
         except (PonkiError, HandlerFailedError) as exc:
             error(f"final summary failed: {exc}")
         if no_ai or not live.words:
@@ -2840,8 +2842,11 @@ def classes_live(
         )
     console.print("Ctrl+C ends the class.", markup=False)
     _run(main)
-    transcript = save_live(ClassStore(paths.data_dir), live, title, started)
+    classes = ClassStore(paths.data_dir)
+    transcript = save_live(classes, live, title, started)
     if transcript:
+        if summary:
+            classes.save_summary(transcript, summary)
         console.print(f"Kept {live.words} words, anonymized: {transcript.drive_id}.", markup=False)
     else:
         console.print("No captions arrived: is the extension set up and CC on?", markup=False)

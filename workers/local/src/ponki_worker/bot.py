@@ -34,8 +34,10 @@ from ponki_worker.academic.sync import Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentOutput, AgentRunner
 from ponki_worker.agents.menu import COMMANDS, ChatMenu
 from ponki_worker.approvals import ApprovalInbox, Approver, code, describe
+from ponki_worker.classes.chat import ClassChat, Lesson, lines, reference
 from ponki_worker.classes.notices import Notice
 from ponki_worker.classes.notices import describe as describe_notice
+from ponki_worker.classes.transcript import ClassStore
 from ponki_worker.draft_processes import ACTIONS, DraftProcesses, Process
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.handlers import HandlerFailedError
@@ -74,6 +76,10 @@ def format_help(*, html: bool = False) -> str:
             "• /plan — plan de estudio semanal\n"
             "• /olvidar — borra la conversación reciente\n"
             "• /ayuda — muestra este mensaje",
+            f"{fmt.b('Clases de Meet')}\n"
+            "• /clases · /clases hoy · /clase ID · /transcripcion ID\n"
+            "• /apuntes ID · /estudiar ID · /salir\n"
+            "Generar contenido con IA consume cuota.",
             f"{fmt.b('IA del chat')}\n"
             "• /provider — proveedor\n"
             "• /model — modelo\n"
@@ -163,6 +169,7 @@ class BotState(BaseModel):
 
 class BotStore:
     def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
         self.path = data_dir / "telegram" / "bot.json"
 
     def load(self) -> BotState:
@@ -362,6 +369,7 @@ class Bot:
         self.autosubmit = autosubmit
         self.autoquiz = autoquiz
         self.practice = practice
+        self.classes = ClassChat(ClassStore(store.data_dir))
         self.state = store.load()
         self.processes = DraftProcesses()
         self._focus_revision = 0
@@ -430,6 +438,11 @@ class Bot:
             ):
                 await self._deliver_reply(reply)
                 continue
+            if isinstance(text, str) and self.classes.accepts(text.strip()):
+                result = await self._class_reply(text.strip(), html=True, queue=True)
+                if result:
+                    await self.sender.send(result, html=True)
+                continue
             if self.quizzes is not None and isinstance(text, str):
                 reply = await self._try_quiz_text(text, html=True)
                 if reply is not None:
@@ -457,6 +470,98 @@ class Bot:
                 html=True,
             )
         return len(updates)
+
+    async def _class_reply(self, text: str, *, html: bool, queue: bool) -> str:
+        if len(text) > MAX_QUESTION:
+            return f"Envíame como máximo {MAX_QUESTION} caracteres."
+        try:
+            result = await asyncio.to_thread(
+                self.classes.prepare, text, self.now(), self._snapshot(), Fmt(html=html)
+            )
+            if isinstance(result, str):
+                return result
+            if result.task == "archivo":
+                if not html:
+                    return lines(result.item)
+                await self.sender.send_document(
+                    f"clase-{reference(result.item)}.txt",
+                    lines(result.item).encode(),
+                    mime_type="text/plain",
+                    caption=result.item.title,
+                )
+                return ""
+        except TelegramError:
+            return "No pude enviar el archivo de la clase por Telegram."
+        except (PonkiError, OSError, ValueError):
+            return "No pude leer la clase guardada en la PC."
+        job = Process("clase", f"{reference(result.item)} · {result.task}")
+        revision = self._history_revision
+        if not queue:
+            return await self._run_lesson(result, job, revision, html=html)
+
+        notified = asyncio.Event()
+
+        async def execute(process: Process) -> None:
+            await notified.wait()
+            answer = await self._run_lesson(result, process, revision, html=True)
+            process.finish()
+            await self.sender.send(answer, html=True)
+
+        if not self.processes.submit(job, execute):
+            return "La cola está llena. Consulta /cola."
+        try:
+            await self.sender.send(
+                f"Clase #{job.id} · {result.task}. Generar contenido usa cuota de IA.\n"
+                f"/estado {job.id} · /detener {job.id}",
+                reply_markup=job.button(),
+            )
+        except TelegramError:
+            await self.processes.stop(job.id)
+            raise
+        notified.set()
+        return ""
+
+    async def _run_lesson(
+        self, lesson: Lesson, process: Process, revision: int, *, html: bool
+    ) -> str:
+        async def ask(prompt: str) -> str:
+            if revision != self._history_revision:
+                raise ConfigurationError("Conversación borrada")
+            if not self._reserve(self.now()):
+                raise ConfigurationError("Límite diario")
+            agent = await self._selected_agent(300)
+            process.provider = self.state.provider or "Agente local"
+            process.timeout = 300
+            process.agent_started = monotonic()
+            output = await agent(prompt)
+            self._record_usage(output)
+            self.store.save(self.state)
+            if process.stopping:
+                raise asyncio.CancelledError
+            if (
+                revision != self._history_revision
+                or not output.complete
+                or not output.summary.strip()
+            ):
+                raise ConfigurationError("Respuesta incompleta")
+            return output.summary.strip()
+
+        process.stage = "Procesando la clase"
+        if revision != self._history_revision:
+            return "La conversación se borró con /olvidar."
+        try:
+            return await self.classes.generate(
+                lesson, ask, Fmt(html=html), self.notes, self._snapshot(), self._notices()
+            )
+        except Exception as exc:
+            logger.warning("class process failed: %s", type(exc).__name__)
+            if revision != self._history_revision:
+                return "La conversación se borró con /olvidar."
+            if self.state.asked >= DAILY_LIMIT:
+                return "Llegué al límite diario de preguntas a la IA."
+            if isinstance(exc, OSError):
+                return "No pude leer o guardar los archivos de la clase. Revisa los permisos."
+            return "No pude procesar la clase. Revisa el agente y la respuesta generada."
 
     async def _enqueue_process(self, text: str, request: Request) -> None:
         focus = self.state.assignment_id
@@ -564,6 +669,8 @@ class Bot:
         if reply := await self._menu_reply(text, html=html):
             return reply.text
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else None
+        if self.classes.accepts(text):
+            return await self._class_reply(text, html=html, queue=False)
         if command in ("/estado", "/procesos", "/cola", "/detener"):
             parts = text.split(maxsplit=1)
             ref = parts[1].strip().removeprefix("#").lower() if len(parts) > 1 else ""
@@ -581,12 +688,15 @@ class Bot:
                 )
             days = 14 if command == "/tareas" else 7
             return format_summary(snapshot, now, days=days, notices=self._notices(), html=html)
+        if command == "/practicar":
+            self.classes.clear()
         if command == "/plan":
             notices = self._notices()
             if snapshot is None and not notices:
                 return "Aún no hay datos de UEDi ni fechas de clase en la PC."
             return format_weekly_plan(snapshot, now, notices=notices, store=self.notes, html=html)
         if command == "/olvidar":
+            self.classes.clear()
             self._history_revision += 1
             self._focus_revision += 1
             self.state.assignment_id = None

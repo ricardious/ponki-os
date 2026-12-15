@@ -210,6 +210,23 @@ Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
 2. Ejecuta `uv run ponki classes token` y pega el token en las opciones de la extensión.
 3. En cada clase ejecuta `uv run ponki classes live --title "CURSO"` y activa CC en Meet (ADR-0019).
 
+### Consultar clases de Meet por Telegram
+
+En el chat privado, envía `/clases` y copia el ID corto de la clase. El historial incluye las capturas en vivo ya terminadas y las transcripciones de Drive descargadas con `ponki classes fetch` en la PC del bot. No descarga grabaciones ni recupera mensajes antiguos de Telegram.
+
+| Mensaje | Resultado |
+|---|---|
+| `/clases` | Historial local de más reciente a más antigua. |
+| `/clases hoy` | Clases de hoy según la hora de Guatemala. |
+| `/clase ID` | Muestra el resumen final. Si falta, lo genera con IA y lo guarda para próximas consultas. |
+| `/transcripcion ID` | Envía un archivo de texto con minutos e interlocutores al chat privado. |
+| `/apuntes ID` | Genera borradores enlazados en Obsidian, en `Universidad/<curso>/`. Si el curso es ambiguo, elige uno con `/apuntes ID ID_CURSO`. |
+| `/estudiar ID` | Activa preguntas sobre la transcripción. Usa `/salir` para volver al chat normal. |
+
+También puedes preguntar «¿Qué explicó el profesor en la última clase de Sistemas Operativos?». El bot toma la clase guardada más reciente que coincide con el nombre o la abreviatura. Durante el estudio mantiene el turno anterior en memoria. `/olvidar` borra ese contexto y el del chat general.
+
+Listar, descargar y leer un resumen guardado no consume cuota. Para generar contenido, el bot envía la transcripción al proveedor seleccionado. Si procede de Drive, sigue la confirmación que muestra el bot. Una clase larga puede requerir varias llamadas para los apuntes. Consulta `/procesos` o usa `/detener ID_PROCESO`. Los subtítulos pueden contener errores y nombres mencionados en voz alta. Revisa las citas antes de usar los apuntes.
+
 ## 8. Moodle AI Quiz Engine (laboratorio autorizado, ADR-0027)
 
 Solo para instancias Moodle de laboratorio autorizadas con cuentas dedicadas de prueba. Las contraseñas, cookies y claves de proveedores permanecen localmente en `~/.config/ponki/quizzes/` (`0600`) y nunca se envían a FastAPI ni por Telegram.

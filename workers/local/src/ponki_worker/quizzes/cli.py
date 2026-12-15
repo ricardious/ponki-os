@@ -30,6 +30,7 @@ from ponki_contracts.quizzes import (
     QuizMultimodalConfig,
     QuizTargetCreateRequest,
     QuizTargetStatusUpdateRequest,
+    QuizTargetView,
     QuizUserDefaults,
     QuizUserDefaultsUpdateRequest,
     ResponseMode,
@@ -187,24 +188,76 @@ def targets_add(
     )
 
     if sync_api:
-        admin = _admin_token()
-        req = QuizTargetCreateRequest(
-            slug=target.slug,
-            label=target.label,
-            account_label=target.account_label,
-            is_default=target.is_default,
-            worker_id=worker_creds.worker_id if worker_creds else None,
-            base_url=target.base_url,
-            allowed_hosts=list(target.effective_allowed_hosts()),
-            auth_mode=target.auth_mode,
-        )
+        _sync_target(state, target)
 
-        async def go() -> Any:
-            async with state.client(admin) as client:
-                return await client.register_quiz_target(req)
 
-        view = _run_coro(go())
-        console.print(f"[green]✓[/] Synced connection metadata to API ({view.id}).")
+@targets_app.command("link-academic")
+def link_academic(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Option("--slug")] = "academic",
+    sync_api: Annotated[bool, typer.Option("--sync-api/--local-only")] = False,
+) -> None:
+    """Authorize reuse of the current academic session for a Moodle lab account."""
+    state = _root_state(ctx)
+    store = MoodleTargetStore(state.agent_paths().config_dir)
+    try:
+        worker = state.credential_store().load()
+        if sync_api and worker is None:
+            raise ConfigurationError("Registra este worker antes de sincronizar con la API.")
+        target = store.academic_target(slug, worker_id=str(worker.worker_id) if worker else None)
+        if sync_api:
+            _sync_target(state, target)
+        store.save(target)
+    except ValidationError:
+        raise _abort("Revisa el identificador de conexión y la sesión académica.") from None
+    except (PonkiError, OSError) as exc:
+        raise _abort(str(exc)) from None
+    console.print(
+        f"Cuenta académica vinculada a {target.slug} para la API de Moodle. "
+        "El navegador puede requerir acceso adicional."
+    )
+
+
+async def _existing_link(client: Any, target: MoodleLabTarget) -> QuizTargetView | None:
+    for remote in (await client.list_quiz_targets()).items:
+        if remote.slug != target.slug:
+            continue
+        if (
+            not remote.enabled
+            or remote.base_url.rstrip("/") != target.base_url
+            or remote.auth_mode != target.auth_mode
+            or not target.worker_id
+            or str(remote.worker_id) != target.worker_id
+            or remote.label != target.label
+        ):
+            raise ConfigurationError("El nombre está ocupado en la API. Elige otro --slug.")
+        return remote
+    return None
+
+
+def _sync_target(state: Any, target: MoodleLabTarget) -> None:
+    admin = _admin_token()
+    req = QuizTargetCreateRequest(
+        slug=target.slug,
+        label=target.label,
+        account_label=target.account_label,
+        is_default=target.is_default,
+        worker_id=UUID(target.worker_id) if target.worker_id else None,
+        base_url=target.base_url,
+        allowed_hosts=list(target.effective_allowed_hosts()),
+        auth_mode=target.auth_mode,
+    )
+
+    async def go() -> Any:
+        async with state.client(admin) as client:
+            if target.academic_user_id is not None:
+                existing = await _existing_link(client, target)
+                if existing is not None:
+                    return existing
+            return await client.register_quiz_target(req)
+
+    view = _run_coro(go())
+    console.print(f"[green]✓[/] Synced connection metadata to API ({view.id}).")
 
 
 @targets_app.command("list")
@@ -224,7 +277,7 @@ def targets_list(ctx: typer.Context) -> None:
             t.slug,
             t.account_label or t.label,
             "yes" if t.is_default else "no",
-            t.auth_mode.value,
+            "academic" if t.academic_user_id is not None else t.auth_mode.value,
             t.connection_status.value,
             t.base_url,
         )
@@ -284,6 +337,9 @@ def targets_verify(
 
         async def go() -> Any:
             async with state.client(admin) as client:
+                local = mgr.store.require_authorized(slug)
+                if local.academic_user_id is not None and not await _existing_link(client, local):
+                    raise ConfigurationError("Vincula la conexión con link-academic --sync-api.")
                 return await client.update_quiz_target_status(
                     slug,
                     QuizTargetStatusUpdateRequest(
@@ -303,6 +359,9 @@ def targets_login(
     """Guide authorized manual authentication (SSO/2FA mobile token or persistent browser)."""
     paths = _root_state(ctx).agent_paths()
     mgr = MoodleConnectionManager(paths.config_dir)
+    target = mgr.store.get(slug)
+    if target is not None and target.academic_user_id is not None:
+        raise _abort("Renueva la sesión vinculada con ponki academic login.")
     target = mgr.store.require_authorized(slug)
     if target.auth_mode is MoodleAuthMode.API_TOKEN:
         url, passport = mgr.begin_mobile_token_auth(slug)

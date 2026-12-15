@@ -19,9 +19,10 @@ from ponki_contracts.quizzes import (
     QuizUserDefaults,
     normalize_auth_mode,
 )
-from ponki_worker.academic.session import write_private
+from ponki_worker.academic.session import SessionStore, write_private
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.integrations.moodle.errors import MoodleTargetError
+from ponki_worker.settings import validate_api_url
 
 
 class MoodleLabTarget(BaseModel):
@@ -43,6 +44,7 @@ class MoodleLabTarget(BaseModel):
     enabled: bool = True
     username: str | None = None
     password: SecretStr | None = None
+    academic_user_id: int | None = Field(default=None, gt=0)
     rest_token: SecretStr | None = None
     cookies: dict[str, str] = Field(default_factory=dict)
     quiz_passwords: dict[str, SecretStr] = Field(default_factory=dict)
@@ -96,7 +98,31 @@ class MoodleTargetStore:
     """Manages authorized lab Moodle targets in ``<config_dir>/quizzes/targets.json`` (0600)."""
 
     def __init__(self, config_dir: Path) -> None:
+        self.sessions = SessionStore(config_dir)
         self.path = config_dir / "quizzes" / "targets.json"
+
+    def academic_target(self, slug: str, *, worker_id: str | None = None) -> MoodleLabTarget:
+        """Bind an authorized site and account once, without copying credentials."""
+        session = self.sessions.load()
+        site = validate_api_url(session.site)
+        target = MoodleLabTarget(
+            slug=slug,
+            label="Moodle académico",
+            base_url=site,
+            academic_user_id=session.user_id,
+            auth_mode=MoodleAuthMode.API_TOKEN,
+            worker_id=worker_id,
+        )
+        existing = self.get(slug)
+        if existing is not None:
+            if (
+                not existing.enabled
+                or existing.academic_user_id != session.user_id
+                or existing.base_url != site
+            ):
+                raise MoodleTargetError("La conexión ya existe. Elige otro --slug.")
+            return existing.model_copy(update={"worker_id": worker_id or existing.worker_id})
+        return target
 
     def _read_raw(self) -> dict[str, dict[str, object]]:
         if not self.path.exists():
@@ -137,6 +163,17 @@ class MoodleTargetStore:
             raise MoodleTargetError(
                 f"Moodle target {slug!r} is not registered or disabled on this worker"
             )
+        if target.academic_user_id is not None:
+            session = self.sessions.load()
+            if (
+                target.auth_mode is not MoodleAuthMode.API_TOKEN
+                or session.user_id != target.academic_user_id
+                or validate_api_url(session.site) != target.base_url
+            ):
+                raise MoodleTargetError(
+                    "La sesión académica no corresponde al sitio o cuenta vinculados."
+                )
+            return target.model_copy(update={"rest_token": session.token, "cookies": {}})
         return target
 
     def save(self, target: MoodleLabTarget) -> None:
@@ -149,6 +186,8 @@ class MoodleTargetStore:
                     and item.get("is_default")
                 ):
                     item["is_default"] = False
+        if target.academic_user_id is not None:
+            target = target.model_copy(update={"rest_token": None, "cookies": {}})
         serialized = target.model_dump(mode="json")
         if target.password is not None:
             serialized["password"] = target.password.get_secret_value()
@@ -174,7 +213,7 @@ class MoodleTargetStore:
         if not cookies:
             return
         existing = self.get(slug)
-        if existing is None:
+        if existing is None or existing.academic_user_id is not None:
             return
         merged = {**existing.cookies, **cookies}
         if merged == existing.cookies:

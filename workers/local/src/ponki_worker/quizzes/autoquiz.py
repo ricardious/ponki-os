@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
@@ -157,21 +156,22 @@ def resolve_quiz_target(
     target_store: MoodleTargetStore,
     config: AutoSubmitConfig,
     *,
-    site_url: str | None = None,
+    site_url: str,
+    user_id: int,
 ) -> MoodleLabTarget | None:
-    """Resolve the configured local Moodle connection for automatic quiz execution."""
-    if config.quiz_target:
-        target = target_store.get(config.quiz_target)
-        return target if target is not None and target.enabled else None
-    targets = [t for t in target_store.list() if t.enabled]
-    if not targets:
-        return None
-    if site_url:
-        site_host = (urlparse(site_url).hostname or "").lower()
-        matching = [t for t in targets if site_host in t.effective_allowed_hosts()]
-        if matching:
-            return next((t for t in matching if t.is_default), matching[0])
-    return next((t for t in targets if t.is_default), targets[0])
+    """Never fall back to a different Moodle installation or linked account."""
+    candidates = [
+        target
+        for target in target_store.list()
+        if target.enabled
+        and target.base_url.rstrip("/") == site_url.rstrip("/")
+        and (not config.quiz_target or target.slug == config.quiz_target)
+        and target.academic_user_id in (None, user_id)
+    ]
+    default = next((t for t in candidates if t.is_default), None)
+    if default is not None:
+        return default
+    return candidates[0] if len(candidates) == 1 else None
 
 
 async def fetch_live_quizzes(
@@ -243,7 +243,7 @@ async def inspect_live_quiz(
     if has_password and (target is None or target.quiz_password_for(str(cmid)) is None):
         problems.append(f"requiere contraseña de cuestionario no guardada localmente (cmid {cmid})")
     if target is None:
-        problems.append("no hay una conexión Moodle registrada en `ponki quiz connections`")
+        problems.append("revisa el sitio, cuenta y selección en `ponki quiz connections list`")
 
     return LiveQuizInfo(
         quiz_instance_id=quiz_instance_id,
@@ -381,11 +381,13 @@ async def execute_scheduled_quiz(
 
     # 2. Resolve authorized local connection and user defaults.
     target_store = MoodleTargetStore(config_dir)
-    target = resolve_quiz_target(target_store, config, site_url=site_url)
+    target = resolve_quiz_target(
+        target_store, config, site_url=site_url or client.site, user_id=user_id
+    )
     if target is None:
         return updated(
             status="rejected",
-            detail="no hay una conexión Moodle configurada en `ponki quiz connections`",
+            detail="revisa el sitio, cuenta y selección en `ponki quiz connections list`",
         )
 
     defaults = LocalQuizDefaultsStore(config_dir).load()
@@ -611,7 +613,12 @@ class AutoQuizCoordinator:
         if record_quiz_first_seen(state, live_quizzes, now):
             mutated = True
 
-        target = resolve_quiz_target(MoodleTargetStore(self.config_dir), config, site_url=site_url)
+        target = resolve_quiz_target(
+            MoodleTargetStore(self.config_dir),
+            config,
+            site_url=site_url or client.site,
+            user_id=user_id,
+        )
         for course, raw in live_quizzes:
             reason = evaluate_quiz_trigger(config, state, course, raw, now=now)
             if reason is None:

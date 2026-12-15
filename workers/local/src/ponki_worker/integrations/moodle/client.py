@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ponki_contracts.quizzes import QuizEngine
 from ponki_worker.integrations.moodle.browser import PersistentBrowserService
+from ponki_worker.integrations.moodle.errors import MoodleManualAuthRequiredError
 from ponki_worker.integrations.moodle.session import MoodleLabTarget
 from ponki_worker.integrations.moodle.transports.base import MoodleTransport
 from ponki_worker.integrations.moodle.transports.browser import BrowserMoodleTransport
@@ -37,6 +38,11 @@ class MoodleClient:
         if self.engine is QuizEngine.REST:
             self._transport = MoodleRestTransport(self.target)
             return self._transport
+        if self.target.academic_user_id is not None:
+            raise MoodleManualAuthRequiredError(
+                "La sesión académica sirve para la API de Moodle. El motor de navegador "
+                "requiere una conexión web autorizada independiente."
+            )
         if self._browser_service is None:
             self._browser_service = PersistentBrowserService()
             self._owns_browser = True

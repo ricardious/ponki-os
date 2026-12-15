@@ -371,7 +371,7 @@ El agente recibe instrucciones para revisar ortografía, coherencia y requisitos
 
 La revisión mantiene el código y el borrador. Para aplicar un cambio concreto usa, por ejemplo, `/corregir CÓDIGO Explica cómo se calculó la media`. Esta acción genera otra versión. Ninguna de las dos acciones entrega la tarea.
 
-Los PDF manuales nuevos piden al agente bloques JSON de párrafo, título, lista, pasos, cita, ecuación Unicode, tabla o código. PonkiOS valida su estructura y aplica la plantilla localmente. También admite respuestas y borradores anteriores en Markdown. El respaldo automático conserva su flujo independiente.
+Los borradores PDF nuevos piden al agente bloques JSON de párrafo, título, lista, pasos, cita, ecuación Unicode, tabla o código. PonkiOS valida su estructura y aplica la plantilla localmente. También admite respuestas y borradores anteriores en Markdown. Los respaldos nuevos usan la plantilla del curso o la global y no añaden los datos del perfil al archivo programado.
 
 ### Plantillas PDF e instrucciones
 
@@ -427,7 +427,18 @@ Busca el código vigente con `/borradores`. Elige **una** de estas opciones y su
 
 ![Universitaria, artículo e informe con el mismo ejemplo ficticio](pdf-templates.png)
 
-Si solo cambias el diseño, PonkiOS reutiliza el texto y la guía de estudio **sin llamar a la IA**. Comprueba los requisitos en UEDi y devuelve el PDF por Telegram con un código nuevo. El código anterior deja de funcionar. No se entrega nada. Este cambio requiere un PDF manual con su fuente guardada en la PC.
+Si solo cambias el diseño, PonkiOS reutiliza el texto y la guía de estudio **sin llamar a la IA**. Comprueba los requisitos en UEDi y devuelve el PDF por Telegram con un código nuevo. El código anterior deja de funcionar. No se entrega nada. Este cambio requiere un borrador manual con su fuente guardada en la PC. También puedes convertir un borrador manual anterior `.txt` o `.md` si la tarea admite PDF. Las correcciones de contenido mantienen la portada actual mientras no cambies de plantilla ni indiques otra opción.
+
+Si el teclado cambia los guiones, `/corregir CÓDIGO —plantilla word` también funciona. Puedes combinar contenido y diseño con `/corregir CÓDIGO --plantilla latex -- Revisa el último párrafo`.
+
+**Borradores con respaldo automático.** Si usas `/corregir CÓDIGO --plantilla word` recibirás una copia privada con el diseño elegido y tu perfil actual. El archivo congelado, su código y la entrega programada permanecen intactos. En respaldos antiguos sin fuente se recupera el texto del PDF mediante `pdftotext`. Revisa los saltos de línea.
+
+**Si el bot no responde.** Envía `/borradores` y copia el código vigente en `/ver CÓDIGO`. El bot anuncia la plantilla antes de enviar el archivo. En la PC que ejecuta el bot, comprueba si recibió el comando y respondió sin mostrar el contenido del borrador.
+
+```bash
+systemctl --user is-active ponki-telegram-bot.service
+journalctl --user -u ponki-telegram-bot.service --since "10 min ago" -o cat --no-pager | grep -E 'draft[.]preview|draft attachment or notice failed'
+```
 
 Puedes combinar las opciones, por ejemplo `/hacer 123 --plantilla latex --portada`. Las carátulas usan el curso y el título de la tarea. Las ocho plantillas de PDF manuales se generan localmente con Typst, instalado por `uv`. La opción `latex` reproduce el estilo visual de un artículo y trata las fórmulas como texto Unicode. No ejecuta código TeX.
 
@@ -435,11 +446,11 @@ Puedes combinar las opciones, por ejemplo `/hacer 123 --plantilla latex --portad
 
 Para regenerar un PDF manual anterior, busca su código en `/borradores` y envía `/corregir CÓDIGO --datos`. El bot usa el contenido guardado, la misma plantilla y el perfil actual. Devuelve el PDF con un código nuevo sin llamar a la IA. `/ver` solo reenvía el archivo guardado.
 
-Las plantillas interpretan encabezados, negrita, cursiva, listas, citas, tablas y código. Las comillas invertidas que delimitan código desaparecen y se conserva la sangría dentro de los bloques. Los símbolos que pertenecen al código se mantienen. Los enlaces y las referencias a imágenes se muestran como texto, sin descargar archivos externos. Esto se aplica al PDF de chat, no al archivo fuente, al texto en línea ni al respaldo automático.
+Las plantillas interpretan encabezados, negrita, cursiva, listas, citas, tablas y código. Las comillas invertidas que delimitan código desaparecen y se conserva la sangría dentro de los bloques. Los símbolos que pertenecen al código se mantienen. Los enlaces y las referencias a imágenes se muestran como texto, sin descargar archivos externos. Esto se aplica al PDF generado. Los archivos fuente y el texto en línea conservan su formato.
 
 ![El mismo borrador antes y después de interpretar Markdown](pdf-markdown.png)
 
-Las correcciones conservan la plantilla del borrador salvo que elijas otra. Los márgenes, fuentes, encabezados, tablas y números de página dependen de la plantilla. El modelo prepara el contenido siguiendo los requisitos de la tarea. Las plantillas solo cambian los PDF de borradores solicitados por chat.
+Las correcciones conservan la plantilla del borrador salvo que elijas otra. Los márgenes, fuentes, encabezados, tablas y números de página dependen de la plantilla. El modelo prepara el contenido siguiendo los requisitos de la tarea. Las plantillas se aplican únicamente a los PDF.
 
 **Privacidad y consumo.** Generar y corregir el contenido usan la cuota del agente de `/provider` y cuentan para el límite diario. El modelo recibe el enunciado, extractos de adjuntos compatibles y, al corregir, el contenido anterior. PonkiOS prepara un archivo PDF o de texto según el formato admitido, texto en línea o ambos. No genera archivos de Office ni ZIP. Si ya hay trabajo tuyo en Moodle, el bot lo respeta.
 

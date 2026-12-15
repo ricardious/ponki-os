@@ -1,5 +1,6 @@
 """Owner-requested local drafts. Only explicit Telegram commands can submit a version."""
 
+import asyncio
 import json
 import mimetypes
 import re
@@ -20,6 +21,7 @@ from ponki_worker.academic.autosubmit import (
     compute_bundle_sha256,
     generate_draft_bundle,
     inspect_live_assignment,
+    render_backup_copy,
 )
 from ponki_worker.academic.draft_pdf import PDF_TEMPLATES, PdfTemplate
 from ponki_worker.academic.pdf_profile import PdfProfile, edit_profile
@@ -28,6 +30,7 @@ from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
 from ponki_worker.academic.writing import WritingProfile, change_style
 from ponki_worker.agents.base import AgentOutput, clean_text, session_lock
 from ponki_worker.draft_processes import Process
+from ponki_worker.errors import ConfigurationError
 from ponki_worker.telegram import Fmt, TelegramSender
 
 
@@ -64,10 +67,15 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
         parts = arg.split(maxsplit=1)
         return Request("plantilla", parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
     if command in ("/requisitos", "/ver", "/revisar"):
-        return Request(command[1:], normalize(arg))
+        return Request(command[1:], normalize(arg).removeprefix("#"))
     if command in ("/hacer", "/corregir"):
+        # Mobile keyboards often replace two hyphens with a typographic dash.
         split = re.split(r"(?<!\S)--(?!\S)", arg, maxsplit=1)
-        option_text = split[0]
+        option_text = re.sub(
+            r"(?i)(?<!\S)(?:--|[\u2013\u2014\u2212-])(plantilla|portada|sin-portada|datos)(?=\s|=|$)",
+            lambda match: "--" + match[1].lower(),
+            split[0],
+        )
         instructions = split[1] if len(split) == 2 else ""
         refresh = False
         if command == "/corregir":
@@ -78,13 +86,17 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
             return Request("invalid_cover")
         cover = flags[0] == "portada" if flags else None
         option_text = re.sub(r"(?<!\S)--(?:portada|sin-portada)(?!\S)", "", option_text)
-        parts = re.split(r"(?<!\S)--plantilla(?!\S)", option_text, maxsplit=1)
-        target = parts[0].strip()
-        template = normalize(parts[1]) if len(parts) > 1 else None
-        if command == "/corregir" and len(split) == 1 and template is None:
+        pattern = r"(?<!\S)--plantilla(?:=|\s+)([^\s=]+)"
+        names = re.findall(pattern, option_text)
+        target = re.sub(pattern, "", option_text).strip()
+        if len(names) > 1 or re.search(r"(?<!\S)--", target):
+            return Request("invalid_options")
+        template = normalize(names[0]) if names else None
+        if command == "/corregir":
             code_and_changes = target.split(maxsplit=1)
-            target = code_and_changes[0] if code_and_changes else ""
-            instructions = code_and_changes[1] if len(code_and_changes) > 1 else ""
+            target = code_and_changes[0].removeprefix("#") if code_and_changes else ""
+            if len(code_and_changes) > 1:
+                instructions = (code_and_changes[1] + " " + instructions.strip()).strip()
         return Request(
             command[1:], normalize(target), instructions.strip(), template, cover, refresh
         )
@@ -160,8 +172,11 @@ def matches(snapshot: Snapshot, target: str, focus: int | None) -> list[tuple[Co
 
 def documents(store: AutoDraftStore, rec: AutoDraftRecord) -> list[tuple[str, bytes]]:
     folder = store.files_for(rec)
-    files = read_files([folder / Path(name).name for name in rec.deliverable_files])
-    body = read_text(folder / Path(rec.online_text_file).name) if rec.online_text_file else None
+    try:
+        files = read_files([folder / Path(name).name for name in rec.deliverable_files])
+        body = read_text(folder / Path(rec.online_text_file).name) if rec.online_text_file else None
+    except (ConfigurationError, OSError):
+        raise DraftError("Falta un archivo del borrador o no se puede leer en la PC.") from None
     if compute_bundle_sha256(files, body) != rec.bundle_sha256:
         raise DraftError("Los archivos del borrador no coinciden con la versión guardada.")
     result = [(file.name, file.data) for file in files]
@@ -179,10 +194,10 @@ async def preview(
             await sender.send_document(
                 name,
                 data,
-                caption=f"Borrador {rec.code} · {rec.name[:200]}",
+                caption=f"Borrador {rec.code} · {rec.name[:200]}\n{rec.format_label()}",
                 mime_type=mimetypes.guess_type(name)[0] or "application/octet-stream",
             )
-    template = f" · Plantilla {fmt.code(rec.pdf_template)}" if rec.pdf_template else ""
+    template = f" · {fmt.esc(rec.format_label())}"
     review = f"{fmt.code(f'/revisar {rec.code}')} · consume cuota\n" if rec.chat_version else ""
     mode = "Solo manual" if rec.chat_version else "Con respaldo automático"
     if rec.group:
@@ -212,6 +227,7 @@ def configure_template(
             "minimalista y word son diseños sencillos. Guarda tus datos con /perfil.\n"
             "universitaria e informe incluyen portada. latex tiene estilo de artículo.\n"
             "Para cambiar solo el diseño sin IA: /corregir CÓDIGO --plantilla latex --portada\n"
+            "Con respaldo automático recibirás una copia privada. El envío programado no cambia.\n"
             "Usa /plantilla ID_CURSO NOMBRE o /plantilla ID_CURSO default. "
             "Consulta los IDs con ponki academic courses.\n" + "\n".join(rows[:40])
         ).rstrip()
@@ -271,6 +287,11 @@ async def handle_draft(
         field = normalize(args[0]) if args else ""
         value = args[1] if len(args) > 1 else ""
         return fmt.esc(edit_profile(profile_path, course_id, field, value)), focus
+    if request.action == "invalid_options":
+        return (
+            "Revisa las opciones. Ejemplo: /corregir CÓDIGO --plantilla word --portada. "
+            "Para añadir instrucciones, escríbelas después de --."
+        ), focus
     if request.action == "invalid_cover":
         return "Elige solo --portada o --sin-portada.", focus
     if request.action == "plantilla":
@@ -301,6 +322,10 @@ async def handle_draft(
             )
         previous = records[0]
         if action == "ver":
+            if sender:
+                await sender.send(
+                    f"Borrador {previous.code} · {previous.format_label()}. Preparando el envío."
+                )
             return await preview(store, previous, sender, fmt), previous.assignment_id
         if (
             action == "corregir"
@@ -310,6 +335,37 @@ async def handle_draft(
             and not request.refresh
         ):
             return "Usa /corregir CÓDIGO cambios.", focus
+        if action == "corregir" and previous.trigger_reason != "manual":
+            if request.changes:
+                return (
+                    "El contenido del respaldo está congelado. No cambié la entrega programada.",
+                    focus,
+                )
+            documents(store, previous)
+            config = controller.config_store.load()
+            template = (
+                template_name(request.template)
+                or previous.pdf_template
+                or config.pdf_templates.get(previous.course_id, config.default_pdf_template)
+            )
+            data = await asyncio.to_thread(
+                render_backup_copy,
+                store,
+                previous,
+                template,
+                request.cover,
+                PdfProfile.load(profile_path),
+            )
+            if process:
+                process.finish()
+            caption = f"Copia privada · Plantilla {template}. El respaldo programado sigue intacto."
+            if not previous.pdf_template:
+                caption += " Texto extraído del PDF anterior. Revisa los saltos de línea."
+            if sender:
+                await sender.send_document(
+                    f"copia-{previous.code}.pdf", data, caption=caption, mime_type="application/pdf"
+                )
+            return caption, previous.assignment_id
         course_id, assignment_id = previous.course_id, previous.assignment_id
     else:
         if not snapshot:
@@ -453,6 +509,13 @@ async def handle_draft(
             or (previous.pdf_template if action == "corregir" and previous else None)
             or config.pdf_templates.get(course_id, config.default_pdf_template)
         )
+        cover = request.cover
+        if source and cover is None and previous and previous.pdf_template == pdf_template:
+            saved = json.loads(source)
+            if not isinstance(saved, dict):
+                raise DraftError("No pude leer la fuente del borrador original.")
+            if isinstance(saved.get("cover"), bool):
+                cover = saved["cover"]
         rec = await generate_draft_bundle(
             client,
             store,
@@ -464,7 +527,7 @@ async def handle_draft(
             pdf_template=pdf_template,
             pdf_profile=PdfProfile.load(profile_path),
             previous_group=previous.group if action == "corregir" and previous else None,
-            cover=request.cover,
+            cover=cover,
             restyle=previous if action == "corregir" and not request.changes else None,
             now=controller.now(),
         )

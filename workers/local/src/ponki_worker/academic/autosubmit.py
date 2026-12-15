@@ -188,6 +188,15 @@ class AutoDraftRecord(BaseModel):
     notified_draft: bool = False
     notified_final: bool = False
 
+    def format_label(self) -> str:
+        if self.pdf_template:
+            return f"Plantilla {self.pdf_template}"
+        if not self.deliverable_files:
+            return "Texto en línea · sin plantilla PDF"
+        if any(name.lower().endswith(".pdf") for name in self.deliverable_files):
+            return "PDF sin plantilla"
+        return "Archivo sin PDF · sin plantilla"
+
 
 class AutoDraftState(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -953,16 +962,24 @@ async def generate_draft_bundle(
                 ),
             )
 
+    if target_ext == ".pdf" and pdf_template is None:
+        pdf_template = config.pdf_templates.get(course_id, config.default_pdf_template)
+
     if restyle is not None:
         if (
             not manual
             or not restyle.chat_version
             or restyle.assignment_id != assignment_id
             or restyle.course_id != course_id
-            or not any(name.lower().endswith(".pdf") for name in restyle.deliverable_files)
+            or not any(
+                Path(name).suffix.lower() in (".pdf", ".txt", ".md")
+                for name in restyle.deliverable_files
+            )
             or not info.takes_files
         ):
-            raise DraftError("Solo puedes cambiar el diseño de un PDF creado por chat.")
+            raise DraftError(
+                "Las plantillas requieren un archivo de texto o PDF y que UEDi admita PDF."
+            )
         try:
             parsed = _AgentDraftResponse(
                 deliverable=_DeliverablePayload.model_validate_json(
@@ -970,10 +987,12 @@ async def generate_draft_bundle(
                 ),
                 learning=_LearningPayload.model_validate(restyle.model_dump()),
             )
-        except ValidationError:
+        except (ValidationError, ConfigurationError):
             raise DraftError("No pude leer el contenido original del borrador.") from None
-        if choose_file_extension(info.filetypeslist, parsed.deliverable.filename) != ".pdf":
-            raise DraftError("UEDi ya no permite el PDF original. Consulta /requisitos.")
+        if target_ext != ".pdf":
+            if any(name.lower().endswith(".pdf") for name in restyle.deliverable_files):
+                raise DraftError("UEDi ya no permite el PDF original. Consulta /requisitos.")
+            raise DraftError("La tarea no admite PDF. Conservé el archivo original.")
     else:
         attachments = await _read_intro_attachments(client, info.intro_attachments)
         prompt = build_draft_prompt(
@@ -1011,9 +1030,14 @@ async def generate_draft_bundle(
             parsed.deliverable.cover = True
 
     content = parsed.deliverable.content
-    if isinstance(content, list) and not (manual and info.takes_files and pdf_template):
-        raise DraftError("El agente usó bloques fuera de un PDF manual.")
+    if isinstance(content, list) and not (target_ext == ".pdf" and pdf_template):
+        raise DraftError("El agente usó bloques fuera de un PDF.")
     plain_content = content.strip() if isinstance(content, str) else plain_document(content)
+    if target_ext == ".pdf" and pdf_template:
+        # A model-suggested Markdown/text filename must not bypass PDF layout.
+        name = parsed.deliverable.filename
+        if name and (Path(name).suffix.lower() in {".md", ".txt"} or isinstance(content, list)):
+            parsed.deliverable.filename = Path(name).stem + ".pdf"
     if info.group:
         # The source is reused for corrections, so never keep a model-supplied author filename.
         requested_filename = parsed.deliverable.filename
@@ -1054,14 +1078,16 @@ async def generate_draft_bundle(
         raw_content = plain_content or parsed.deliverable.online_text.strip()
         if not raw_content:
             raise DraftError("El agente devolvió un archivo vacío.")
-        if ext == ".pdf" and pdf_template:
-            used_template = pdf_template
+        if ext == ".pdf":
+            used_template = pdf_template or config.pdf_templates.get(
+                course_id, config.default_pdf_template
+            )
             try:
                 file_bytes = render_draft_pdf(
                     info.name,
                     info.course,
                     content if isinstance(content, list) else raw_content,
-                    pdf_template,
+                    used_template,
                     cover=parsed.deliverable.cover,
                     profile=pdf_profile.lines(course_id, group=info.group)
                     if manual and pdf_profile
@@ -1069,8 +1095,6 @@ async def generate_draft_bundle(
                 )
             except ValueError:
                 raise DraftError("No pude maquetar el PDF. Prueba otra plantilla.") from None
-        elif ext == ".pdf":
-            file_bytes = render_simple_pdf(info.name, raw_content)
         else:
             file_bytes = (raw_content + "\n").encode("utf-8")
         file_path = draft_dir / fname
@@ -1119,6 +1143,10 @@ async def generate_draft_bundle(
     if version:
         binding = f"{assignment_id}:{version}:{bundle_sha}"
         short_code = hashlib.sha256(binding.encode()).hexdigest()[:8]
+
+    if not manual and used_template:
+        # Keep a local source for private previews. Never include it in the delivery bundle.
+        write_private(draft_dir / f"layout-{bundle_sha}.json", parsed.deliverable.model_dump_json())
 
     # Write separate study guide (NEVER part of deliverable_files).
     guide_md = render_study_guide_markdown(
@@ -1179,6 +1207,52 @@ async def generate_draft_bundle(
         created_at=now,
         updated_at=now,
     )
+
+
+def render_backup_copy(
+    store: AutoDraftStore,
+    record: AutoDraftRecord,
+    template: PdfTemplate,
+    cover: bool | None,
+    profile: PdfProfile,
+) -> bytes:
+    """Render a detached preview. Never replace the scheduled or uploaded bytes."""
+    root = store.files_for(record)
+    pdf = next((name for name in record.deliverable_files if name.lower().endswith(".pdf")), None)
+    if record.chat_version or record.group or not pdf:
+        raise DraftError("Solo se puede previsualizar el diseño de un respaldo PDF individual.")
+    if record.pdf_template:
+        try:
+            data = _DeliverablePayload.model_validate_json(
+                (root / f"layout-{record.bundle_sha256}.json").read_bytes()
+            )
+        except (OSError, ValidationError):
+            raise DraftError(
+                "Falta la fuente del PDF automático. El respaldo sigue intacto."
+            ) from None
+        body = data.content or data.online_text
+        if cover is None and template == record.pdf_template:
+            cover = data.cover
+    else:
+        # Legacy plain PDFs have no source. Extract only the text from the frozen file.
+        try:
+            body = "\n".join(read_pdf(root / Path(pdf).name).pages).strip()
+        except ConfigurationError:
+            raise DraftError(
+                "No pude recuperar el texto del PDF anterior. Revisa poppler-utils."
+            ) from None
+        body = re.sub(r"^" + re.escape(record.name) + r"\s*=+\s*", "", body)
+    try:
+        return render_draft_pdf(
+            record.name,
+            record.course,
+            body,
+            template,
+            cover=cover,
+            profile=profile.lines(record.course_id),
+        )
+    except ValueError:
+        raise DraftError("No pude generar la copia PDF. El respaldo sigue intacto.") from None
 
 
 # ---------------------------------------------------------------- submission execution
@@ -1307,7 +1381,8 @@ def format_draft_ready_message(record: AutoDraftRecord, *, html: bool = True) ->
         f"• Tarea: {fmt.esc(record.name)}\n"
         f"• Cierre: {fmt.b(_when_local(record.due))} · "
         f"Respaldo automático: {fmt.b(_when_local(record.fallback_at))}\n"
-        f"• Entregable: {fmt.code(files_line)}{fmt.i(draft_note)}",
+        f"• Entregable: {fmt.code(files_line)}{fmt.i(draft_note)}\n"
+        f"• {fmt.esc(record.format_label())}",
         f"{fmt.b('Resumen')}\n{fmt.esc(record.summary)}",
     ]
     if concepts:
@@ -1528,7 +1603,7 @@ class AutoSubmitCoordinator:
                     await self._notify(
                         msg,
                         attachment_paths=att_paths,
-                        caption=f"Borrador {rec.code} — {rec.name}",
+                        caption=f"Borrador {rec.code} — {rec.name[:200]}\n{rec.format_label()}",
                         sender=sender,
                     )
                 else:
@@ -1608,7 +1683,7 @@ class AutoSubmitTelegramController:
                     if loaded is not None:
                         name, data, mime = loaded
                         await sender.send_document(name, data, caption=caption, mime_type=mime)
-            except PonkiError:
+            except (PonkiError, OSError):
                 return
             self.inbox.done(path)
 
@@ -1647,12 +1722,14 @@ class AutoSubmitTelegramController:
                     mode = "grupal · solo local" if rec.group else "solo manual"
                     blocks.append(
                         f"• {fmt.code(rec.code)} — {fmt.esc(rec.name)} · {mode}\n"
-                        f"{fmt.code(f'/ver {rec.code}')} · {fmt.code(f'/repasar {rec.code}')}"
+                        f"{rec.format_label()} · {fmt.code(f'/ver {rec.code}')} · "
+                        f"{fmt.code(f'/repasar {rec.code}')}"
                     )
                     continue
                 blocks.append(
                     f"• {fmt.code(rec.code)} — {fmt.b(clean_course_name(rec.course))}\n"
                     f"  {fmt.esc(rec.name)}\n"
+                    f"  {rec.format_label()} · {fmt.code(f'/ver {rec.code}')}\n"
                     f"  Cierre: {_when_local(rec.due)} · Respaldo: {_when_local(rec.fallback_at)}\n"
                     f"  {fmt.code(f'/entregar {rec.code}')} · "
                     f"{fmt.code(f'/cancelar {rec.code}')} · "

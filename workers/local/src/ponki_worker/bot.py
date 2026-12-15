@@ -460,7 +460,14 @@ class Bot:
                 if request and request.action in ACTIONS:
                     await self._enqueue_process(text, request)
                     continue
+            preview = isinstance(text, str) and re.match(
+                r"^/ver(?:@\w+)?(?:\s|$)", text.strip(), re.I
+            )
+            if preview:
+                logger.info("draft.preview received")
             await self.sender.send(await self.answer(text, html=True), html=True)
+            if preview:
+                logger.info("draft.preview reply sent")
         if stale:
             noun = "mensaje" if stale == 1 else "mensajes"
             await self.sender.send(
@@ -800,6 +807,7 @@ class Bot:
                 self.store.save(self.state)
                 return result
             except TelegramError:
+                logger.warning("draft attachment or notice failed: %s", request.action)
                 return (
                     "Telegram rechazó el envío del archivo o se cortó la conexión. "
                     "Busca el código en /borradores y prueba /ver CÓDIGO."

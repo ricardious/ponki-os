@@ -208,3 +208,24 @@ def test_update_preserves_registered_api_without_reading_token(tmp_path: Path) -
     assert result.returncode == 0, result.stderr
     worker_unit = tmp_path / ".config/systemd/user/ponki-worker.service"
     assert "Environment=PONKI_API_URL=" in worker_unit.read_text().splitlines()
+
+
+def test_telegram_admin_is_standalone(tmp_path: Path) -> None:
+    script = tmp_path / "install.sh"
+    script.write_bytes(INSTALL_SCRIPT.read_bytes())
+    script.chmod(0o700)
+    cli = tmp_path / ".venv/bin/ponki"
+    cli.parent.mkdir(parents=True)
+    cli.write_text('#!/bin/bash\n[[ "$*" == "bot configure-admin" ]] || exit 1\necho configured\n')
+    cli.chmod(0o700)
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    for args, expected in [([], True), (["--update"], False), (["--check"], False)]:
+        result = subprocess.run(  # noqa: S603
+            [str(script), "--telegram-admin", *args],
+            input="n\n",
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert (result.returncode == 0) == expected
+        assert ("configured" in result.stdout) == expected

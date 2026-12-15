@@ -34,6 +34,7 @@ Uso:
   ./install.sh                  Instalación guiada paso a paso
   ./install.sh --update         Actualización segura (detiene servicios, pull, uv sync, reinicia)
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
+  ./install.sh --telegram-admin Activa cuestionarios y aprobaciones en Telegram
   ./install.sh --agy            Configura Antigravity con Google en Linux
   ./install.sh --atlas          Prepara solo la bóveda de Obsidian en ~/ponki-atlas
   ./install.sh --with-browser   Incluye extra de Playwright + Chromium para cuestionarios
@@ -49,7 +50,7 @@ EOF
 ARG_COUNT=$#
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --atlas|--agy)
+    --atlas|--agy|--telegram-admin)
       if [[ "$ARG_COUNT" -ne 1 ]]; then
         echo "Usa ./install.sh $1 por separado." >&2
         exit 1
@@ -293,6 +294,9 @@ run_check() {
       warn "$label: sin configurar"
     fi
   done
+  if [[ -x "$REPO_ROOT/.venv/bin/ponki" && -f "$CONFIG_DIR/telegram.json" ]]; then
+    "$REPO_ROOT/.venv/bin/ponki" bot configure-admin --check || warn "Controles de Telegram opcionales sin verificar"
+  fi
   if [[ -f "$NOTES_CONFIG" ]]; then
     ok "Ruta de Obsidian configurada"
   else
@@ -393,6 +397,27 @@ configure_telegram_interactive() {
   )
   chmod 600 "$CONFIG_DIR/telegram.token" "$CONFIG_DIR/telegram.json"
   ok "Telegram guardado en $CONFIG_DIR (permisos 0600)"
+}
+
+configure_telegram_admin() {
+  local cli="$REPO_ROOT/.venv/bin/ponki"
+  if [[ ! -x "$cli" ]]; then
+    err "Ejecuta primero ./install.sh"
+    return 1
+  fi
+  step "Cuestionarios y aprobaciones por Telegram (opcional)"
+  printf '%s\n' "Usa el token admin de PonkiOS (pka_…), distinto del token de BotFather."
+  if [[ -n "${PONKI_ADMIN_TOKEN:-}" ]]; then
+    printf '%s\n' "Se usará PONKI_ADMIN_TOKEN si aún no existe admin.token."
+  fi
+  "$cli" bot configure-admin || return 1
+  if has_systemd_user && systemctl --user is-active --quiet ponki-telegram-bot.service &&
+      ask_yes "Reiniciar interrumpe procesos del bot. ¿Reiniciar ahora?" "N"; then
+    systemctl --user restart ponki-telegram-bot.service || return 1
+  else
+    printf '%s\n' "Al iniciar el bot leerá el token. Si ya está activo, reinícialo cuando termine sus procesos."
+  fi
+  printf '%s\n' "Comprueba /quiz estado y /quiz conexiones en el chat privado."
 }
 
 configure_antigravity() {
@@ -548,6 +573,11 @@ run_install() {
   fi
 
   configure_telegram_interactive
+  if [[ -f "$CONFIG_DIR/telegram.token" && -f "$CONFIG_DIR/telegram.json" &&
+        ! -e "$CONFIG_DIR/admin.token" && ! -L "$CONFIG_DIR/admin.token" ]] &&
+      ask_yes "¿Guardar el token admin de PonkiOS en esta PC para cuestionarios y aprobaciones por Telegram?" "N"; then
+    configure_telegram_admin || warn "Para reintentar usa ./install.sh --telegram-admin"
+  fi
 
   if [[ -e "$NOTES_CONFIG" || -L "$NOTES_CONFIG" ]]; then
     ok "Bóveda de Obsidian ya configurada"
@@ -613,6 +643,7 @@ run_install() {
 }
 
 case "$MODE" in
+  telegram-admin) configure_telegram_admin ;;
   agy)     configure_antigravity ;;
   atlas)   install_atlas ;;
   check)   run_check ;;

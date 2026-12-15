@@ -258,3 +258,35 @@ def test_doctor_uses_same_api_as_status(api, store, tmp_path, monkeypatch, overr
     result = runner.invoke(cli.app, [*flags, "doctor"], obj=state)
     assert result.exit_code == 0, result.output
     assert str(api.calls[0].url) == expected + "/health"
+
+
+def test_bot_admin_private_setup(api, store):
+    args = ["bot", "configure-admin"]
+    path = store.directory / "admin.token"
+    assert invoke(api, store, args).exit_code != 0
+    assert not path.exists()
+    store.directory.mkdir(mode=0o700, exist_ok=True)
+    for name, value in [("telegram.token", "fake"), ("telegram.json", '{"chat_id": 1}')]:
+        file = store.directory / name
+        file.write_text(value)
+        file.chmod(0o600)
+    assert invoke(api, store, [*args, "--check"]).exit_code != 0
+    invalid = "pkw_" + "x" * 43
+    result = invoke(api, store, args, env={"PONKI_ADMIN_TOKEN": invalid})
+    assert result.exit_code != 0
+    assert invalid not in result.output
+    assert not path.exists()
+    result = invoke(api, store, args)
+    assert result.exit_code == 0, result.output
+    assert api.admin_token not in result.output
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert invoke(api, store, [*args, "--check"], admin=False).exit_code == 0
+    assert invoke(api, store, args, env={"PONKI_ADMIN_TOKEN": "pka_" + "b" * 43}).exit_code == 0
+    assert path.read_text().strip() == api.admin_token
+    path.chmod(0o644)
+    assert invoke(api, store, [*args, "--check"]).exit_code != 0
+    path.unlink()
+    target = store.directory / "other"
+    path.symlink_to(target)
+    assert invoke(api, store, args).exit_code != 0
+    assert not target.exists()

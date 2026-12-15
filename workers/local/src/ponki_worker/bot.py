@@ -737,7 +737,11 @@ class Bot:
             )
         if command in ("/quiz", "/quizzes"):
             if self.quizzes is None:
-                return "Los controles de cuestionarios por Telegram no están activados en la PC."
+                return (
+                    "Los controles de cuestionarios por Telegram no están activados en la PC. "
+                    "Ejecuta ./install.sh --telegram-admin allí y reinicia el bot. "
+                    "Nunca envíes el token por Telegram."
+                )
             reply = await self._try_quiz_text(text, html=html)
             return reply.text if reply is not None else format_help(html=html)
         if command is not None:

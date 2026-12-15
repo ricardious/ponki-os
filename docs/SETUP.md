@@ -94,7 +94,7 @@ Cada acceso se crea de nuevo en la PC. Ninguno pide tu contraseña a PonkiOS.
 | UEDi | `uv run ponki academic login` (en tu navegador) | `~/.config/ponki/academic/` |
 | Telegram | Crea `telegram.token` (token de @BotFather) y `telegram.json` con `{"chat_id": N}`, ambos con `chmod 600` | `~/.config/ponki/` |
 | Drive | `rclone config create usac drive scope=drive.readonly --config ~/.config/ponki/rclone.conf` y luego `chmod 600` | `~/.config/ponki/rclone.conf` |
-| Aprobaciones por Telegram (opcional) | Copia el token admin a `admin.token` con `chmod 600` | `~/.config/ponki/admin.token` |
+| Cuestionarios y aprobaciones por Telegram (opcional) | `./install.sh --telegram-admin` después de configurar el bot | `~/.config/ponki/admin.token` |
 | Obsidian | `uv run ponki notes configure --vault RUTA_DE_TU_BOVEDA` | — |
 
 ### 5. Agente de IA
@@ -251,6 +251,14 @@ uv run ponki quiz status
 uv run ponki quiz sync-grades <RUN_ID>      # sincronización diferida sin re-ejecutar ni gastar tokens
 uv run ponki quiz export <RUN_ID> --format zip --output evidencia.zip
 ```
+
+**Activar el control desde Telegram.** Si el bot dice que los controles están desactivados, ejecuta `./install.sh --telegram-admin` en la PC del bot. La instalación guiada también lo ofrece. Usa el token admin de PonkiOS (`pka_…`) en el prompt oculto de la terminal. Si ya exportaste `PONKI_ADMIN_TOKEN`, se usará ese valor. El registro del worker por sí solo no guarda esta credencial. Nunca la envíes por chat.
+
+El comando crea `admin.token` con permisos `0600` sin reemplazar archivos existentes. Esto también habilita las aprobaciones de resultados de agentes (ADR-0016). Cuando terminen los procesos del bot, acepta el reinicio o ejecuta `systemctl --user restart ponki-telegram-bot.service`. Si lo ejecutas a mano, vuelve a iniciar `ponki bot serve`.
+
+- `./install.sh --check` comprueba formato y permisos locales. La API valida la credencial al usarla.
+- En el chat privado, usa `/quiz estado` y `/quiz conexiones` para consultar ejecuciones y conexiones registradas sin gastar intentos. Si falta una conexión, sigue el paso 2. Comprueba también el worker y el proveedor del paso 3.
+- **Un enlace puede iniciar o retomar un intento y enviar respuestas.** Para practicar con cuestionarios guardados usa `/practicar`.
 
 También puedes pegar directamente un enlace Moodle (solo o con instrucciones de modelo/modo/timeout) en el bot de Telegram existente (`/quiz` o mensaje normal) y en la ventana `q:quizzes` del dashboard web (incluyendo calificación manual, importación de claves JSON y predeterminados por usuario). Si el dominio del enlace no está registrado, PonkiOS pedirá configurar primero la conexión autorizada.
 

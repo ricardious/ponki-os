@@ -111,7 +111,7 @@ from ponki_worker.agents.base import AgentOutput, AgentRunner, clean_text, write
 from ponki_worker.agents.menu import COMMANDS, ChatMenu
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
-from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token
+from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token, save_admin_token
 from ponki_worker.bot import Bot, BotStore
 from ponki_worker.classes.drive import Rclone
 from ponki_worker.classes.live import (
@@ -2971,6 +2971,27 @@ def _approver(state: CliState) -> Approver | None:
         return found.items
 
     return Approver(fetch, decide, waiting, paths.artifacts)
+
+
+@bot_app.command("configure-admin")
+def bot_configure_admin(ctx: typer.Context, check: bool = typer.Option(False, "--check")) -> None:
+    """Enable Telegram approvals and quiz controls, or check local setup offline."""
+    directory = _state(ctx).credential_store().directory
+    try:
+        if load_config(directory) is None:
+            raise ConfigurationError("Configura Telegram primero con ./install.sh")
+        if load_admin_token(directory) is not None:
+            console.print("admin.token ya configurado. Formato y permisos verificados.")
+            return
+        if check:
+            raise ConfigurationError("Falta admin.token. Usa ./install.sh --telegram-admin")
+        token = _admin_token()
+        if token is None:
+            raise ConfigurationError("Falta el token admin de PonkiOS")
+        save_admin_token(directory, token)
+    except (ConfigurationError, OSError) as exc:
+        raise _abort(str(exc)) from None
+    console.print("admin.token guardado para cuestionarios y aprobaciones de Telegram.")
 
 
 @bot_app.command("serve")

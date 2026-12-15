@@ -221,7 +221,18 @@ uv sync --all-packages --extra browser
 uv run playwright install chromium
 ```
 
-2. Registra la conexión Moodle autorizada (`credentials`, `persistent_session` para SSO/2FA o `api_token` de servicios web) y verifica su estado:
+2. **Elige cómo conectar Moodle.** Si ya iniciaste sesión con `ponki academic login` en la cuenta de laboratorio autorizada, vincúlala una sola vez en la PC del bot. El identificador predeterminado es `academic`. Para mostrar la conexión en Telegram usa `--sync-api`, que solicita el token admin de PonkiOS y sincroniza solo los metadatos. Omite esa opción en ambos comandos si solo la necesitas en la PC.
+
+```bash
+uv run ponki quiz connections link-academic --sync-api
+uv run ponki quiz connections verify academic --sync-api
+```
+
+La verificación consulta la identidad en Moodle sin abrir un intento. Puedes comprobar el registro con `/quiz conexiones`. Para renovar el acceso basta con `ponki academic login` en el mismo sitio y cuenta. Si cierras sesión, el vínculo pierde acceso. Si el nombre ya está ocupado, usa `--slug otro-nombre` y verifica ese nombre. Las conexiones anteriores conservan su configuración.
+
+El vínculo reutiliza el token de servicios web. El estado `connected` acredita acceso a la API de Moodle. Algunas páginas de cuestionario requieren cookies incluso si se consultan por HTTP. Para el motor de navegador, usa una conexión independiente con sesión web autorizada. El vínculo no activa el respaldo automático ni reintenta registros `rejected`.
+
+**Conexión independiente.** Para otra cuenta, usa `credentials`, `persistent_session` para SSO/2FA o `api_token` de servicios web. Por ejemplo:
 
 ```bash
 uv run ponki quiz connections add \

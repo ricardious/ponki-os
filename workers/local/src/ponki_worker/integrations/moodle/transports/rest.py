@@ -115,6 +115,12 @@ class MoodleRestTransport:
             self._check_url(current)
             resp = await self._client.request(cur_method, current, **req_kwargs)
             if resp.status_code in (301, 302, 303, 307, 308):
+                if self.target.academic_user_id is not None and "wstoken" in req_kwargs.get(
+                    "data", {}
+                ):
+                    raise MoodleAccessDeniedError(
+                        "Moodle redirigió la verificación de la sesión académica"
+                    )
                 loc = resp.headers.get("location")
                 if not loc:
                     raise MoodleError("E_UNAUTHORIZED_TARGET", "redirect missing Location header")
@@ -228,6 +234,10 @@ class MoodleRestTransport:
             if ws_err.error_code == "E_ACCESS_DENIED":
                 raise MoodleAccessDeniedError(ws_err.reason)
             raise MoodleAuthError(ws_err.reason)
+        if self.target.academic_user_id is not None and (
+            not isinstance(body, dict) or body.get("userid") != self.target.academic_user_id
+        ):
+            raise MoodleAccessDeniedError("Moodle no confirmó la cuenta académica vinculada")
         return {"authenticated": True, "relogin": False, "auth_mode": "api_token"}
 
     async def authenticate(self) -> dict[str, Any]:

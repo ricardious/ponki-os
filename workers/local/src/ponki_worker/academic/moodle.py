@@ -63,6 +63,10 @@ class MoodleClient:
         # No redirects: the token travels in the body and must reach only this site.
         self._http = httpx.AsyncClient(timeout=60, transport=transport, follow_redirects=False)
 
+    @property
+    def site(self) -> str:
+        return self._site
+
     async def __aenter__(self) -> Self:
         return self
 

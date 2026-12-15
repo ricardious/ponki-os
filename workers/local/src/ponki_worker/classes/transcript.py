@@ -193,6 +193,40 @@ class ClassStore:
         except (OSError, ValidationError):
             raise ConfigurationError("the saved class listing is unreadable") from None
 
+    def saved(self) -> list[Transcript]:
+        """Local captures and fetched recordings, independent of the Drive listing."""
+        result = []
+        for path in (self.directory / "transcripts").glob("*.json"):
+            if path.is_symlink():
+                continue
+            try:
+                item = self.load(path.stem)
+            except ConfigurationError:
+                continue
+            if item and item.drive_id == path.stem and item.cues:
+                result.append(item)
+        return sorted(
+            result,
+            key=lambda t: (
+                t.recorded_at.timestamp() if t.recorded_at else float("-inf"),
+                t.drive_id,
+            ),
+            reverse=True,
+        )
+
+    def _summary_path(self, item: Transcript) -> Path:
+        key = hashlib.sha256(f"{item.drive_id}:{item.sha256}".encode()).hexdigest()
+        return self.directory / "summaries" / f"{key}.txt"
+
+    def summary(self, item: Transcript) -> str | None:
+        try:
+            return self._summary_path(item).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+
+    def save_summary(self, item: Transcript, text: str) -> None:
+        write_private(self._summary_path(item), text)
+
     def _path(self, drive_id: str) -> Path:
         if not re.fullmatch(r"[\w-]{10,200}", drive_id):
             raise ConfigurationError("unexpected Drive file id")

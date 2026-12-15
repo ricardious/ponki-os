@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 MAX_PENDING = 5
 ACTIONS = {
     "pregunta": "Pregunta",
+    "clase": "Clase",
     "hacer": "Borrador",
     "corregir": "Corrección",
     "revisar": "Revisión",

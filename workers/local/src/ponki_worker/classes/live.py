@@ -292,7 +292,7 @@ class LiveReporter:
             rendered = format_ai_reply(text, html=self.html)
             cut = "" if answer.complete else f"\n\n{fmt.i('(El resumen quedó cortado.)')}"
             await self.send(f"🏁 {fmt.b(f'{course} · resumen final')}\n\n{rendered}{cut}")
-        return text or None
+        return text if text and answer.complete else None
 
 
 # ---------------------------------------------------------------- receiver

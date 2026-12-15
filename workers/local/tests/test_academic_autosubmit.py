@@ -1914,3 +1914,159 @@ async def test_group_draft_rejects_other_blocks_or_echoed_student_id(draft_chat)
     assert not controller.draft_store.load().drafts
     assert not tg.sent_docs
     assert "upload" not in moodle.calls
+
+
+async def test_telegram_template_on_mobile_and_pdf_preference(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    moodle.file_configs["filetypeslist"] = ".pdf,.txt,.md"
+
+    async def ask(prompt):
+        prompts.append(prompt)
+        return AgentOutput(
+            summary=_agent_json(filename="texto.md", content="## Introducción\nUna prueba.")
+        )
+
+    bot.ask = ask
+    tg.push_message("/hacer 9 --plantilla word --portada")
+    await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
+    store = controller.draft_store
+    rec = store.load().drafts["9"]
+    assert rec.deliverable_files == ["texto.pdf"]
+    assert rec.pdf_template == "word"
+    assert b"%PDF" in tg.sent_docs[-1][1]
+    tg.push_message(f"/corregir@Bot #{rec.code.upper()} —plantilla latex —portada")
+    await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
+    new = store.load().drafts["9"]
+    assert new.code != rec.code
+    assert new.pdf_template == "latex"
+    assert len(prompts) == 1
+    assert "Plantilla latex" in tg.sent_texts[-1]
+    tg.push_message(f"/ver #{new.code}")
+    await bot.poll_once(wait=0)
+    assert "Preparando el envío" in tg.sent_texts[-2]
+    assert b"Plantilla latex" in tg.sent_docs[-1][1]
+    assert "Plantilla latex" in await bot.answer("/borradores")
+    assert "Plantilla latex" in await bot.answer(
+        f"/corregir {new.code} Resume el texto --plantilla=latex"
+    )
+    final = store.load().drafts["9"]
+    assert json.loads((store.files_for(final) / "source.json").read_text())["cover"]
+    assert "Resume el texto" in prompts[-1]
+    assert len(prompts) == 2
+    assert "upload" not in moodle.calls
+
+
+async def test_preview_unavailable_file_and_telegram_failure(draft_chat, monkeypatch):
+    from ponki_worker.telegram import TelegramError
+
+    bot, controller, tg, _moodle, prompts = draft_chat
+    await bot.answer("/hacer 9")
+    store = controller.draft_store
+    rec = store.load().drafts["9"]
+
+    async def fail(*args, **kwargs):
+        raise TelegramError("unavailable")
+
+    monkeypatch.setattr(bot.sender, "send_document", fail)
+    tg.push_message(f"/ver {rec.code}")
+    await bot.poll_once(wait=0)
+    assert "Preparando el envío" in tg.sent_texts[-2]
+    assert "Telegram rechazó" in tg.sent_texts[-1]
+    (store.files_for(rec) / rec.deliverable_files[0]).unlink()
+    tg.push_message(f"/ver {rec.code}")
+    tg.push_message("/plantilla")
+    await bot.poll_once(wait=0)
+    assert "Falta un archivo" in tg.sent_texts[-2]
+    assert "Plantillas PDF" in tg.sent_texts[-1]
+    assert len(prompts) == 1
+
+
+async def test_template_on_backup_and_detached_preview(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    store = controller.draft_store
+    cfg = AutoSubmitConfig(enabled=True, pdf_templates={7: "universitaria"}, save_to_obsidian=False)
+    controller.config_store.save(cfg)
+
+    async def fake_agent(prompt, _seconds):
+        assert "Plantilla PDF universitaria" in prompt
+        return AgentOutput(summary=_agent_json())
+
+    async with controller.writer_factory() as client:
+        rec = await generate_draft_bundle(
+            client, store, cfg, 7, 9, trigger_reason="margin", run_agent=fake_agent
+        )
+    assert rec.pdf_template == "universitaria"
+    assert rec.moodle_draft_saved
+    state = store.load()
+    state.drafts["9"] = rec
+    store.save(state)
+    original = (store.files_for(rec) / "solucion.pdf").read_bytes()
+    calls = moodle.calls.copy()
+    tg.push_message(f"/corregir {rec.code} --plantilla minimalista")
+    await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
+    assert "Copia privada" in tg.sent_texts[-1]
+    assert "minimalista" in tg.sent_texts[-1]
+    assert tg.sent_docs[-1][0] == f"copia-{rec.code}.pdf"
+    assert b"%PDF" in tg.sent_docs[-1][1]
+    assert not prompts
+    assert calls == moodle.calls
+    assert store.load().drafts["9"] == rec
+    assert (store.files_for(rec) / "solucion.pdf").read_bytes() == original
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+async def test_plain_legacy_backup_returns_private_copy(draft_chat):
+    from ponki_worker.academic.autosubmit import compute_bundle_sha256
+    from ponki_worker.academic.submit import LocalFile
+
+    bot, controller, tg, moodle, prompts = draft_chat
+    await bot.answer("/hacer 9")
+    store = controller.draft_store
+    state = store.load()
+    rec = state.drafts["9"]
+    data = render_simple_pdf(
+        rec.name, "Desarrollo con texto suficiente para el primer apartado del ejercicio."
+    )
+    filename = "anterior.pdf"
+    sha = compute_bundle_sha256([LocalFile(filename, data)], None)
+    legacy = rec.model_copy(
+        update={
+            "trigger_reason": "margin",
+            "chat_version": None,
+            "pdf_template": None,
+            "code": sha[:8],
+            "bundle_sha256": sha,
+            "deliverable_files": [filename],
+        }
+    )
+    path = store.files_for(legacy) / filename
+    path.write_bytes(data)
+    state.drafts["9"] = legacy
+    store.save(state)
+    tg.push_message(f"/corregir {legacy.code} --plantilla word")
+    await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
+    assert "Texto extraído" in tg.sent_texts[-1]
+    assert b"%PDF" in tg.sent_docs[-1][1]
+    assert path.read_bytes() == data
+    assert store.load().drafts["9"] == legacy
+    assert len(prompts) == 1
+    assert "upload" not in moodle.calls
+
+
+async def test_correction_converts_old_text_only_when_pdf_allowed(draft_chat):
+    bot, controller, _tg, moodle, prompts = draft_chat
+    moodle.file_configs["filetypeslist"] = ".txt"
+    await bot.answer("/hacer 9")
+    store = controller.draft_store
+    original = store.load().drafts["9"]
+    cmd = f"/corregir {original.code} --plantilla word"
+    assert "no admite PDF" in await bot.answer(cmd)
+    assert store.load().drafts["9"] == original
+    moodle.file_configs["filetypeslist"] = ".txt,.pdf"
+    assert "Plantilla word" in await bot.answer(cmd)
+    assert store.load().drafts["9"].deliverable_files == ["solucion.pdf"]
+    assert len(prompts) == 1

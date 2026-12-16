@@ -32,7 +32,7 @@ PonkiOS — Instalador y actualizador multiplataforma (Linux y macOS)
 
 Uso:
   ./install.sh                  Instalación guiada paso a paso
-  ./install.sh --update         Actualización segura (detiene servicios, pull, uv sync, reinicia)
+  ./install.sh --update         Actualización segura (conserva Playwright si ya está instalado)
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
   ./install.sh --telegram-admin Activa cuestionarios y aprobaciones en Telegram
   ./install.sh --agy            Configura Antigravity con Google en Linux
@@ -308,6 +308,15 @@ run_check() {
   fi
 }
 
+sync_environment() {
+  if [[ "$WITH_BROWSER" -eq 1 ]]; then
+    uv sync --locked --all-packages --extra browser
+    uv run --no-sync playwright install chromium
+  else
+    uv sync --locked --all-packages
+  fi
+}
+
 run_update() {
   step "PonkiOS — Actualización segura"
   cd "$REPO_ROOT"
@@ -344,13 +353,14 @@ run_update() {
   step "Actualizando código (git pull --ff-only)"
   git pull --ff-only
 
-  step "Sincronizando dependencias Python (uv sync --locked --all-packages)"
-  if [[ "$WITH_BROWSER" -eq 1 ]]; then
-    uv sync --locked --all-packages --extra browser
-    uv run playwright install chromium
-  else
-    uv sync --locked --all-packages
+  # Detect the project extra before uv sync removes unrequested packages.
+  local environment="${UV_PROJECT_ENVIRONMENT:-$REPO_ROOT/.venv}"
+  if [[ "$WITH_BROWSER" -eq 0 && -x "$environment/bin/playwright" ]]; then
+    WITH_BROWSER=1
+    ok "Playwright detectado. Se conservará el soporte de cuestionarios con navegador."
   fi
+  step "Sincronizando dependencias Python (uv sync --locked --all-packages)"
+  sync_environment
 
   if [[ "$use_systemd" -eq 1 ]]; then
     step "Actualizando unidades systemd de usuario"
@@ -367,7 +377,7 @@ run_update() {
   fi
 
   step "Verificación rápida"
-  PONKI_API_URL="$API_URL" uv run ponki doctor || warn "ponki doctor reportó avisos (revisa arriba)"
+  PONKI_API_URL="$API_URL" uv run --no-sync ponki doctor || warn "ponki doctor reportó avisos (revisa arriba)"
   ok "Actualización terminada."
 }
 
@@ -533,12 +543,7 @@ run_install() {
       WITH_BROWSER=1
     fi
   fi
-  if [[ "$WITH_BROWSER" -eq 1 ]]; then
-    uv sync --locked --all-packages --extra browser
-    uv run playwright install chromium
-  else
-    uv sync --locked --all-packages
-  fi
+  sync_environment
   ok "Entorno Python listo"
 
   # 3. Comprobar API

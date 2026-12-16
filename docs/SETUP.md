@@ -210,6 +210,19 @@ Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
 2. Ejecuta `uv run ponki classes token` y pega el token en las opciones de la extensión.
 3. En cada clase ejecuta `uv run ponki classes live --title "CURSO"` y activa CC en Meet (ADR-0019).
 
+### Menú y cursos en Telegram
+
+Escribe `/menu` en el chat privado. Los botones abren tareas, plan semanal, clases, borradores, procesos, cursos, resumen y ayuda sin gastar cuota de IA.
+
+1. Abre **Cursos** y toca **Archivar** junto al curso que quieres ocultar. También puedes usar `/archivar ID` con el número de `/cursos`.
+2. Para deshacerlo, toca **Restaurar** en la respuesta o abre **Archivados**. Por texto usa `/archivados` y `/restaurar ID`.
+
+Cada sincronización archiva los cursos cuya fecha de fin en UEDi ya pasó. Si falta esa fecha, puedes archivarlos a mano. La elección manual se guarda en la PC y prevalece sobre la fecha. Tras actualizar, ejecuta `.venv/bin/ponki academic sync` para leer las fechas. Al restaurar un curso antiguo, la siguiente sincronización vuelve a consultar su contenido. `sync --all` actualiza también los archivados sin cambiar su visibilidad.
+
+El archivo afecta a las consultas académicas, las alertas de curso, el plan, el contexto académico de la IA y el panel local. Se conservan los materiales, las notas y el historial de clases. Archivar manualmente limpia la conversación reciente que recuerda el bot y la tarea seleccionada. Los mensajes de Telegram se conservan.
+
+**Archivar mantiene las entregas y los cuestionarios ya programados.** Revisa los borradores con `/borradores` si necesitas cancelar alguno.
+
 ### Consultar clases de Meet por Telegram
 
 En el chat privado, envía `/clases` y copia el ID corto de la clase. El historial incluye las capturas en vivo ya terminadas y las transcripciones de Drive descargadas con `ponki classes fetch` en la PC del bot. No descarga grabaciones ni recupera mensajes antiguos de Telegram.

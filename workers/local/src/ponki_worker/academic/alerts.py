@@ -18,7 +18,7 @@ from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
-from ponki_worker.academic.sync import Snapshot, SyncChange, plain
+from ponki_worker.academic.sync import Snapshot, SnapshotStore, SyncChange, plain
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.telegram import Fmt, clean_course_name
 
@@ -200,6 +200,21 @@ def _same_course(notice_course: str, uedi_course: str) -> bool:
     if not n_full or not u_full:
         return False
     return n_full in (u_full, u_prefix) or u_full == n_prefix
+
+
+def active_notices(store: SnapshotStore, notices: list[Notice]) -> list[Notice]:
+    if not notices or not (full := store.load_all()):
+        return notices
+    prefs = store.visibility()
+    courses = [(c, prefs.visible(c, full.taken_at)) for c in full.courses]
+
+    def allowed(label: str) -> bool:
+        matches = [active for c, active in courses if c.name.casefold() == label.casefold()]
+        if not matches:
+            matches = [active for c, active in courses if _same_course(label, c.name)]
+        return not matches or any(matches)
+
+    return [n for n in notices if allowed(n.course)]
 
 
 def _tokens_and_numbers(text: str) -> tuple[set[str], set[str]]:

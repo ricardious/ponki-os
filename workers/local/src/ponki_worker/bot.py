@@ -20,7 +20,9 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from ponki_contracts.jobs import JobStatus
+from ponki_worker import course_menu
 from ponki_worker.academic.alerts import (
+    active_notices,
     format_summary,
     kind_name,
     unmatched_notices,
@@ -71,6 +73,8 @@ def format_help(*, html: bool = False) -> str:
             f"👋 {fmt.b('PonkiOS')}\n"
             "Escríbeme lo que quieras saber de tus cursos o pídeme ayuda para estudiar.",
             f"{fmt.b('Comandos rápidos')} {fmt.i('(sin IA)')}\n"
+            "• /menu — accesos rápidos con botones\n"
+            "• /cursos · /archivados — archivar o restaurar cursos\n"
             "• /resumen — pendientes de los próximos 7 días\n"
             "• /tareas — pendientes de los próximos 14 días\n"
             "• /plan — plan de estudio semanal\n"
@@ -388,9 +392,7 @@ class Bot:
         updates = await self.sender.updates(
             self.state.offset,
             wait=wait,
-            include_callbacks=self.quizzes is not None
-            or self.menu is not None
-            or self.autosubmit is not None,
+            include_callbacks=True,
         )
         stale = 0
         for update in sorted(updates, key=lambda u: int(u.get("update_id", 0))):
@@ -400,7 +402,9 @@ class Bot:
                 cb_id = str(cb.get("id") or "")
                 cb_data = str(cb.get("data") or "")
                 try:
-                    if cb_data.startswith("draft-stop:"):
+                    if cb_data.startswith("nav:"):
+                        toast, reply = "PonkiOS", await self._navigate(cb_data[4:])
+                    elif cb_data.startswith("draft-stop:"):
                         toast = "Procesos"
                         reply = TelegramReply(
                             text=await self.processes.stop(cb_data.removeprefix("draft-stop:"))
@@ -431,11 +435,7 @@ class Bot:
                 stale += 1
                 continue
             text = message.get("text")
-            if (
-                self.menu
-                and isinstance(text, str)
-                and (reply := await self._menu_reply(text, html=True))
-            ):
+            if isinstance(text, str) and (reply := await self._menu_reply(text, html=True)):
                 await self._deliver_reply(reply)
                 continue
             if isinstance(text, str) and self.classes.accepts(text.strip()):
@@ -639,12 +639,52 @@ class Bot:
             )
         return None
 
+    def _forget(self) -> None:
+        self.classes.clear()
+        self._history_revision += 1
+        self._focus_revision += 1
+        self.state.assignment_id = None
+        self.state.history = []
+        self.store.save(self.state)
+
+    async def _navigate(self, data: str) -> TelegramReply:
+        command, _, arg = data.partition(":")
+        if command in course_menu.COURSE_COMMANDS:
+            if arg and not re.fullmatch(r"[0-9]{1,18}", arg):
+                return course_menu.home()
+            return self._courses(command, arg, True, page=int(arg or 0))
+        if data in course_menu.SHORTCUTS:
+            return TelegramReply(
+                await self.answer("/" + data, html=True),
+                {"inline_keyboard": [[course_menu.button("Menú", "menu")]]},
+            )
+        return course_menu.home()
+
+    def _courses(self, command: str, arg: str, html: bool, *, page: int = 0) -> TelegramReply:
+        try:
+            reply, forget = course_menu.courses(
+                self.snapshots, command, arg, Fmt(html=html), page=page
+            )
+            if forget:
+                self._forget()
+            return reply
+        except ConfigurationError:
+            return TelegramReply("No pude acceder a los cursos. Revisa los datos locales en la PC.")
+
     async def _menu_reply(self, text: str, *, html: bool) -> TelegramReply | None:
         parts = text.strip().split(maxsplit=1)
-        if not self.menu or not parts or not parts[0].startswith("/"):
+        if not parts or not parts[0].startswith("/"):
             return None
         command = parts[0][1:].split("@")[0].lower()
-        if command not in COMMANDS:
+        if command in ("menu", "menú", "start"):
+            return (
+                course_menu.home(format_help(html=html))
+                if command == "start"
+                else course_menu.home()
+            )
+        if command in course_menu.COURSE_COMMANDS:
+            return self._courses(command, parts[1] if len(parts) > 1 else "", html)
+        if not self.menu or command not in COMMANDS:
             return None
         screen = await asyncio.to_thread(
             self.menu.screen, command, parts[1] if len(parts) > 1 else ""
@@ -703,12 +743,7 @@ class Bot:
                 return "Aún no hay datos de UEDi ni fechas de clase en la PC."
             return format_weekly_plan(snapshot, now, notices=notices, store=self.notes, html=html)
         if command == "/olvidar":
-            self.classes.clear()
-            self._history_revision += 1
-            self._focus_revision += 1
-            self.state.assignment_id = None
-            self.state.history = []
-            self.store.save(self.state)
+            self._forget()
             return "🧹 Listo, olvidé la conversación reciente."
         if command in ("/aprobar", "/rechazar", "/pendientes"):
             if self.approver is None:
@@ -956,7 +991,7 @@ class Bot:
 
     def _notices(self) -> list[Notice]:
         try:
-            return self.notices()
+            return active_notices(self.snapshots, self.notices())
         except PonkiError:
             return []
 

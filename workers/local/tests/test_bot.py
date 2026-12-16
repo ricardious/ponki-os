@@ -17,6 +17,7 @@ from ponki_worker.bot import (
     academic_context,
     owner_message,
 )
+from ponki_worker.classes.notices import Notice
 from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.telegram import TelegramConfig, TelegramSender
 
@@ -57,6 +58,7 @@ class FakeTelegram:
         self.queue: list[dict] = []
         self.sent: list[str] = []
         self.offsets: list[int | None] = []
+        self.keyboards = []
         self.typing = 0
         self.next_id = 100
 
@@ -81,13 +83,16 @@ class FakeTelegram:
         body = json.loads(request.content)
         if method == "getUpdates":
             self.offsets.append(body.get("offset"))
-            assert body["allowed_updates"] == ["message"]
+            assert body["allowed_updates"] == ["message", "callback_query"]
             batch, self.queue = self.queue, []
             return httpx.Response(200, json={"ok": True, "result": batch})
+        if method == "answerCallbackQuery":
+            return httpx.Response(200, json={"ok": True, "result": True})
         assert body["chat_id"] == OWNER
         if method == "sendChatAction":
             self.typing += 1
         else:
+            self.keyboards.append(body.get("reply_markup", {}).get("inline_keyboard", []))
             self.sent.append(body["text"])
         return httpx.Response(200, json={"ok": True, "result": True})
 
@@ -435,3 +440,89 @@ async def test_meet_cancellation_and_limit(make_bot, telegram, agent, tmp_path):
     bot.state.asked = DAILY_LIMIT
     assert "límite" in await bot.answer(f"/clase {ref}")
     assert not agent.prompts
+
+
+async def test_course_buttons_are_private_and_reversible(make_bot, telegram, agent):
+    bot = make_bot()
+
+    def click(data, sender=OWNER):
+        telegram.next_id += 1
+        telegram.queue.append(
+            {
+                "update_id": telegram.next_id,
+                "callback_query": {
+                    "id": "query",
+                    "from": {"id": sender},
+                    "message": {"chat": {"id": OWNER, "type": "private"}},
+                    "data": data,
+                },
+            }
+        )
+
+    telegram.message("/menu")
+    await bot.poll_once(wait=0)
+    actions = [b["callback_data"] for row in telegram.keyboards[-1] for b in row]
+    assert "nav:cursos" in actions
+    click("nav:cursos")
+    await bot.poll_once(wait=0)
+    archive = telegram.keyboards[-1][0][0]["callback_data"]
+    click(archive, sender=123)
+    await bot.poll_once(wait=0)
+    assert bot.snapshots.load().courses
+    click(archive)
+    await bot.poll_once(wait=0)
+    undo = telegram.keyboards[-1][0][0]["callback_data"]
+    assert not bot.snapshots.load().courses
+    assert not bot.snapshots.load().events
+    assert "SO2" not in await bot.answer("/tareas")
+    assert "SO2" in await bot.answer("/archivados")
+    bot.snapshots.save_assignments(bot.snapshots.load())
+    click(undo)
+    click("nav:tareas")
+    click("nav:entregar")
+    await bot.poll_once(wait=0)
+    assert "Pr-2.1" in telegram.sent[-2]
+    assert "consultar" in telegram.sent[-1]
+    assert bot.snapshots.load() == snapshot()
+    assert agent.prompts == []
+
+
+async def test_archive_commands_clear_context_and_protect_unrelated_events(make_bot, agent):
+    bot = make_bot()
+    data = snapshot()
+    data.events.append(Event(id=10, course_id=8, name="Personal", course="SO2", when=NOW))
+    bot.snapshots.save(data)
+    await bot.answer("¿Qué tengo pendiente?")
+    assert bot.state.history
+    assert "Usa" in await bot.answer("/archivar 999")
+    assert "Archivé" in await bot.answer("/archivar 7")
+    assert not bot.state.history
+    assert [e.id for e in bot.snapshots.load().events] == [10]
+    assert "archivado" in await bot.answer("/archivar 7")
+    assert "Restauré" in await bot.answer("/restaurar 7")
+    assert "SO2" in await bot.answer("/cursos")
+
+
+async def test_archived_course_notices_and_pagination(make_bot):
+    notice = Notice(
+        id="1",
+        course="SO2",
+        kind="examen",
+        what="Parcial",
+        when=NOW,
+        timed=True,
+        source="test",
+        minute=1,
+        quote="test",
+    )
+    other = notice.model_copy(update={"course": "Otro"})
+    bot = make_bot(notices=lambda: [notice, other])
+    data = snapshot()
+    data.courses.extend(Course(id=i, name=f"Curso <{i}>") for i in range(8, 17))
+    bot.snapshots.save(data)
+    page = await bot._navigate("cursos:1")
+    assert "Curso &lt;16&gt;" in page.text
+    await bot.answer("/archivar 7")
+    assert bot._notices() == [other]
+    await bot.answer("/restaurar 7")
+    assert bot._notices() == [notice, other]

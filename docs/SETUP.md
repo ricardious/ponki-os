@@ -496,6 +496,10 @@ Desde la raíz del repositorio, comprueba primero que no haya una sincronizació
 ./install.sh --update
 ```
 
+Desde v1.5.1, `--update` detecta Playwright en el entorno de PonkiOS y conserva el soporte para cuestionarios con navegador. Si falta, la actualización normal omite Chromium. Para añadirlo o recuperarlo usa `./install.sh --update --with-browser`.
+
+Si actualizas desde v1.5.0 o anterior y usas el navegador, añade `--with-browser` una última vez. Esa primera actualización todavía se ejecuta con el instalador anterior.
+
 En una PC registrada, la actualización normal conserva la API del worker al regenerar las unidades de systemd. Para comprobarlo después de actualizar, ejecuta `uv run ponki status` en una terminal nueva.
 
 Si prefieres actualizar manualmente en Linux, detén los servicios antes de cambiar el código. Si usas Playwright, añade `--extra browser` al comando `uv sync`.

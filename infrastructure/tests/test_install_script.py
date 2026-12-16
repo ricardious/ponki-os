@@ -188,7 +188,9 @@ def test_update_preserves_registered_api_without_reading_token(tmp_path: Path) -
         )
         assert result.returncode == 0, result.stderr
         assert "test-marker" not in result.stdout + result.stderr
-        assert (tmp_path / "calls").read_text().splitlines()[-1] == f"{expected} run ponki doctor"
+        assert (tmp_path / "calls").read_text().splitlines()[
+            -1
+        ] == f"{expected} run --no-sync ponki doctor"
         for service in ("worker", "telegram-bot", "dashboard-bridge"):
             unit = tmp_path / f".config/systemd/user/ponki-{service}.service"
             assert f"Environment=PONKI_API_URL={expected}" in unit.read_text().splitlines()
@@ -229,3 +231,46 @@ def test_telegram_admin_is_standalone(tmp_path: Path) -> None:
         )
         assert (result.returncode == 0) == expected
         assert ("configured" in result.stdout) == expected
+
+
+def test_update_preserves_only_project_playwright(tmp_path: Path) -> None:
+    script = tmp_path / "install.sh"
+    script.write_bytes(INSTALL_SCRIPT.read_bytes())
+    script.chmod(0o700)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, command in {
+        "systemctl": "exit 1",
+        "git": '[[ "$*" == "pull --ff-only" ]]',
+        "uv": 'echo "$*" >> "$HOME/calls"',
+        "playwright": "exit 1",  # Global CLI must not opt this project in.
+    }.items():
+        tool = tools / name
+        tool.write_text(f"#!/bin/bash\n{command}\n")
+        tool.chmod(0o700)
+
+    def update(*args: str, environment: str = "") -> list[str]:
+        env = {"HOME": str(tmp_path), "PATH": f"{tools}:/usr/bin:/bin"}
+        if environment:
+            env["UV_PROJECT_ENVIRONMENT"] = environment
+        calls = tmp_path / "calls"
+        calls.write_text("")
+        result = subprocess.run(  # noqa: S603
+            [str(script), "--update", *args], env=env, capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        return calls.read_text().splitlines()
+
+    sync = "sync --locked --all-packages"
+    doctor = "run --no-sync ponki doctor"
+    browser = [f"{sync} --extra browser", "run --no-sync playwright install chromium", doctor]
+    assert update() == [sync, doctor]
+    assert update("--with-browser") == browser
+    local = tmp_path / ".venv/bin/playwright"
+    local.parent.mkdir(parents=True)
+    local.touch(mode=0o700)
+    assert update() == browser
+    assert update("--with-browser") == browser
+    assert update(environment="custom env") == [sync, doctor]
+    local.parent.parent.rename(tmp_path / "custom env")
+    assert update(environment="custom env") == browser

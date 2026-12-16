@@ -57,6 +57,7 @@ class Material(BaseModel):
 class Course(BaseModel):
     id: int
     name: str
+    enddate: AwareDatetime | None = None
     assignments: list[Assignment] = []
     grades: list[Grade] = []
     materials: list[Material] = []
@@ -67,6 +68,7 @@ class Event(BaseModel):
 
     id: int
     name: str
+    course_id: int | None = None
     course: str = ""
     module: str = ""
     when: AwareDatetime
@@ -79,13 +81,70 @@ class Snapshot(BaseModel):
     warnings: list[str] = []
 
 
+class CourseVisibility(BaseModel):
+    overrides: dict[int, bool] = {}
+
+    def visible(self, course: Course, now: datetime) -> bool:
+        return self.overrides.get(course.id, course.enddate is None or course.enddate > now)
+
+    def active(self, snapshot: Snapshot) -> Snapshot:
+        courses = [c for c in snapshot.courses if self.visible(c, snapshot.taken_at)]
+        ids = {c.id for c in courses}
+        hidden = {c.id for c in snapshot.courses} - ids
+        names = {c.name.casefold() for c in snapshot.courses if c.id in hidden}
+        names -= {c.name.casefold() for c in courses}
+        events = snapshot.events
+        if events is not None:
+            events = [
+                e
+                for e in events
+                if (e.course_id not in hidden if e.course_id else e.course.casefold() not in names)
+            ]
+        return snapshot.model_copy(update={"courses": courses, "events": events})
+
+
 class SnapshotStore:
     def __init__(self, data_dir: Path) -> None:
         self.directory = data_dir / "academic"
         self.path = self.directory / "snapshot.json"
         self.materials = self.directory / "materials"
 
+    @property
+    def visibility_path(self) -> Path:
+        return self.directory / "course-visibility.json"
+
+    def visibility(self) -> CourseVisibility:
+        try:
+            return CourseVisibility.model_validate_json(self.visibility_path.read_bytes())
+        except FileNotFoundError:
+            return CourseVisibility()
+        except (OSError, ValidationError):
+            raise ConfigurationError("No pude leer las preferencias de cursos.") from None
+
+    def set_visible(self, course: Course, visible: bool) -> None:
+        prefs = self.visibility()
+        prefs.overrides[course.id] = visible
+        try:
+            write_private(self.visibility_path, prefs.model_dump_json())
+        except OSError:
+            raise ConfigurationError("No pude guardar las preferencias de cursos.") from None
+
     def load(self) -> Snapshot | None:
+        snapshot = self.load_all()
+        return self.visibility().active(snapshot) if snapshot else None
+
+    def save_assignments(self, updated: Snapshot) -> None:
+        # A lightweight refresh only sees active courses. Keep the full library on disk.
+        full = self.load_all()
+        if full is None or full.taken_at != updated.taken_at:
+            return
+        assignments = {c.id: c.assignments for c in updated.courses}
+        for course in full.courses:
+            if course.id in assignments:
+                course.assignments = assignments[course.id]
+        self.save(full)
+
+    def load_all(self) -> Snapshot | None:
         try:
             return Snapshot.model_validate_json(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -138,6 +197,7 @@ async def synchronize(
     previous: Snapshot | None,
     *,
     include_finished: bool = False,
+    visibility: CourseVisibility | None = None,
     now: datetime | None = None,
     progress: Callable[[str], None] = lambda _: None,
 ) -> Snapshot:
@@ -166,18 +226,20 @@ async def synchronize(
         raise MoodleError("core_enrol_get_users_courses: unexpected response") from None
 
     courses = []
+    visibility = visibility or CourseVisibility()
     settled = None if include_finished else now - SETTLED_AFTER
     for number, (course_id, name, end) in enumerate(enrolled, 1):
         old = before.get(course_id, Course(id=course_id, name=name))
-        if end and end < now and not include_finished:
-            if course_id in before:
-                courses.append(old)
+        old = old.model_copy(update={"name": name, "enddate": end})
+        if not include_finished and not visibility.visible(old, now):
+            courses.append(old)
             continue
         progress(f"{number}/{len(enrolled)} {name}")
         courses.append(
             Course(
                 id=course_id,
                 name=name,
+                enddate=end,
                 assignments=await part(
                     f"{name}, assignments",
                     old.assignments,
@@ -219,6 +281,7 @@ async def _timeline(client: MoodleClient, since: datetime) -> list[Event] | None
             found[int(item["id"])] = Event(
                 id=item["id"],
                 name=plain(item.get("activityname") or item["name"]),
+                course_id=(item.get("course") or {}).get("id") or item.get("courseid"),
                 course=plain((item.get("course") or {}).get("fullname")),
                 module=plain(item.get("modulename")),
                 when=datetime.fromtimestamp(item["timesort"], UTC),

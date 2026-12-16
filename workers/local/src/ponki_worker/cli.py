@@ -64,6 +64,7 @@ from ponki_worker.academic.alerts import (
     LOCAL,
     AlertStore,
     Pending,
+    active_notices,
     covered_by_uedi,
     format_changes,
     format_reminders,
@@ -1064,20 +1065,25 @@ def academic_sync(
     sessions, store = _academic_stores(state)
 
     async def go() -> tuple[Snapshot | None, Snapshot]:
-        session, old = sessions.load(), store.load()
+        session, old = sessions.load(), store.load_all()
         async with MoodleClient(session.site, session.token, transport=state.transport) as client:
             new = await synchronize(
                 client,
                 session.user_id,
                 old,
                 include_finished=include_finished,
+                visibility=store.visibility(),
                 progress=lambda text: console.print(text, markup=False, highlight=False),
             )
         store.save(new)
         return old, new
 
     old, new = _run(go)
-    structured = collect_changes(old, new)
+    prefs = store.visibility()
+    active = prefs.active(new)
+    structured = collect_changes(prefs.active(old) if old else None, active)
+    if not include_finished:
+        new = active
     for change in structured:
         console.print(f"• {change.to_english()}", markup=False, highlight=False)
     for warning in new.warnings:
@@ -1816,7 +1822,7 @@ def academic_autosubmit_run(
             if refresh:
                 snapshot = await refresh_assignments(client, snapshot, now=utcnow())
                 if not dry_run:
-                    snapshot_store.save(snapshot)
+                    snapshot_store.save_assignments(snapshot)
             assign_res = await coordinator.tick(
                 client=client,
                 snapshot=snapshot,
@@ -2622,7 +2628,9 @@ def classes_fetch(
 
 def _notices(state: CliState) -> list[Notice]:
     try:
-        return NoticeStore(state.agent_paths().data_dir).all()
+        return active_notices(
+            _academic_stores(state)[1], NoticeStore(state.agent_paths().data_dir).all()
+        )
     except ConfigurationError as exc:
         err_console.print(f"! {exc}", markup=False, highlight=False)
         return []

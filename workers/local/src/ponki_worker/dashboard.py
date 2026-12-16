@@ -21,7 +21,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ponki_worker.academic.alerts import covered_by_uedi, kind_name, unmatched_notices, utcnow
+from ponki_worker.academic.alerts import (
+    active_notices,
+    covered_by_uedi,
+    kind_name,
+    unmatched_notices,
+    utcnow,
+)
 from ponki_worker.academic.session import SessionStore, write_private
 from ponki_worker.academic.sync import Snapshot, SnapshotStore
 from ponki_worker.agents import AgentPaths, AntigravityAdapter, OpenCodeAdapter, agent_problems
@@ -97,7 +103,7 @@ class LocalAcademicData:
 
     def _notices(self) -> list[Notice]:
         try:
-            return NoticeStore(self.data_dir).all()
+            return active_notices(SnapshotStore(self.data_dir), NoticeStore(self.data_dir).all())
         except PonkiError:
             return []
 

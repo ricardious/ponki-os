@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 
 from ponki_worker import academic, cli
 from ponki_worker.academic.moodle import READ_FUNCTIONS, MoodleClient, MoodleError
-from ponki_worker.academic.sync import Course, Material, material_path, plain
+from ponki_worker.academic.sync import Course, Material, SnapshotStore, material_path, plain
 from ponki_worker.credentials import CredentialStore
 from ponki_worker.errors import ConfigurationError
 
@@ -205,7 +205,9 @@ def test_sync_then_detect_changes(invoke, logged_in, moodle, tmp_path):
     assert "•" not in first.output
     saved = tmp_path / "data" / "academic" / "snapshot.json"
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
-    (course,) = json.loads(saved.read_text())["courses"]
+    course, finished = json.loads(saved.read_text())["courses"]
+    assert finished["enddate"]
+    assert not finished["assignments"]
     assert course["assignments"][0]["description"] == "Haz esto"
     assert [g["id"] for g in course["grades"]] == [7]  # nobody else's grades
     assert TOKEN not in saved.read_text()
@@ -250,9 +252,18 @@ def test_failures_stop_without_touching_the_snapshot(
     assert path.read_bytes() == before
 
 
-def test_finished_courses_only_on_request(invoke, logged_in):
+def test_finished_courses_only_on_request(invoke, logged_in, tmp_path):
     assert "2 courses" in invoke("sync", "--all").output
-    assert "2 courses" in invoke("sync").output  # still known, not read again
+    assert "1 courses" in invoke("sync").output  # archived but still on disk
+    store = SnapshotStore(tmp_path / "data")
+    current, finished = store.load_all().courses
+    store.set_visible(current, False)
+    store.set_visible(finished, True)
+    assert invoke("sync").exit_code == 0
+    assert [c.id for c in store.load().courses] == [2]
+    assert invoke("sync", "--all").exit_code == 0
+    assert [c.id for c in store.load().courses] == [2]
+    assert store.load_all().courses[0].assignments
 
 
 def test_download_is_incremental_and_checks_size(invoke, logged_in, moodle, tmp_path):

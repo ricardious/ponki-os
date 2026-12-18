@@ -25,7 +25,8 @@ LABELS = {
     "seccion": "Sección",
 }
 HELP = (
-    "Datos opcionales para PDF manuales. Usa /perfil nombre Tu nombre.\n"
+    "Datos para PDF manuales y automáticos. Usa /perfil nombre Tu nombre.\n"
+    "Los PDF grupales omiten nombre y carné.\n"
     "Campos: nombre, carne, universidad, facultad y carrera.\n"
     "Por curso: /perfil ID_CURSO docente Nombre o /perfil ID_CURSO seccion A.\n"
     "Consulta con /perfil ID_CURSO. Usa - como valor para quitar un campo. "

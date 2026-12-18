@@ -525,7 +525,7 @@ async def handle_draft(
             trigger_reason="manual",
             run_agent=generate,
             pdf_template=pdf_template,
-            pdf_profile=PdfProfile.load(profile_path),
+            profile_path=profile_path,
             previous_group=previous.group if action == "corregir" and previous else None,
             cover=cover,
             restyle=previous if action == "corregir" and not request.changes else None,

@@ -384,7 +384,7 @@ El agente recibe instrucciones para revisar ortografía, coherencia y requisitos
 
 La revisión mantiene el código y el borrador. Para aplicar un cambio concreto usa, por ejemplo, `/corregir CÓDIGO Explica cómo se calculó la media`. Esta acción genera otra versión. Ninguna de las dos acciones entrega la tarea.
 
-Los borradores PDF nuevos piden al agente bloques JSON de párrafo, título, lista, pasos, cita, ecuación Unicode, tabla o código. PonkiOS valida su estructura y aplica la plantilla localmente. También admite respuestas y borradores anteriores en Markdown. Los respaldos nuevos usan la plantilla del curso o la global y no añaden los datos del perfil al archivo programado.
+Los borradores PDF nuevos piden al agente bloques JSON de párrafo, título, lista, pasos, cita, ecuación Unicode, tabla o código. PonkiOS valida su estructura y aplica la plantilla localmente. También admite respuestas y borradores anteriores en Markdown. Los respaldos nuevos usan la plantilla del curso o la global y añaden el perfil guardado al PDF individual antes de programarlo.
 
 ### Plantillas PDF e instrucciones
 
@@ -422,7 +422,7 @@ En el chat privado del bot, envía cada línea por separado con los valores que 
 
 - Consulta los datos generales con `/perfil` o los de una materia con `/perfil 45`.
 - Para cambiar un valor, vuelve a enviar ese campo. Para quitarlo usa `/perfil carne -` o `/perfil 45 seccion -`.
-- El bot añade los datos al generar el PDF manual, en la portada o bajo el título. Para actualizar uno existente usa `/corregir CÓDIGO --datos`. Recibirás una versión nueva sin gastar cuota.
+- El bot añade los datos en la portada o bajo el título de cada PDF individual, tanto manual como automático. Los PDF grupales omiten el nombre y el carné. Para actualizar un PDF manual existente usa `/corregir CÓDIGO --datos`. Recibirás una versión nueva sin gastar cuota.
 - El perfil se guarda en `pdf_profile.json` dentro del directorio de configuración de PonkiOS, con permisos `0600`. No se incluye en el mensaje que recibe el modelo. Evita escribir tus datos en las instrucciones de la IA. Los comandos y los archivos sí pasan por Telegram.
 - `/perfil borrar` vacía el perfil local, incluidos los datos por curso. Los mensajes, PDF y entregas anteriores se conservan.
 
@@ -444,7 +444,7 @@ Si solo cambias el diseño, PonkiOS reutiliza el texto y la guía de estudio **s
 
 Si el teclado cambia los guiones, `/corregir CÓDIGO —plantilla word` también funciona. Puedes combinar contenido y diseño con `/corregir CÓDIGO --plantilla latex -- Revisa el último párrafo`.
 
-**Borradores con respaldo automático.** Si usas `/corregir CÓDIGO --plantilla word` recibirás una copia privada con el diseño elegido y tu perfil actual. El archivo congelado, su código y la entrega programada permanecen intactos. En respaldos antiguos sin fuente se recupera el texto del PDF mediante `pdftotext`. Revisa los saltos de línea.
+**Borradores con respaldo automático.** Si usas `/corregir CÓDIGO --datos` o `/corregir CÓDIGO --plantilla word` recibirás una copia privada con el diseño elegido y tu perfil actual. El archivo congelado, su código y la entrega programada permanecen intactos. En respaldos antiguos sin fuente se recupera el texto del PDF mediante `pdftotext`. Revisa los saltos de línea.
 
 **Si el bot no responde.** Envía `/borradores` y copia el código vigente en `/ver CÓDIGO`. El bot anuncia la plantilla antes de enviar el archivo. En la PC que ejecuta el bot, comprueba si recibió el comando y respondió sin mostrar el contenido del borrador.
 

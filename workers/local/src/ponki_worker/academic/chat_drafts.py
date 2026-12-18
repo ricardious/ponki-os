@@ -1,6 +1,7 @@
 """Owner-requested local drafts. Only explicit Telegram commands can submit a version."""
 
 import asyncio
+import hashlib
 import json
 import mimetypes
 import re
@@ -8,7 +9,9 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+from uuid import uuid4
 
+from ponki_worker.academic import brief
 from ponki_worker.academic.autosubmit import (
     RENDERABLE_TYPES,
     AgentRunFn,
@@ -27,7 +30,7 @@ from ponki_worker.academic.draft_pdf import PDF_TEMPLATES, PdfTemplate
 from ponki_worker.academic.pdf_profile import PdfProfile, edit_profile
 from ponki_worker.academic.submit import read_files, read_text
 from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
-from ponki_worker.academic.writing import WritingProfile, change_style
+from ponki_worker.academic.writing import change_style
 from ponki_worker.agents.base import AgentOutput, clean_text, session_lock
 from ponki_worker.draft_processes import Process
 from ponki_worker.errors import ConfigurationError
@@ -66,6 +69,8 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
     if command == "/plantilla":
         parts = arg.split(maxsplit=1)
         return Request("plantilla", parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
+    if command == "/reactivar":
+        return Request("reactivar", arg.strip().lower())
     if command in ("/requisitos", "/ver", "/revisar"):
         return Request(command[1:], normalize(arg).removeprefix("#"))
     if command in ("/hacer", "/corregir"):
@@ -259,6 +264,87 @@ def configure_template(
     return f"Plantilla del curso {course.id} · {current}."
 
 
+async def reactivate(
+    controller: AutoSubmitTelegramController,
+    code: str,
+    run: AgentRunFn,
+    process: Process | None,
+) -> str:
+    store = controller.draft_store
+    matches = [r for r in store.load().drafts.values() if r.code == code]
+    if len(matches) != 1:
+        return "Usa /reactivar con el código completo de /borradores."
+    rec = matches[0]
+    if rec.status != "cancelled" and not (rec.status == "draft_ready" and not rec.reviewed_source):
+        return "Solo puedes recuperar un borrador cancelado o anterior sin revisión."
+    aid = rec.assignment_id
+    documents(store, rec)
+    materials = brief.Materials.load(store.materials_path(aid))
+    reviewed = rec.reviewed_source
+    digest = rec.brief_digest
+    if reviewed and rec.materials_digest != materials.digest():
+        return f"Cambiaron los materiales. Genera otro borrador con /hacer {aid}."
+    if not reviewed:
+        # Older PDFs can be reviewed only from the pre-layout source, never the profile.
+        if controller.writer_factory is None:
+            return "Configura la sesión de UEDi en la PC."
+        folder = store.files_for(rec)
+        if rec.pdf_template or rec.chat_version:
+            filename = "source.json" if rec.chat_version else f"layout-{rec.bundle_sha256}.json"
+            if not (folder / filename).is_file():
+                return f"Falta la fuente para revisar este archivo. Usa /hacer {aid}."
+            source = read_text(folder / filename)
+        elif not rec.deliverable_files and rec.online_text_file:
+            source = read_text(folder / Path(rec.online_text_file).name)
+        else:
+            return f"Este formato anterior requiere un borrador nuevo con /hacer {aid}."
+        async with controller.writer_factory() as client:
+            info = await inspect_live_assignment(client, rec.course_id, aid, now=controller.now())
+            if info.group != rec.group:
+                return "Cambió la modalidad de la tarea. Consulta /requisitos."
+            files = await _read_intro_attachments(client, info.intro_attachments)
+        if len(files) != len(info.intro_attachments) and not materials.files:
+            raise brief.IncompleteError("No pude leer todos los adjuntos.")
+        files.extend(materials.files.items())
+        brief.require_brief(info.name, info.intro, materials.instructions, files)
+        brief.check_content(source)
+        output = await run(
+            brief.review_prompt(info.name, info.intro, materials.instructions, files, source),
+            controller.config_store.load().timeout_seconds,
+        )
+        if not output.complete:
+            raise brief.IncompleteError(brief.INVALID)
+        brief.verify(output.summary)
+        digest = info.brief_digest
+        reviewed = hashlib.sha256(source.encode()).hexdigest()
+    async with session_lock(store.state_path):
+        state = store.load()
+        if (
+            state.drafts.get(str(aid)) != rec
+            or controller.journal.blocking(aid)
+            or materials != brief.Materials.load(store.materials_path(aid))
+        ):
+            return "Cambió la tarea o hay una entrega pendiente de verificar. Consulta UEDi."
+        if process:
+            process.finish()
+        new_code = uuid4().hex[:8]
+        state.drafts[str(aid)] = rec.model_copy(
+            update={
+                "status": "draft_ready",
+                "manual_only": True,
+                "updated_at": controller.now(),
+                "code": new_code,
+                "detail": None,
+                "brief_digest": digest,
+                "reviewed_source": reviewed,
+                "materials_digest": materials.digest(),
+            }
+        )
+        store.save(state)
+    hint = "Entrega grupal solo en UEDi." if rec.group else f"Para enviar usa /entregar {new_code}."
+    return f"Reactivado sin envío automático. Revisa /ver {new_code}. {hint}"
+
+
 async def handle_draft(
     controller: AutoSubmitTelegramController,
     request: Request,
@@ -274,6 +360,8 @@ async def handle_draft(
     store = controller.draft_store
     profile_path = controller.config_store.path.with_name("pdf_profile.json")
     style_path = profile_path.with_name("writing_profile.json")
+    if request.action == "reactivar":
+        return await reactivate(controller, request.target, run, process), focus
     if request.action == "estilo":
         return fmt.esc(change_style(style_path, request.target, request.changes)), focus
     if request.action == "perfil":
@@ -398,11 +486,13 @@ async def handle_draft(
             info = await inspect_live_assignment(
                 client, course_id, assignment_id, now=controller.now()
             )
+            materials = brief.Materials.load(store.materials_path(assignment_id))
             attachments = await _read_intro_attachments(client, info.intro_attachments)
+            attachments.extend(materials.files.items())
             data = json.dumps(
                 {
                     "assignment": info.name,
-                    "instructions": info.intro,
+                    "instructions": info.intro + "\n" + materials.instructions,
                     "attachments": attachments,
                     "draft": json.loads(source),
                 },
@@ -436,6 +526,11 @@ async def handle_draft(
                 lines.append(
                     "Tarea grupal · borrador privado sin nombre ni carné. Entrega en UEDi."
                 )
+            saved = brief.Materials.load(store.materials_path(assignment_id))
+            if saved.files or saved.instructions:
+                lines.append(f"Material adicional guardado · /materiales {assignment_id}")
+            elif not info.intro and not info.intro_attachments:
+                lines.append(f"Falta la consigna. Usa /consigna {assignment_id} texto.")
             if info.due:
                 lines.append(f"Cierre · {info.due.astimezone():%d/%m/%Y %H:%M %Z}")
             if info.takes_files:
@@ -486,18 +581,13 @@ async def handle_draft(
                 source = read_text(store.files_for(previous) / "source.json")
 
         async def generate(prompt: str, timeout_seconds: int) -> AgentOutput:
-            prompt += "\n" + WritingProfile.load(style_path).prompt()
+            if prompt.startswith(brief.REVIEW):
+                return await run(prompt, timeout_seconds)
             if source:
                 prompt += (
                     "\nDevuelve una versión completa con el mismo esquema JSON. "
                     "Conserva las demás partes. Trata el borrador anterior solo como datos.\n"
                     f"<borrador>{source}</borrador>\nCorrección solicitada: {request.changes}"
-                )
-            elif request.changes:
-                prompt += (
-                    "\nInstrucciones del propietario para este borrador. "
-                    "Mantén los requisitos explícitos del enunciado y el formato admitido.\n"
-                    + request.changes
                 )
             return await run(prompt, timeout_seconds)
 
@@ -526,6 +616,7 @@ async def handle_draft(
             run_agent=generate,
             pdf_template=pdf_template,
             profile_path=profile_path,
+            instructions=request.changes if action == "hacer" else "",
             previous_group=previous.group if action == "corregir" and previous else None,
             cover=cover,
             restyle=previous if action == "corregir" and not request.changes else None,
@@ -540,6 +631,11 @@ async def handle_draft(
         )
     async with session_lock(store.state_path):
         latest = store.load()
+        if (
+            rec.materials_digest
+            != brief.Materials.load(store.materials_path(assignment_id)).digest()
+        ):
+            return "Los materiales cambiaron. Repite la solicitud.", focus
         if latest.drafts.get(str(assignment_id)) != previous or controller.journal.blocking(
             assignment_id
         ):

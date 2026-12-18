@@ -324,6 +324,25 @@ En el chat privado, prueba «Revisa qué archivos necesita la tarea de sistemas 
 
 Tras consultar los requisitos también puedes escribir «Genera el documento y mándamelo». Telegram confirma cuando recibe la solicitud y avisa cuando el agente empieza a generar. Espera el archivo o el aviso de error antes de repetir el comando. Usa `/olvidar` para borrar el contexto de la tarea. `/borradores` muestra los códigos y `/repasar CÓDIGO` muestra la guía de aprendizaje por separado.
 
+### Tareas con instrucciones de clase o archivos propios
+
+Si UEDi solo muestra el título, PonkiOS pausa la preparación. Puedes tocar **Añadir instrucciones** o **Adjuntar archivo** y responder al mensaje del bot. **Ignorar** deja la tarea sin enviar. Para hacerlo por comandos, sustituye `123` por el ID de la tarea.
+
+1. Escribe `/consigna 123 Explica qué hace cada método del archivo adjunto y da un ejemplo de uso.`
+2. Envía el documento por Telegram con `/adjuntar 123` como pie del archivo. Repite para cada documento.
+3. Comprueba la consigna y los nombres de los archivos con `/materiales 123`. Otra consigna sustituye a la anterior y un archivo del mismo nombre reemplaza al previo.
+4. Envía `/hacer 123`. Si ya hay un borrador manual usa `/corregir CÓDIGO Usa los materiales nuevos`.
+
+Se aceptan PDF con texto, TXT, Markdown, CSV, JSON y archivos de código como Java, Python, SQL y JavaScript. Envía los documentos como archivos. Las fotos, los PDF escaneados y los ZIP requieren pasar el contenido a texto. El límite por tarea es de cinco archivos, 4 MiB por archivo y 18 000 caracteres extraídos en total. La consigna admite 3 000 caracteres.
+
+Los mensajes y documentos pasan por Telegram. La PC guarda el texto extraído en archivos privados por tarea. Al solicitar la generación o revisión, el proveedor de IA recibe el texto. Evita incluir contraseñas, tokens y datos personales. Los archivos aportados no se adjuntan a la entrega de UEDi. El respaldo automático se detiene si hay materiales privados pendientes. Usa `/limpiar_materiales 123` para borrar los insumos locales. Esto no borra mensajes ni borradores y tendrás que volver a validar el contenido si cambiaste los materiales.
+
+**Control antes de enviar.** Una tarea nueva con información suficiente consume normalmente dos consultas, una para redactar y otra para contrastar el contenido con la consigna. El límite de tiempo se aplica a cada consulta. Si la revisión falla, es ambigua o detecta un caso inventado, el borrador no queda listo para enviar. El agente evalúa texto y puede equivocarse. Revisa también el PDF, los diagramas, las fuentes y los cálculos. Una corrección de diseño puede reutilizar la revisión si el contenido y la consigna siguen iguales.
+
+**Recuperar un borrador cancelado.** Busca su código en `/borradores` y usa `/reactivar CÓDIGO`. Obtendrás un código nuevo. Comprueba el resultado con `/ver NUEVO_CÓDIGO` y decide si quieres usar `/entregar NUEVO_CÓDIGO`. Reactivar mantiene desactivado el envío automático. Las tareas grupales siguen siendo privadas.
+
+**Al actualizar a v1.6.0**, los respaldos antiguos sin revisión quedan bloqueados para entrega automática. Usa `/reactivar CÓDIGO` para revisarlos con el agente cuando conserven su fuente. Si falta, genera otro borrador con `/hacer ID` tras comprobar si ya hay trabajo guardado en UEDi.
+
 ### Consultar y detener procesos en Telegram
 
 Cuando envías `/hacer`, `/corregir` o `/revisar`, el bot te da un ID de proceso y un botón **Detener**. Puedes seguir usando comandos mientras trabaja. Las preguntas normales de IA también aparecen en `/estado`. Solo el propietario puede usar los controles en su chat privado.
@@ -380,7 +399,7 @@ El análisis local estima la longitud media de oraciones y párrafos, el uso de 
 
 #### Revisar sin modificar
 
-El agente recibe instrucciones para revisar ortografía, coherencia y requisitos durante la generación. Para pedir una segunda lectura usa `/revisar CÓDIGO` con el código vigente de `/borradores`. Esta consulta adicional consume cuota y envía al proveedor el contenido guardado, el enunciado actual de UEDi y extractos de adjuntos compatibles. La revisión se refiere al contenido, no a la apariencia del PDF. Comprueba tú las fuentes, los cálculos y los requisitos que dependan de material no disponible.
+El agente revisa los requisitos en una segunda consulta durante la preparación. Para pedir un informe adicional usa `/revisar CÓDIGO` con el código vigente de `/borradores`. Esta consulta adicional consume cuota y envía al proveedor el contenido guardado, el enunciado actual de UEDi y extractos de adjuntos compatibles. La revisión se refiere al contenido, no a la apariencia del PDF. Comprueba tú las fuentes, los cálculos y los requisitos que dependan de material no disponible.
 
 La revisión mantiene el código y el borrador. Para aplicar un cambio concreto usa, por ejemplo, `/corregir CÓDIGO Explica cómo se calculó la media`. Esta acción genera otra versión. Ninguna de las dos acciones entrega la tarea.
 

@@ -14,6 +14,7 @@ ACTIONS = {
     "pregunta": "Pregunta",
     "clase": "Clase",
     "hacer": "Borrador",
+    "reactivar": "Reactivación",
     "corregir": "Corrección",
     "revisar": "Revisión",
 }
@@ -37,6 +38,7 @@ class Process:
     stage: str = "En cola"
     stopping: bool = False
     finalizing: bool = False
+    input_id: int | None = None
 
     def finish(self) -> None:
         # A cancellation requested before the local commit must win even when a

@@ -2070,3 +2070,40 @@ async def test_correction_converts_old_text_only_when_pdf_allowed(draft_chat):
     assert "Plantilla word" in await bot.answer(cmd)
     assert store.load().drafts["9"].deliverable_files == ["solucion.pdf"]
     assert len(prompts) == 1
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
+async def test_individual_backup_uses_chat_profile_only_in_pdf(draft_chat):
+    from ponki_worker.notes.pdf import read_pdf
+
+    bot, controller, _, moodle, _ = draft_chat
+    await bot.answer("/perfil nombre PersonaPrivada")
+    await bot.answer("/perfil carne 00987654")
+    await bot.answer("/perfil 7 seccion SeccionEjemplo")
+    controller.config_store.save(AutoSubmitConfig(enabled=True, save_to_obsidian=False))
+    coord = AutoSubmitCoordinator(
+        config_store=controller.config_store,
+        draft_store=controller.draft_store,
+        journal=controller.journal,
+    )
+
+    async def fake_agent(prompt, _seconds):
+        assert "PersonaPrivada" not in prompt
+        assert "00987654" not in prompt
+        assert "SeccionEjemplo" not in prompt
+        return AgentOutput(summary=_agent_json())
+
+    async with controller.writer_factory() as client:
+        result = await coord.tick(
+            client=client,
+            snapshot=_snapshot(moodle.due),
+            run_agent=fake_agent,
+            now=moodle.due - timedelta(minutes=40),
+        )
+    (rec,) = result.drafted
+    folder = controller.draft_store.files_for(rec)
+    text = "\n".join(read_pdf(folder / rec.deliverable_files[0]).pages)
+    source = (folder / f"layout-{rec.bundle_sha256}.json").read_text()
+    for field in ("PersonaPrivada", "00987654", "SeccionEjemplo"):
+        assert text.count(field) == 1
+        assert field not in source

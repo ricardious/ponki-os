@@ -901,7 +901,7 @@ async def generate_draft_bundle(
     pdf_template: PdfTemplate | None = None,
     cover: bool | None = None,
     restyle: AutoDraftRecord | None = None,
-    pdf_profile: PdfProfile | None = None,
+    profile_path: Path | None = None,
     previous_group: bool | None = None,
     notes_store: NotesStore | None = None,
     now: datetime | None = None,
@@ -961,6 +961,13 @@ async def generate_draft_bundle(
                     else "accepted file types use Moodle groups that cannot be verified"
                 ),
             )
+
+    pdf_profile = None
+    if profile_path and (info.group or info.takes_files):
+        try:
+            pdf_profile = PdfProfile.load(profile_path)
+        except (OSError, ValidationError):
+            raise DraftError("No pude leer el perfil del PDF. Revisa /perfil.") from None
 
     if target_ext == ".pdf" and pdf_template is None:
         pdf_template = config.pdf_templates.get(course_id, config.default_pdf_template)
@@ -1089,9 +1096,7 @@ async def generate_draft_bundle(
                     content if isinstance(content, list) else raw_content,
                     used_template,
                     cover=parsed.deliverable.cover,
-                    profile=pdf_profile.lines(course_id, group=info.group)
-                    if manual and pdf_profile
-                    else None,
+                    profile=pdf_profile.lines(course_id, group=info.group) if pdf_profile else None,
                 )
             except ValueError:
                 raise DraftError("No pude maquetar el PDF. Prueba otra plantilla.") from None
@@ -1585,6 +1590,7 @@ class AutoSubmitCoordinator:
                         assignment.id,
                         trigger_reason=reason,
                         run_agent=run_agent,
+                        profile_path=self.config_store.path.with_name("pdf_profile.json"),
                         notes_store=self.notes_store,
                         now=now,
                     )

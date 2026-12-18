@@ -102,6 +102,7 @@ class Plan:
     new_text: bool = False
     statement: str = ""  # must be accepted by the owner when not empty
     group: bool = False
+    brief_digest: str = ""
     draft_problems: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
 
@@ -131,6 +132,17 @@ def read_files(paths: list[Path]) -> list[LocalFile]:
     if len({f.name for f in found}) != len(found):
         raise ConfigurationError("two files have the same name")
     return found
+
+
+def brief_digest(item: dict[str, Any]) -> str:
+    """Compare live assignment text and file metadata without saving private URLs."""
+    files = [
+        [f.get(key) for key in ("filename", "filesize", "timemodified", "contenthash")]
+        for f in item.get("introattachments") or []
+        if isinstance(f, dict)
+    ]
+    data = [item.get("name"), item.get("intro"), files]
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 
 def group_assignment(item: dict[str, Any], attempt: dict[str, Any]) -> bool:
@@ -224,6 +236,7 @@ async def plan(
     result = Plan(
         assignment_id=assignment_id,
         group=group_assignment(item, attempt),
+        brief_digest=brief_digest(item),
         course=plain(course.get("fullname")),
         name=plain(item.get("name")),
         due=extension or when(item.get("duedate")),

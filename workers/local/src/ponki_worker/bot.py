@@ -21,6 +21,7 @@ from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from ponki_contracts.jobs import JobStatus
 from ponki_worker import course_menu
+from ponki_worker.academic import brief, chat_materials
 from ponki_worker.academic.alerts import (
     active_notices,
     format_summary,
@@ -103,6 +104,8 @@ def format_help(*, html: bool = False) -> str:
             "• /revisar CÓDIGO — revisar con IA sin modificar el borrador (consume cuota)\n"
             "• /perfil — guarda tus datos para los PDF en la PC\n"
             "• /plantilla — consulta o cambia la plantilla PDF de un curso\n"
+            "• /consigna ID texto · /adjuntar ID en el pie del archivo\n"
+            "• /materiales ID · /limpiar_materiales ID · /reactivar CÓDIGO\n"
             "• /borradores — borradores listos y recientes\n"
             f"• {fmt.code('/entregar CÓDIGO')} · {fmt.code('/cancelar CÓDIGO')} · "
             f"{fmt.code('/repasar CÓDIGO')}\n"
@@ -402,7 +405,19 @@ class Bot:
                 cb_id = str(cb.get("id") or "")
                 cb_data = str(cb.get("data") or "")
                 try:
-                    if cb_data.startswith("nav:"):
+                    if cb_data == "input:skip":
+                        toast, reply = "Sin envío", None
+                    elif match := re.fullmatch(
+                        r"input:(consigna|adjuntar):([1-9][0-9]{0,17})", cb_data
+                    ):
+                        toast = "Materiales"
+                        kind, aid = match.groups()
+                        item = "el archivo" if kind == "adjuntar" else "la consigna"
+                        reply = TelegramReply(
+                            f"/{kind} {aid} · Responde con {item}.",
+                            {"force_reply": True, "selective": True},
+                        )
+                    elif cb_data.startswith("nav:"):
                         toast, reply = "PonkiOS", await self._navigate(cb_data[4:])
                     elif cb_data.startswith("draft-stop:"):
                         toast = "Procesos"
@@ -434,7 +449,35 @@ class Bot:
             if self.now() - sent > STALE_AFTER:
                 stale += 1
                 continue
+            parent = message.get("reply_to_message") or {}
+            reply_input = (
+                re.fullmatch(
+                    r"/(consigna|adjuntar) ([1-9][0-9]{0,17}) · Responde con "
+                    r"(?:la consigna|el archivo)\.",
+                    str(parent.get("text", "")),
+                )
+                if (parent.get("from") or {}).get("is_bot")
+                else None
+            )
+            if self.autosubmit and isinstance(message.get("document"), dict):
+                caption = str(message.get("caption") or "")
+                if not caption and reply_input and reply_input[1] == "adjuntar":
+                    caption = f"/adjuntar {reply_input[2]}"
+                result = await chat_materials.manage(
+                    self.autosubmit.draft_store,
+                    self._snapshot(),
+                    self.sender,
+                    caption,
+                    message["document"],
+                )
+                await self.sender.send(result)
+                continue
             text = message.get("text")
+            if reply_input and isinstance(text, str) and not text.startswith("/"):
+                if reply_input[1] != "consigna":
+                    await self.sender.send(chat_materials.HELP)
+                    continue
+                text = f"/consigna {reply_input[2]} {text}"
             if isinstance(text, str) and (reply := await self._menu_reply(text, html=True)):
                 await self._deliver_reply(reply)
                 continue
@@ -602,7 +645,11 @@ class Bot:
                 result = "No pude completar el proceso. Consulta /borradores."
             process.finish()
             prefix = "" if question else f"#{process.id} · "
-            await self.sender.send(prefix + result, html=True)
+            await self.sender.send(
+                prefix + result,
+                html=True,
+                reply_markup=brief.buttons(process.input_id) if process.input_id else None,
+            )
 
         if not self.processes.submit(job, execute):
             await self.sender.send("La cola está llena. Consulta /cola o usa /detener ID.")
@@ -716,6 +763,12 @@ class Bot:
         if reply := await self._menu_reply(text, html=html):
             return reply.text
         command = text.split()[0].split("@")[0].lower() if text.startswith("/") else None
+        if command in chat_materials.COMMANDS and self.autosubmit:
+            return fmt.esc(
+                await chat_materials.manage(
+                    self.autosubmit.draft_store, self._snapshot(), self.sender, text
+                )
+            )
         if self.classes.accepts(text):
             return await self._class_reply(text, html=html, queue=False)
         if command in ("/estado", "/procesos", "/cola", "/detener"):
@@ -778,6 +831,7 @@ class Bot:
                     )
 
             async def draft_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
+                reviewing = request.action == "revisar" or prompt.startswith(brief.REVIEW)
                 if process:
                     process.stage = "Preparando el agente"
                 if not self._reserve(now):
@@ -795,17 +849,13 @@ class Bot:
                     process.provider = self.state.provider or "Agente local"
                     process.timeout = timeout_seconds
                     process.agent_started = monotonic()
-                    process.stage = (
-                        "Revisando contenido"
-                        if request.action == "revisar"
-                        else "Generando contenido"
-                    )
+                    process.stage = "Revisando contenido" if reviewing else "Generando contenido"
                 typing: asyncio.Task[None] | None = None
                 if html:
                     with suppress(TelegramError):
                         await self.sender.send(
                             "El agente está revisando el borrador. Esto consume cuota."
-                            if request.action == "revisar"
+                            if reviewing
                             else "El agente está preparando el borrador. Esto consume cuota. "
                             "Te enviaré el resultado cuando termine."
                         )
@@ -847,6 +897,18 @@ class Bot:
                     "Telegram rechazó el envío del archivo o se cortó la conexión. "
                     "Busca el código en /borradores y prueba /ver CÓDIGO."
                 )
+            except brief.IncompleteError as exc:
+                target = (
+                    request.target
+                    if request.target.isdecimal() and request.action == "hacer"
+                    else "ID"
+                )
+                if process and target.isdecimal() and len(target) <= 18:
+                    process.input_id = int(target)
+                return (
+                    f"⏸ {fmt.esc(exc)} No se envió nada. Usa /consigna {target} texto o "
+                    f"adjunta con /adjuntar {target}. Después usa /hacer {target}."
+                )
             except DraftError as exc:
                 return f"No pude completar la solicitud. {fmt.esc(exc)}"
             except MoodleSessionError:
@@ -868,7 +930,7 @@ class Bot:
                 if isinstance(exc, OSError):
                     return "Falló la lectura o escritura de los archivos del borrador en la PC."
                 return "Falló la preparación del borrador. Revisa el registro del bot en la PC."
-        if command in ("/borradores", "/entregar", "/cancelar", "/repasar"):
+        if command in ("/borradores", "/entregar", "/cancelar", "/reactivar", "/repasar"):
             if self.autosubmit is None:
                 return (
                     "El flujo de borradores y entregas automáticas no está activado en la PC "

@@ -37,6 +37,8 @@ Antes de generar un borrador se consulta la tarea **en vivo** en Moodle (`mod_as
 
 ### 3. Preparación aislada y envío de borrador por Telegram
 
+**Actualización v1.6.0 autorizada por el propietario.** Antes de guardar en Moodle o habilitar la entrega se exige una consigna suficiente y una revisión independiente en una segunda consulta al agente. La falta de insumos, una respuesta de revisión inválida o los requisitos incumplidos bloquean el envío. El perfil de redacción se aplica también a los respaldos. Las entradas privadas adjuntadas a una tarea se usan bajo petición en el chat. Recuperar un borrador cancelado o anterior sin revisión requiere un nuevo código y conserva únicamente la entrega manual. Véase [la guía de Telegram](../SETUP.md#tareas-con-instrucciones-de-clase-o-archivos-propios).
+
 1. PonkiOS descarga el enunciado y materiales permitidos de la tarea en un directorio aislado por tarea.
 2. Ejecuta el agente local (Codex u OpenCode) bajo el sandbox de [ADR-0009](0009-agent-isolation.md), sin acceso a tokens de Moodle, credenciales ni red libre.
 3. Congela el entregable (archivo(s) y/o texto en línea) con su `sha256` local. Además genera aparte un paquete de aprendizaje local (`study_guide.md`, **nunca incluido** en los archivos que se suben a Moodle) con:

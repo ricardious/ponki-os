@@ -59,6 +59,10 @@ BOT_TOKEN = "123456:" + "A" * 35
 OWNER_CHAT = 42
 
 
+def _approved_review() -> AgentOutput:
+    return AgentOutput(summary='{"complete":true,"grounded":true,"requirements_met":true}')
+
+
 def _agent_json(
     *,
     filename: str = "solucion.pdf",
@@ -461,6 +465,8 @@ async def test_full_lifecycle_draft_study_guide_obsidian_and_fallback_with_state
     agent_calls = 0
 
     async def fake_agent(prompt: str, _seconds: int) -> AgentOutput:
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         nonlocal agent_calls
         agent_calls += 1
         assert "<untrusted_assignment>" in prompt
@@ -558,6 +564,8 @@ async def test_online_text_assignment_bundle_sha_and_submission(tmp_path: Path) 
     journal = Journal(tmp_path / "data")
 
     async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        if _prompt.startswith("Revisión independiente"):
+            return _approved_review()
         return AgentOutput(summary=_agent_json(online_text="Mi respuesta completa en linea."))
 
     async with writer(
@@ -600,6 +608,8 @@ async def test_aborts_if_owner_edits_or_submits_before_fallback(tmp_path: Path) 
     )
 
     async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        if _prompt.startswith("Revisión independiente"):
+            return _approved_review()
         return AgentOutput(summary=_agent_json())
 
     snap = _snapshot(due)
@@ -637,6 +647,8 @@ async def test_disable_kill_switch_stops_scheduled_fallback(tmp_path: Path) -> N
     )
 
     async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        if _prompt.startswith("Revisión independiente"):
+            return _approved_review()
         return AgentOutput(summary=_agent_json())
 
     snap = _snapshot(due)
@@ -706,6 +718,8 @@ async def test_tampered_file_uncertain_journal_and_statement_opt_out_refuse_subm
     cfg = AutoSubmitConfig(enabled=True, save_to_obsidian=False, accept_submission_statement=False)
 
     async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        if _prompt.startswith("Revisión independiente"):
+            return _approved_review()
         return AgentOutput(summary=_agent_json())
 
     async with writer(
@@ -765,6 +779,8 @@ async def test_telegram_commands_cancel_review_submit_and_stranger_ignored(tmp_p
     )
 
     async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        if _prompt.startswith("Revisión independiente"):
+            return _approved_review()
         return AgentOutput(summary=_agent_json())
 
     @asynccontextmanager
@@ -958,6 +974,8 @@ async def test_cli_autosubmit_review_and_cancel_draft(
     draft_store = AutoDraftStore(data_dir)
 
     async def fake_agent(_prompt: str, _timeout: int) -> AgentOutput:
+        if _prompt.startswith("Revisión independiente"):
+            return _approved_review()
         return AgentOutput(summary=_agent_json())
 
     async with writer(
@@ -1006,6 +1024,8 @@ def draft_chat(tmp_path):
             yield client
 
     async def ask(prompt):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         prompts.append(prompt)
         if "edición fallida" in prompt:
             return AgentOutput(summary="invalid")
@@ -1132,6 +1152,8 @@ async def test_chat_draft_uses_selected_provider_and_tracks_quota(
     monkeypatch.setattr(bot_module, "check_isolation", AsyncMock(return_value=None))
 
     async def run(self, prompt, **kwargs):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         assert self._adapter.name == "codex"
         assert "untrusted_assignment" in prompt
         assert "Parcial 1" not in prompt
@@ -1575,6 +1597,8 @@ async def test_structured_content_survives_restyle_and_rejects_bad_tables(draft_
     ]
 
     async def writer_agent(prompt):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         prompts.append(prompt)
         return AgentOutput(summary=_agent_json(content=blocks))
 
@@ -1644,7 +1668,7 @@ async def test_live_draft_status_stop_and_queue(draft_chat):
         assert "detenido" in await bot.answer("/detener " + job.id)
         await asyncio.wait_for(bot.processes.wait_idle(), timeout=3)
         assert stopped.is_set()
-        assert bot.state.asked == 2
+        assert bot.state.asked == 3  # cancelled generation, new draft and review
         assert len(prompts) == 1
         assert "Tercero" in prompts[0]
         assert len(tg.sent_docs) == 1
@@ -1921,6 +1945,8 @@ async def test_telegram_template_on_mobile_and_pdf_preference(draft_chat):
     moodle.file_configs["filetypeslist"] = ".pdf,.txt,.md"
 
     async def ask(prompt):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         prompts.append(prompt)
         return AgentOutput(
             summary=_agent_json(filename="texto.md", content="## Introducción\nUna prueba.")
@@ -1990,6 +2016,8 @@ async def test_template_on_backup_and_detached_preview(draft_chat):
     controller.config_store.save(cfg)
 
     async def fake_agent(prompt, _seconds):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         assert "Plantilla PDF universitaria" in prompt
         return AgentOutput(summary=_agent_json())
 
@@ -2088,6 +2116,8 @@ async def test_individual_backup_uses_chat_profile_only_in_pdf(draft_chat):
     )
 
     async def fake_agent(prompt, _seconds):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
         assert "PersonaPrivada" not in prompt
         assert "00987654" not in prompt
         assert "SeccionEjemplo" not in prompt
@@ -2107,3 +2137,254 @@ async def test_individual_backup_uses_chat_profile_only_in_pdf(draft_chat):
     for field in ("PersonaPrivada", "00987654", "SeccionEjemplo"):
         assert text.count(field) == 1
         assert field not in source
+
+
+@pytest.mark.parametrize(
+    "intro", ["", "Entregar en PDF", "Trabajo en clase", "Ver archivo adjunto"]
+)
+async def test_no_brief_no_charge_and_one_notification(draft_chat, intro):
+    bot, controller, tg, moodle, prompts = draft_chat
+    moodle.extra["intro"] = intro
+    assert "/consigna 9" in await bot.answer("/hacer 9")
+    assert not prompts
+    assert not bot.state.asked
+    controller.config_store.save(AutoSubmitConfig(enabled=True))
+    coord = AutoSubmitCoordinator(
+        config_store=controller.config_store,
+        draft_store=controller.draft_store,
+        journal=controller.journal,
+    )
+
+    async def fail(*args):
+        pytest.fail("unexpected generation")
+
+    async with controller.writer_factory() as client:
+        for _ in range(2):
+            await coord.tick(
+                client=client,
+                snapshot=_snapshot(moodle.due),
+                run_agent=fail,
+                sender=bot.sender,
+                now=moodle.due - timedelta(minutes=35),
+            )
+    assert len(tg.sent_texts) == 1
+    assert "/adjuntar 9" in tg.sent_texts[0]
+    assert "upload" not in moodle.calls
+    assert controller.draft_store.load().drafts["9"].status == "rejected"
+    await bot.answer("/consigna 9 Explica los estados de un proceso.")
+    await bot.answer("/hacer 9")
+    assert "estados de un proceso" in prompts[0]
+    assert controller.draft_store.load().drafts["9"].trigger_reason == "manual"
+
+
+async def test_private_document_flow(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    moodle.extra["intro"] = ""
+    calls = []
+    data = b"class Ejemplo { int valor; }"
+
+    def handle(request):
+        if request.url.path.endswith("/getFile"):
+            calls.append("get")
+            return httpx.Response(
+                200, json={"ok": True, "result": {"file_path": "documents/file_1.java"}}
+            )
+        if request.url.path.endswith("/file_1.java"):
+            return httpx.Response(200, content=data)
+        return tg.handle(request)
+
+    bot.sender._transport = httpx.MockTransport(handle)
+    for sender, caption in [
+        (999, "/adjuntar 9"),
+        (OWNER_CHAT, "/adjuntar 88"),
+        (OWNER_CHAT, "/adjuntar 9"),
+    ]:
+        tg.push_message("", sender=sender)
+        tg.queue[-1]["message"].update(
+            caption=caption,
+            document={"file_id": "item", "file_name": "Ejemplo.java", "file_size": len(data)},
+        )
+    await bot.poll_once(wait=0)
+    assert calls == ["get"]
+    path = controller.draft_store.materials_path(9)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "Ejemplo.java" in await bot.answer("/materiales 9")
+    assert "/consigna" in await bot.answer("/hacer 9")
+    assert not prompts
+    await bot.answer("/consigna 9 Explica las propiedades de la clase.")
+    await bot.answer("/hacer 9")
+    assert "class Ejemplo" in prompts[0]
+    assert "upload" not in moodle.calls
+    await bot.answer("/limpiar_materiales 9")
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"insufficient":true}',
+        "Este borrador es una guía de trabajo.",
+        "El enunciado disponible no adjunta el código fuente.",
+        "@startuml\nA -> B\n@enduml",
+    ],
+)
+async def test_placeholder_is_never_ready(draft_chat, bad):
+    bot, controller, _, moodle, _ = draft_chat
+
+    async def generate(prompt):
+        assert not prompt.startswith("Revisión independiente")
+        return AgentOutput(summary=bad if bad.startswith("{") else _agent_json(content=bad))
+
+    bot.ask = generate
+    assert "No se envió" in await bot.answer("/hacer 9")
+    assert not controller.draft_store.load().drafts
+    assert "upload" not in moodle.calls
+
+
+@pytest.mark.parametrize(
+    "response", ["invalid", '{"complete":true,"grounded":false,"requirements_met":true}']
+)
+async def test_review_blocks_backup_before_moodle_upload(draft_chat, response):
+    bot, controller, tg, moodle, _ = draft_chat
+    await bot.answer("/estilo tecnico")
+    controller.config_store.save(AutoSubmitConfig(enabled=True, upload_moodle_draft=True))
+    coord = AutoSubmitCoordinator(
+        config_store=controller.config_store,
+        draft_store=controller.draft_store,
+        journal=controller.journal,
+    )
+    calls = []
+
+    async def agent(prompt, _seconds):
+        calls.append(prompt)
+        if prompt.startswith("Revisión independiente"):
+            return AgentOutput(summary=response)
+        return AgentOutput(summary=_agent_json())
+
+    async with controller.writer_factory() as client:
+        result = await coord.tick(
+            client=client,
+            snapshot=_snapshot(moodle.due),
+            run_agent=agent,
+            sender=bot.sender,
+            now=moodle.due - timedelta(minutes=40),
+        )
+    assert "Estilo técnico" in calls[0]
+    assert "Desarrollo completo" in calls[1]
+    assert result.rejected
+    assert not tg.sent_docs
+    assert "upload" not in moodle.calls
+    assert "mod_assign_save_submission" not in moodle.calls
+
+
+async def test_cancel_and_reactivate_needs_new_explicit_approval(draft_chat):
+    bot, controller, _, moodle, _ = draft_chat
+    store = controller.draft_store
+    await bot.answer("/hacer 9")
+    rec = store.load().drafts["9"]
+    assert bot.state.asked == 2
+    assert "/reactivar" in await bot.answer(f"/cancelar {rec.code}")
+    await bot.answer(f"/reactivar {rec.code[:4]}")
+    assert store.load().drafts["9"].status == "cancelled"
+    assert "sin envío automático" in await bot.answer(f"/reactivar {rec.code}")
+    new = store.load().drafts["9"]
+    assert new.manual_only
+    assert new.code != rec.code
+    await bot.answer(f"/entregar {rec.code}")
+    assert "upload" not in moodle.calls
+    assert "Entrega confirmada" in await bot.answer(f"/entregar {new.code}")
+
+
+async def test_changed_assignment_blocks_submission(draft_chat):
+    bot, controller, _, moodle, _ = draft_chat
+    await bot.answer("/hacer 9")
+    rec = controller.draft_store.load().drafts["9"]
+    moodle.extra["intro"] = "Otra consigna distinta."
+    await bot.answer(f"/entregar {rec.code}")
+    assert controller.draft_store.load().drafts["9"].status == "rejected"
+    assert "upload" not in moodle.calls
+
+
+async def test_legacy_cancelled_requires_review(draft_chat):
+    bot, controller, _, moodle, _ = draft_chat
+    await bot.answer("/hacer 9")
+    store = controller.draft_store
+    state = store.load()
+    rec = state.drafts["9"]
+    rec.reviewed_source = rec.brief_digest = rec.materials_digest = ""
+    rec.status = "cancelled"
+    store.save(state)
+    assert "Reactivado" in await bot.answer(f"/reactivar {rec.code}")
+    assert bot.state.asked == 3
+    assert "upload" not in moodle.calls
+    assert "Entrega confirmada" in await bot.answer(f"/entregar {store.load().drafts['9'].code}")
+
+
+async def test_reactivated_automatic_draft_never_falls_back(draft_chat):
+    bot, controller, _, moodle, _ = draft_chat
+    controller.config_store.save(AutoSubmitConfig(enabled=True, save_to_obsidian=False))
+    coord = AutoSubmitCoordinator(
+        config_store=controller.config_store,
+        draft_store=controller.draft_store,
+        journal=controller.journal,
+    )
+
+    async def agent(prompt, _timeout):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(summary=_agent_json())
+
+    async with controller.writer_factory() as client:
+        first = await coord.tick(
+            client=client,
+            snapshot=_snapshot(moodle.due),
+            now=moodle.due - timedelta(minutes=40),
+            run_agent=agent,
+        )
+        code = first.drafted[0].code
+        await bot.answer(f"/cancelar {code}")
+        await bot.answer(f"/reactivar {code}")
+        new = controller.draft_store.load().drafts["9"]
+        assert new.manual_only
+        last = await coord.tick(
+            client=client,
+            snapshot=_snapshot(moodle.due),
+            now=moodle.due - timedelta(minutes=5),
+            run_agent=agent,
+        )
+        assert not last.submitted_fallback
+        assert "mod_assign_submit_for_grading" not in moodle.calls
+    assert "Entrega confirmada" in await bot.answer(f"/entregar {new.code}")
+
+
+async def test_missing_instructions_buttons_and_reply(draft_chat):
+    bot, controller, tg, moodle, prompts = draft_chat
+    moodle.extra["intro"] = ""
+    tg.push_message("/hacer 9")
+    await bot.poll_once(wait=0)
+    await bot.processes.wait_idle()
+    button = tg.buttons[-1]["inline_keyboard"][0][0]
+    assert button["callback_data"] == "input:consigna:9"
+    tg.next_id += 1
+    tg.queue.append(
+        {
+            "update_id": tg.next_id,
+            "callback_query": {
+                "id": "cb",
+                "from": {"id": OWNER_CHAT},
+                "message": {"chat": {"type": "private", "id": OWNER_CHAT}},
+                "data": button["callback_data"],
+            },
+        }
+    )
+    await bot.poll_once(wait=0)
+    assert tg.buttons[-1]["force_reply"]
+    tg.push_message("Describe los estados de un proceso")
+    tg.queue[-1]["message"]["reply_to_message"] = {
+        "from": {"is_bot": True},
+        "text": tg.sent_texts[-1],
+    }
+    await bot.poll_once(wait=0)
+    assert "estados de un proceso" in await bot.answer("/materiales 9")
+    assert not prompts
+    assert not controller.draft_store.load().drafts

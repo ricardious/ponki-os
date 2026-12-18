@@ -343,6 +343,28 @@ class TelegramSender:
             payload["text"] = text[:200]
         await self._call("answerCallbackQuery", payload)
 
+    async def download_document(self, file_id: str, limit: int) -> bytes:
+        """Only fetch Telegram-hosted file paths, without forwarding redirects or secrets."""
+        meta = await self._call("getFile", {"file_id": file_id})
+        path = meta.get("file_path") if isinstance(meta, dict) else None
+        if not isinstance(path, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", path):
+            raise TelegramError("Ruta de archivo inválida.")
+        url = f"{API}/file/bot{self._config.token.get_secret_value()}/{path}"
+        data = bytearray()
+        try:
+            async with (
+                httpx.AsyncClient(transport=self._transport, timeout=20) as client,
+                client.stream("GET", url) as response,
+            ):
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > limit:
+                        raise TelegramError("Archivo demasiado grande.")
+                    data.extend(chunk)
+        except httpx.HTTPError:
+            raise TelegramError("No pude descargar el archivo.") from None
+        return bytes(data)
+
     async def send_document(
         self,
         filename: str,

@@ -14,6 +14,7 @@ from ponki_worker.agents.base import (
     is_elf,
     json_events,
     read_auth,
+    workspace_images,
     write_private,
 )
 from ponki_worker.agents.codex import make_usage
@@ -111,14 +112,25 @@ class AntigravityAdapter:
             raise FileNotFoundError("agy")
         model = self.model()
         writable = payload.mode is AgentMode.WORKSPACE_WRITE
+        imgs = workspace_images(workspace)
         allow = ["read_file(/workspace)"]
+        if imgs:
+            allow.append("read_file(/workspace/*)")
+            allow.extend(f"read_file(/workspace/{img.name})" for img in imgs)
         deny = ["command(*)", "read_file(/home/agent)", "write_file(/home/agent)", "mcp(*)"]
         if writable:
             allow.append("write_file(/workspace)")
         else:
             deny.append("write_file(*)")
         settings = {"permissions": {"allow": allow, "deny": deny}}
-        message = {"event": "user", "message": {"content": payload.prompt}}
+        content = payload.prompt
+        if imgs:
+            paths_list = ", ".join(f"/workspace/{img.name}" for img in imgs)
+            content = (
+                "Antes de responder, abre y lee obligatoriamente con la herramienta read_file "
+                f"todas estas imágenes locales: {paths_list}.\n\n{payload.prompt}"
+            )
+        message = {"event": "user", "message": {"content": content}}
         mounts = [
             Mount(binary, "/opt/agy"),
             Mount(state, f"/home/agent/{PROFILE}", writable=True),

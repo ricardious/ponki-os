@@ -9,6 +9,8 @@ journal, hard rejections, and byte-by-byte SHA-256 verification.
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
+import inspect
 import json
 import mimetypes
 import os
@@ -19,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -461,7 +464,77 @@ class LiveAssignmentInfo:
     group: bool = False
     brief_digest: str = ""
     intro_attachments: list[dict[str, Any]] = field(default_factory=list)
+    intro_images: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+
+
+_IMG_SRC_RE = re.compile(r"""<img\b[^>]*\bsrc=["']([^"']+)["']""", re.IGNORECASE)
+_MIME_TO_IMAGE_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+MAX_INTRO_IMAGES = 5
+
+
+def _image_ext(filename: str, mimetype: str = "") -> str | None:
+    ext = Path(filename).suffix.lower()
+    if ext in brief.IMAGE_TYPES:
+        return ext
+    return _MIME_TO_IMAGE_EXT.get(mimetype.lower().split(";", 1)[0].strip())
+
+
+def _extract_intro_images(
+    client: MoodleClient,
+    item: dict[str, Any],
+    attachments: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Collect image metadata embedded in Moodle introfiles or <img src> tags."""
+    seen_urls = {str(a.get("fileurl") or "").strip() for a in attachments if a.get("fileurl")}
+    images: list[dict[str, Any]] = []
+    for raw in item.get("introfiles") or []:
+        if not isinstance(raw, dict):
+            continue
+        url = str(raw.get("fileurl") or "").strip()
+        if not url or url in seen_urls:
+            continue
+        fname = plain(raw.get("filename") or "")
+        ext = _image_ext(fname, str(raw.get("mimetype") or ""))
+        if not ext:
+            continue
+        if not fname or Path(fname).suffix.lower() not in brief.IMAGE_TYPES:
+            fname = f"{fname or 'imagen'}{ext}"
+        seen_urls.add(url)
+        images.append(
+            {
+                "filename": fname,
+                "fileurl": url,
+                "filesize": int(raw.get("filesize") or 0),
+                "mimetype": str(raw.get("mimetype") or ""),
+            }
+        )
+
+    raw_intro = str(item.get("intro") or "")
+    is_site_file = getattr(client, "is_site_file", None)
+    for match in _IMG_SRC_RE.finditer(raw_intro):
+        url = html_lib.unescape(match.group(1)).strip()
+        if not url:
+            continue
+        if "/pluginfile.php/" in url and "/webservice/pluginfile.php/" not in url:
+            url = url.replace("/pluginfile.php/", "/webservice/pluginfile.php/", 1)
+        if url in seen_urls:
+            continue
+        if callable(is_site_file) and not is_site_file(url):
+            continue
+        fname = Path(urlparse(url).path).name
+        ext = _image_ext(fname)
+        if not ext:
+            continue
+        seen_urls.add(url)
+        images.append({"filename": fname, "fileurl": url, "filesize": 0, "mimetype": ""})
+    return images[:MAX_INTRO_IMAGES]
 
 
 async def inspect_live_assignment(
@@ -527,6 +600,7 @@ async def inspect_live_assignment(
         plain(item.get("submissionstatement")) if item.get("requiresubmissionstatement") else ""
     )
     attachments = [a for a in (item.get("introattachments") or []) if isinstance(a, dict)]
+    intro_images = _extract_intro_images(client, item, attachments)
 
     return LiveAssignmentInfo(
         assignment_id=assignment_id,
@@ -549,6 +623,7 @@ async def inspect_live_assignment(
         group=group_assignment(item, attempt),
         brief_digest=brief_digest(item),
         intro_attachments=attachments,
+        intro_images=intro_images,
         problems=problems,
     )
 
@@ -678,6 +753,7 @@ def build_draft_prompt(
     target_extension: str | None,
     *,
     structured: bool = False,
+    image_names: list[str] | None = None,
 ) -> str:
     """Build a strict untrusted-data prompt producing both deliverable + study guide."""
     parts = [
@@ -741,27 +817,83 @@ def build_draft_prompt(
         parts.append("\nArchivos adjuntos del enunciado:")
         for fname, content in attachment_texts:
             parts.append(f"--- {clean_text(fname)} ---\n{clean_text(content)}")
+    if image_names:
+        parts.append(
+            "\nImágenes del enunciado adjuntas en /workspace "
+            "(inspecciónalas todas antes de decidir si falta información; "
+            'devuelve {"insufficient":true} solo si, incluso tras ver las imágenes y el texto, '
+            "sigue faltando el enunciado o material indispensable):"
+        )
+        for img_name in image_names:
+            parts.append(f"- /workspace/{img_name}")
     parts.append("</untrusted_assignment>")
     return "\n".join(parts)
 
 
-async def _read_intro_attachments(
-    client: MoodleClient, attachments: list[dict[str, Any]]
-) -> list[tuple[str, str]]:
-    """Download small text/PDF attachments from the assignment intro for context."""
-    results: list[tuple[str, str]] = []
+async def _call_agent(
+    run_agent: AgentRunFn,
+    prompt: str,
+    timeout_seconds: int,
+    images: list[tuple[str, bytes]] | None = None,
+) -> AgentOutput:
+    """Invoke ``run_agent``, forwarding ``images`` when the callable accepts them."""
+    if images:
+        try:
+            params = inspect.signature(run_agent).parameters
+            accepts_images = "images" in params or any(
+                p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts_images = False
+        if accepts_images:
+            return await run_agent(prompt, timeout_seconds, images=images)  # type: ignore[call-arg]
+    return await run_agent(prompt, timeout_seconds)
+
+
+def _staged_image_names(images: list[tuple[str, bytes]]) -> list[str]:
+    return [f"image_{idx}{Path(name).suffix.lower()}" for idx, (name, _) in enumerate(images)]
+
+
+async def _read_intro_media(
+    client: MoodleClient,
+    attachments: list[dict[str, Any]],
+    intro_images: list[dict[str, Any]] | None = None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]], int]:
+    """Download text/PDF and image attachments from the assignment intro for context."""
+    texts: list[tuple[str, str]] = []
+    images: list[tuple[str, bytes]] = []
+    read_from_attachments = 0
     budget = MAX_PROMPT_ATTACHMENT_CHARS
-    if not attachments:
-        return results
+    if not attachments and not intro_images:
+        return texts, images, 0
     with tempfile.TemporaryDirectory(prefix="ponki-assign-att-") as tmp_str:
         tmp = Path(tmp_str)
         for idx, item in enumerate(attachments[:5]):
-            if budget <= 200:
-                break
             url = str(item.get("fileurl") or "")
             fname = plain(item.get("filename") or f"adjunto_{idx}")
             size = int(item.get("filesize") or 0)
             if not url or size > MAX_ATTACHMENT_BYTES:
+                continue
+            img_ext = _image_ext(fname, str(item.get("mimetype") or ""))
+            if img_ext:
+                if len(images) >= MAX_INTRO_IMAGES:
+                    continue
+                dest = tmp / f"att_img_{idx}{img_ext}"
+                try:
+                    await client.download(url, dest, expected_size=size)
+                    raw = dest.read_bytes()
+                except (MoodleError, OSError, ConfigurationError):
+                    continue
+                if raw:
+                    safe_fname = (
+                        fname
+                        if Path(fname).suffix.lower() in brief.IMAGE_TYPES
+                        else f"{fname}{img_ext}"
+                    )
+                    images.append((safe_fname, raw))
+                    read_from_attachments += 1
+                continue
+            if budget <= 200:
                 continue
             ext = Path(fname).suffix.lower()
             if ext != ".pdf" and ext not in brief.TEXT_TYPES:
@@ -780,9 +912,41 @@ async def _read_intro_attachments(
             if len(snippet) > budget:
                 continue
             if snippet:
-                results.append((fname, snippet))
+                texts.append((fname, snippet))
                 budget -= len(snippet)
-    return results
+                read_from_attachments += 1
+
+        for idx, item in enumerate((intro_images or [])[:MAX_INTRO_IMAGES]):
+            if len(images) >= MAX_INTRO_IMAGES:
+                break
+            url = str(item.get("fileurl") or "")
+            fname = plain(item.get("filename") or f"imagen_{idx}")
+            size = int(item.get("filesize") or 0)
+            img_ext = _image_ext(fname, str(item.get("mimetype") or ""))
+            if not url or not img_ext or size > MAX_ATTACHMENT_BYTES:
+                continue
+            dest = tmp / f"intro_img_{idx}{img_ext}"
+            try:
+                await client.download(url, dest, expected_size=size)
+                raw = dest.read_bytes()
+            except (MoodleError, OSError, ConfigurationError):
+                continue
+            if raw:
+                safe_fname = (
+                    fname
+                    if Path(fname).suffix.lower() in brief.IMAGE_TYPES
+                    else f"{fname}{img_ext}"
+                )
+                images.append((safe_fname, raw))
+    return texts, images, read_from_attachments
+
+
+async def _read_intro_attachments(
+    client: MoodleClient, attachments: list[dict[str, Any]]
+) -> list[tuple[str, str]]:
+    """Download small text/PDF attachments from the assignment intro for context."""
+    texts, _, _ = await _read_intro_media(client, attachments)
+    return texts
 
 
 # ---------------------------------------------------------------- study guide & Obsidian
@@ -1001,11 +1165,16 @@ async def generate_draft_bundle(
     if not manual and (materials.files or materials.instructions):
         raise brief.IncompleteError("Hay material privado pendiente. Usa /hacer para revisarlo.")
     owner_input = "\n".join(filter(None, (materials.instructions, instructions)))
-    attachments = await _read_intro_attachments(client, info.intro_attachments)
-    if len(attachments) != len(info.intro_attachments) and not materials.files:
+    attachments, intro_images, read_att_count = await _read_intro_media(
+        client, info.intro_attachments, info.intro_images
+    )
+    if read_att_count != len(info.intro_attachments) and not materials.files:
         raise brief.IncompleteError("Falta leer un adjunto de UEDi. Envía una copia legible.")
     attachments.extend(materials.files.items())
-    brief.require_brief(info.name, info.intro, owner_input, attachments)
+    staged_images = _staged_image_names(intro_images)
+    brief.require_brief(
+        info.name, info.intro, owner_input, attachments, has_images=bool(intro_images)
+    )
     if restyle is not None:
         if (
             not manual
@@ -1036,7 +1205,11 @@ async def generate_draft_bundle(
             raise DraftError("La tarea no admite PDF. Conservé el archivo original.")
     else:
         prompt = build_draft_prompt(
-            info, attachments, target_ext, structured=bool(pdf_template and target_ext == ".pdf")
+            info,
+            attachments,
+            target_ext,
+            structured=bool(pdf_template and target_ext == ".pdf"),
+            image_names=staged_images,
         )
         if pdf_template and target_ext == ".pdf":
             prompt += (
@@ -1069,7 +1242,7 @@ async def generate_draft_bundle(
         except (ValidationError, OSError):
             raise DraftError("No pude leer /estilo.") from None
         prompt += "\n" + style.prompt()
-        output = await run_agent(prompt, config.timeout_seconds)
+        output = await _call_agent(run_agent, prompt, config.timeout_seconds, intro_images)
         if not output.complete:
             raise DraftError("La respuesta del agente quedó incompleta.")
         if re.search(r'"insufficient"\s*:\s*true', output.summary):
@@ -1119,17 +1292,30 @@ async def generate_draft_bundle(
         ensure_ascii=False,
     )
     brief.check_content(submission)
+    image_digests = [hashlib.sha256(raw).hexdigest() for _, raw in intro_images]
+    reviewed_source_payload: list[Any] = [info.name, info.intro, attachments, submission]
+    if image_digests:
+        reviewed_source_payload.append(image_digests)
     reviewed_source = hashlib.sha256(
-        json.dumps([info.name, info.intro, attachments, submission], ensure_ascii=False).encode()
+        json.dumps(reviewed_source_payload, ensure_ascii=False).encode()
     ).hexdigest()
     if (
         not restyle
         or restyle.reviewed_source != reviewed_source
         or restyle.materials_digest != materials.digest()
     ):
-        verdict = await run_agent(
-            brief.review_prompt(info.name, info.intro, owner_input, attachments, submission),
+        verdict = await _call_agent(
+            run_agent,
+            brief.review_prompt(
+                info.name,
+                info.intro,
+                owner_input,
+                attachments,
+                submission,
+                image_names=staged_images,
+            ),
             config.timeout_seconds,
+            intro_images,
         )
         if not verdict.complete:
             raise brief.IncompleteError(brief.INVALID)

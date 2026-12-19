@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import logging
 import shutil
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -173,3 +174,58 @@ class PersistentBrowserService:
             except Exception as exc:
                 logger.debug("Ignored playwright stop error: %s", exc)
             self._pw = None
+
+
+async def open_manual_login_browser(
+    target: MoodleLabTarget,
+    *,
+    login_url: str,
+    wait_for_user: Callable[[], Awaitable[None]],
+    config_dir: Path | None = None,
+) -> dict[str, str]:
+    """Open a visible persistent Chromium window for manual SSO/2FA login and capture cookies."""
+    if not playwright_installed():
+        raise MoodleSessionError(
+            "E_NO_TAB",
+            "Playwright no está instalado. Ejecuta: "
+            "uv sync --all-packages --extra browser && uv run playwright install chromium",
+        )
+    from playwright.async_api import async_playwright
+
+    profile = await asyncio.to_thread(_prepare_profile_dir, target, config_dir)
+    launch_kwargs: dict[str, Any] = {
+        "headless": False,
+        "ignore_https_errors": False,
+    }
+    chrome = system_browser_binary()
+    if chrome and "chrome" in chrome:
+        launch_kwargs["executable_path"] = chrome
+
+    pw = await async_playwright().start()
+    context: Any = None
+    cookies: dict[str, str] = {}
+    try:
+        context = await pw.chromium.launch_persistent_context(str(profile), **launch_kwargs)
+        page = context.pages[0] if context.pages else await context.new_page()
+        await page.goto(login_url)
+        await wait_for_user()
+        try:
+            raw_cookies = await context.cookies([target.base_url])
+            cookies = {
+                str(c["name"]): str(c["value"])
+                for c in raw_cookies
+                if c.get("name") and c.get("value") is not None
+            }
+        except Exception as exc:
+            logger.debug("Could not read browser cookies before close: %s", exc)
+    finally:
+        if context is not None:
+            try:
+                await context.close()
+            except Exception as exc:
+                logger.debug("Ignored manual login context close error: %s", exc)
+        try:
+            await pw.stop()
+        except Exception as exc:
+            logger.debug("Ignored manual login playwright stop error: %s", exc)
+    return cookies

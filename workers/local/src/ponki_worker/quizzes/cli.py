@@ -37,7 +37,10 @@ from ponki_contracts.quizzes import (
 )
 from ponki_worker.agents import agent_problems
 from ponki_worker.errors import ConfigurationError, PonkiError
-from ponki_worker.integrations.moodle.browser import PersistentBrowserService
+from ponki_worker.integrations.moodle.browser import (
+    PersistentBrowserService,
+    open_manual_login_browser,
+)
 from ponki_worker.integrations.moodle.connections import MoodleConnectionManager
 from ponki_worker.integrations.moodle.errors import MoodleTargetError
 from ponki_worker.integrations.moodle.session import (
@@ -356,9 +359,24 @@ def targets_verify(
 def targets_login(
     ctx: typer.Context,
     slug: Annotated[str, typer.Argument(help="Connection slug to authenticate manually.")],
+    open_browser: Annotated[
+        bool,
+        typer.Option(
+            "--open-browser/--no-browser",
+            help="Open a visible Chromium window with the persistent profile.",
+        ),
+    ] = True,
+    sync_api: Annotated[
+        bool,
+        typer.Option(
+            "--sync-api/--local-only",
+            help="Sync connected status to PonkiOS API after browser login.",
+        ),
+    ] = False,
 ) -> None:
     """Guide authorized manual authentication (SSO/2FA mobile token or persistent browser)."""
-    paths = _root_state(ctx).agent_paths()
+    state = _root_state(ctx)
+    paths = state.agent_paths()
     mgr = MoodleConnectionManager(paths.config_dir)
     target = mgr.store.get(slug)
     if target is not None and target.academic_user_id is not None:
@@ -373,11 +391,60 @@ def targets_login(
         console.print(f"[green]✓[/] Saved Moodle api_token for [bold]{slug}[/] (0600).")
         return
     pdir, login_page = _run_coro(mgr.begin_manual_browser_auth(slug))
+    if not open_browser:
+        console.print(
+            f"Persistent browser profile prepared at [bold]{pdir}[/] (mode 0700).\n"
+            f"Complete SSO / 2FA login at {login_page}, then run "
+            f"`ponki quiz targets verify {slug}`."
+        )
+        return
+
     console.print(
-        f"Persistent browser profile prepared at [bold]{pdir}[/] (mode 0700).\n"
-        f"Complete SSO / 2FA login at {login_page}, then run "
-        f"`ponki quiz targets verify {slug}`."
+        f"Opening persistent browser for [bold]{slug}[/] (profile: {pdir})...\n"
+        f"Complete SSO / 2FA login at {login_page}."
     )
+
+    async def _wait_for_enter() -> None:
+        await asyncio.to_thread(
+            typer.prompt,
+            "Pulsa Enter aquí cuando hayas iniciado sesión en el campus",
+            default="",
+            show_default=False,
+        )
+
+    cookies = _run_coro(
+        open_manual_login_browser(
+            target,
+            login_url=login_page,
+            wait_for_user=_wait_for_enter,
+            config_dir=paths.config_dir,
+        )
+    )
+    updated = _run_coro(mgr.complete_manual_browser_auth(slug, cookies=cookies))
+    if cookies:
+        console.print(
+            f"[green]✓[/] Saved persistent browser session for [bold]{slug}[/] "
+            f"({len(cookies)} cookies, mode 0600)."
+        )
+    else:
+        console.print(
+            f"[green]✓[/] Saved persistent browser profile for [bold]{slug}[/] (mode 0700)."
+        )
+    if sync_api:
+        admin = _admin_token()
+
+        async def go() -> Any:
+            async with state.client(admin) as client:
+                return await client.update_quiz_target_status(
+                    slug,
+                    QuizTargetStatusUpdateRequest(
+                        connection_status=updated.connection_status,
+                        status_detail=updated.status_detail,
+                    ),
+                )
+
+        _run_coro(go())
+        console.print("[green]✓[/] Synced connection status to API.")
 
 
 @defaults_app.command("show")

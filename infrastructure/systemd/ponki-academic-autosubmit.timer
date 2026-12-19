@@ -1,4 +1,5 @@
 [Unit]
+Wants=ponki-academic-quizzes.timer
 Description=PonkiOS academic auto-submit check every 5 minutes (ADR-0028)
 
 [Timer]

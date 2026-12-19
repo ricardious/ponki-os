@@ -303,4 +303,10 @@ class LocalQuizDefaultsStore:
             raise ConfigurationError(f"cannot read {self.path}: {type(exc).__name__}") from None
 
     def save(self, defaults: QuizUserDefaults) -> None:
-        write_private(self.path, defaults.model_dump_json(indent=2))
+        # An implicit API default must not become an explicit local timer cap.
+        exclude = (
+            {}
+            if "exam_timeout_ms" in defaults.execution.model_fields_set
+            else {"execution": {"exam_timeout_ms"}}
+        )
+        write_private(self.path, defaults.model_dump_json(indent=2, exclude=exclude))

@@ -4,6 +4,6 @@ Description=PonkiOS academic auto-draft and T-10min fallback submission (ADR-002
 [Service]
 Type=oneshot
 WorkingDirectory=@REPO@
-ExecStart=@REPO@/.venv/bin/ponki academic autosubmit run --refresh --notify
+ExecStart=@REPO@/.venv/bin/ponki academic autosubmit run --assignments-only --refresh --notify
 TimeoutStartSec=15min
 UMask=0077

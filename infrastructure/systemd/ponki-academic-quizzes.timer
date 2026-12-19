@@ -1,0 +1,10 @@
+[Unit]
+Description=PonkiOS independent quiz checks while academic fallback is active
+PartOf=ponki-academic-autosubmit.timer
+After=ponki-academic-autosubmit.timer
+Requisite=ponki-academic-autosubmit.timer
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=2s
+Persistent=true

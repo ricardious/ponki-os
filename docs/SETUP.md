@@ -193,7 +193,7 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión g
 | `ponki-dashboard-bridge` | Puente local en `127.0.0.1:8766` para cursos, tareas, notas y `p:practica` en `https://ponki-dashboard.pages.dev` |
 | `ponki-academic-sync.timer` | Sincroniza UEDi cada 6 h y avisa cambios |
 | `ponki-academic-alerts.timer` | Recordatorios 24 h/3 h, resumen diario, plan semanal y aviso nocturno de prácticas (20:00), cada 30 min |
-| `ponki-academic-autosubmit.timer` *(opcional)* | Borrador automático, guía de estudio y respaldo de tareas/cuestionarios a `T - 10 min` cada 5 min (ADR-0028; inactivo mientras `enabled: false`) |
+| `ponki-academic-autosubmit.timer` *(opcional)* | Borradores y respaldo de tareas cada 5 min. Activa también el temporizador de cuestionarios (ADR-0028; inactivo mientras `enabled: false`) |
 
 Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
 
@@ -489,6 +489,21 @@ Las correcciones conservan la plantilla del borrador salvo que elijas otra. Los 
 **Entrega manual.** No hace falta habilitar `autosubmit`. Un borrador creado por chat queda fuera del respaldo automático, incluso si tienes el temporizador activo. Si la tarea ya tiene un borrador automático pendiente, el bot lo muestra y conserva su programación. Para sustituirlo, revisa y cancela primero ese respaldo con `/cancelar CÓDIGO`.
 
 Revisa los archivos y usa `/entregar CÓDIGO` solo cuando quieras enviarlos a UEDi. Cada corrección válida reemplaza el código de la versión anterior. Si Moodle exige una declaración, lee el texto y escribe `/entregar CÓDIGO acepto` únicamente si la aceptas. La guía de estudio nunca se entrega.
+
+### Consultar e iniciar exámenes en Telegram
+
+Abre **Exámenes** en `/menu` o envía `/examenes`. El bot consulta los cuestionarios sin cerrar de los cursos activos. Toca **Ver** o escribe `/iniciarquiz ID` con el número del módulo mostrado. Puedes consultar los requisitos aunque el respaldo esté desactivado.
+
+- **Abrir en UEDi** lleva a la página del cuestionario.
+- **Recordarme** o `/recordarquiz ID` guarda un aviso local para cinco minutos antes del inicio recomendado, como pronto al abrir. El aviso requiere que la PC y el bot estén activos. Si cambió el horario, vuelve a programarlo.
+- **Confirmar inicio ahora** autoriza al agente a abrir un intento y enviar respuestas. Consume cuota. La confirmación dura dos minutos, se usa una sola vez y se invalida si cambia el horario. El bot vuelve a comprobar el estado en Moodle. No interviene si ya hay un intento.
+- Para un respaldo programado, `/correrquiz CÓDIGO` sigue siendo una orden directa de ejecución. `/cancelarquiz CÓDIGO` retira el respaldo. Puedes consultar los códigos con `/quizzespendientes`.
+
+El inicio recomendado reserva la duración publicada por Moodle más cinco minutos, con un mínimo de diez minutos por defecto (`--quiz-fallback`). Si faltan 65 minutos para el cierre de un examen de una hora, ya corresponde iniciar. Nunca se inicia antes de la apertura. Si no hay límite de duración se usa el margen mínimo. Sin hora de cierre, el menú permite consultar UEDi pero bloquea la ejecución.
+
+El respaldo requiere autorización previa en la PC con `--auto-quiz`. El temporizador `ponki-academic-quizzes.timer` comprueba cada minuto, por separado de las tareas. La primera detección avisa y no abre intentos. Si ya se alcanzó la hora recomendada, el respaldo espera a la siguiente comprobación. La PC apagada, otros cuestionarios en curso o una apertura tardía pueden reducir el tiempo disponible.
+
+Se reservan 15 segundos antes del cierre. Se respeta el límite de Moodle y cualquier tope de ejecución local guardado. Para exámenes con duración y sin tope local se permiten hasta cuatro horas. Si un perfil anterior guardó 600 000 ms, seguirá limitando a diez minutos. Comprueba el tope en la ficha del examen y cámbialo si corresponde, por ejemplo con `.venv/bin/ponki quiz defaults set --exam-timeout-ms 5400000` para 90 minutos.
 
 ## 9. Borrador automático y respaldo de entregas (opcional, ADR-0028)
 

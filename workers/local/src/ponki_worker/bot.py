@@ -47,6 +47,7 @@ from ponki_worker.handlers import HandlerFailedError
 from ponki_worker.isolation import check_isolation
 from ponki_worker.notes import NotesStore, format_weekly_plan
 from ponki_worker.quizzes.autoquiz import AutoQuizTelegramController
+from ponki_worker.quizzes.exam_menu import ExamMenu
 from ponki_worker.quizzes.practice import QuizPracticeTelegramController
 from ponki_worker.quizzes.telegram_control import QuizTelegramController, TelegramReply
 from ponki_worker.telegram import Fmt, TelegramError, TelegramSender, format_ai_reply
@@ -109,6 +110,7 @@ def format_help(*, html: bool = False) -> str:
             "• /borradores — borradores listos y recientes\n"
             f"• {fmt.code('/entregar CÓDIGO')} · {fmt.code('/cancelar CÓDIGO')} · "
             f"{fmt.code('/repasar CÓDIGO')}\n"
+            "• /examenes · /iniciarquiz ID · /recordarquiz ID\n"
             "• /quizzespendientes — cuestionarios con respaldo programado\n"
             f"• {fmt.code('/cancelarquiz CÓDIGO')} · {fmt.code('/correrquiz CÓDIGO')}",
             f"{fmt.b('Prácticas nocturnas')}\n"
@@ -375,6 +377,7 @@ class Bot:
         self.quizzes = quizzes
         self.autosubmit = autosubmit
         self.autoquiz = autoquiz
+        self.exams = ExamMenu(autoquiz, snapshots) if autoquiz else None
         self.practice = practice
         self.classes = ClassChat(ClassStore(store.data_dir))
         self.state = store.load()
@@ -405,7 +408,28 @@ class Bot:
                 cb_id = str(cb.get("id") or "")
                 cb_data = str(cb.get("data") or "")
                 try:
-                    if cb_data == "input:skip":
+                    if self.exams and cb_data.startswith("exam:"):
+                        if cb_id:
+                            with suppress(TelegramError):
+                                await self.sender.answer_callback_query(
+                                    cb_id, text="Consultando UEDi"
+                                )
+                            cb_id = ""
+                        if " confirmar " in cb_data:
+                            await self.sender.send(
+                                "Comprobando el intento en UEDi antes de iniciar."
+                            )
+                        toast = "Exámenes"
+                        if (
+                            re.fullmatch(r"exam:cancelarquiz [a-f0-9]{8}", cb_data)
+                            and self.autoquiz
+                        ):
+                            reply = TelegramReply(
+                                await self.autoquiz.handle_command("/" + cb_data[5:], html=True)
+                            )
+                        else:
+                            reply = await self.exams.screen(cb_data[5:])
+                    elif cb_data == "input:skip":
                         toast, reply = "Sin envío", None
                     elif match := re.fullmatch(
                         r"input:(consigna|adjuntar):([1-9][0-9]{0,17})", cb_data
@@ -700,6 +724,8 @@ class Bot:
             if arg and not re.fullmatch(r"[0-9]{1,18}", arg):
                 return course_menu.home()
             return self._courses(command, arg, True, page=int(arg or 0))
+        if data == "examenes" and self.exams:
+            return await self.exams.screen(data)
         if data in course_menu.SHORTCUTS:
             return TelegramReply(
                 await self.answer("/" + data, html=True),
@@ -723,6 +749,12 @@ class Bot:
         if not parts or not parts[0].startswith("/"):
             return None
         command = parts[0][1:].split("@")[0].lower()
+        if command in ("examenes", "iniciarquiz", "recordarquiz"):
+            if not self.exams:
+                return TelegramReply("No está configurada la sesión de UEDi en la PC.")
+            if html and " confirmar " in text:
+                await self.sender.send("Comprobando el intento en UEDi antes de iniciar.")
+            return await self.exams.screen(text, html=html)
         if command in ("menu", "menú", "start"):
             return (
                 course_menu.home(format_help(html=html))
@@ -984,6 +1016,8 @@ class Bot:
 
     async def announce(self) -> None:
         """Tell the owner about jobs the worker left waiting, auto-drafts and quiz events."""
+        if self.exams:
+            await self.exams.announce(self.sender)
         if self.autosubmit is not None:
             await self.autosubmit.flush_notifications(self.sender)
         if self.quizzes is not None:

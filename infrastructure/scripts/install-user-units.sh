@@ -19,4 +19,8 @@ for unit in "$repo"/infrastructure/systemd/ponki-*; do
   echo "installed $(basename "$unit")"
 done
 systemctl --user daemon-reload
+# Pull in the companion timer on upgrades as well as on subsequent starts.
+if systemctl --user is-active --quiet ponki-academic-autosubmit.timer; then
+  systemctl --user start ponki-academic-quizzes.timer
+fi
 echo "Units point to $repo. Enable them as described in docs/SETUP.md."

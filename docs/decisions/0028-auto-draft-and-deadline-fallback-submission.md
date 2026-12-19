@@ -12,7 +12,7 @@ El propietario trabaja durante el día y en ocasiones se asignan tareas o cuesti
 
 1. detectar tareas y cuestionarios próximos a vencer o de ventana corta;
 2. en **tareas (`mod_assign`)**: generar un borrador localmente junto con una guía de aprendizaje y enviarlo por Telegram; si el propietario no responde y faltan **10 minutos** para el cierre, entregar el borrador automáticamente como respaldo (sin subir la guía de estudio a Moodle); y
-3. en **cuestionarios (`mod_quiz`)**: avisar primero por Telegram sin abrir el intento todavía (permitiendo `/cancelarquiz` o `/correrquiz`); si llega el margen de respaldo (`T - 10 min`) sin intento del propietario ni cancelación, ejecutar el cuestionario una sola vez con el motor local de [ADR-0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) y generar automáticamente una **plantilla de práctica nocturna con respuestas ocultas** (`p:practica` en web + `/practicar` en Telegram + recordatorio nocturno a las 20:00) para que el propietario conteste las mismas preguntas por sí mismo al volver del trabajo.
+3. en **cuestionarios (`mod_quiz`)**: avisar primero por Telegram sin abrir el intento todavía (permitiendo `/cancelarquiz` o `/correrquiz`); si llega la hora de respaldo calculada por duración sin intento del propietario ni cancelación, ejecutar el cuestionario una sola vez con el motor local de [ADR-0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) y generar automáticamente una **plantilla de práctica nocturna con respuestas ocultas** (`p:practica` en web + `/practicar` en Telegram + recordatorio nocturno a las 20:00) para que el propietario conteste las mismas preguntas por sí mismo al volver del trabajo.
 
 ## Decisión
 
@@ -25,7 +25,7 @@ La funcionalidad se habilita únicamente mediante configuración local explícit
 - umbral de ventana corta (por defecto: plazo `≤ 120 min` tras `10 min` sin actividad) y margen general (por defecto: `≤ 60 min` antes del cierre);
 - umbral de entrega automática de respaldo (por defecto: `T - 10 min` antes de `duedate`);
 - aceptación automática de la declaración de autoría de Moodle (`requiresubmissionstatement`) incluida al habilitar la entrega de respaldo (`accept_submission_statement: true` por defecto cuando el propietario activa la preautorización, desactivable si desea bloquearlas);
-- respaldo automático de cuestionarios (`auto_quiz_enabled: false` por defecto hasta habilitarlo explícitamente), objetivo Moodle configurado en `ponki quiz connections` (`quiz_target`), modo/proveedor/modelo y margen de disparo (`quiz_fallback_minutes`, por defecto `10 min` antes de `timeclose`);
+- respaldo automático de cuestionarios (`auto_quiz_enabled: false` por defecto hasta habilitarlo explícitamente), objetivo Moodle configurado en `ponki quiz connections` (`quiz_target`), modo/proveedor/modelo y margen de disparo (`quiz_fallback_minutes`, mínimo de `10 min` por defecto);
 - horario opcional de sondeo frecuente.
 
 ### 2. Reglas de disparo del borrador automático
@@ -69,15 +69,17 @@ Si llega `duedate - 10 min` y el propietario no ha enviado `/entregar` ni `/canc
 
 A diferencia de las tareas, Moodle no permite consultar las preguntas de un cuestionario sin iniciar el intento y arrancar el temporizador. Por ello el flujo para cuestionarios es **aviso previo + respaldo en `T - 10 min` + práctica obligatoria en la noche**:
 
-1. **Detección en vivo (cada 5 min):** consulta `mod_quiz_get_quizzes_by_courses` para los cursos permitidos y comprueba `mod_quiz_get_user_attempts` en vivo antes de programar nada.
+**Actualización v1.7.0 autorizada por el propietario.** El inicio se calcula restando al cierre el mayor valor entre el margen mínimo configurado y la duración más cinco minutos. Se respeta la apertura. Se amplía la detección para avisar hasta cinco minutos antes del inicio calculado en exámenes largos. El temporizador de cuestionarios es independiente del proceso que genera borradores y depende del temporizador de respaldo. El bot ofrece `/examenes` e inicio manual con confirmación temporal incluso antes de programar el respaldo. Un bloqueo local evita ejecuciones concurrentes desde estos controles.
+
+1. **Detección en vivo (cada minuto):** consulta `mod_quiz_get_quizzes_by_courses` para los cursos permitidos y comprueba `mod_quiz_get_user_attempts` en vivo antes de programar nada.
 2. **Disparo (mismas reglas A y B):**
    - **Margen:** `0 < (timeclose - ahora) ≤ margin_minutes` (60 min por defecto) sin intentos previos del propietario.
    - **Ventana corta:** cuestionario recién detectado con `(timeclose - first_seen) ≤ short_window_minutes` (120 min) tras `short_window_grace_minutes` (10 min) sin actividad del propietario.
-3. **Aviso previo sin abrir el intento:** registra un código de 8 caracteres y avisa por Telegram con curso, título, cierre, límite de tiempo y hora de respaldo (`T - quiz_fallback_minutes`), ofreciendo:
+3. **Aviso previo sin abrir el intento:** registra un código de 8 caracteres y avisa por Telegram con curso, título, cierre, límite de tiempo y hora de respaldo calculada, ofreciendo:
    - `/cancelarquiz <CÓDIGO>`: cancela el respaldo automático;
    - `/correrquiz <CÓDIGO>`: ejecuta el cuestionario de inmediato;
    - `/quizzespendientes`: lista cuestionarios programados y recientes.
-4. **Respaldo en `T - 10 min`:** vuelve a consultar `mod_quiz_get_user_attempts` en vivo; si el propietario ya inició o completó un intento, **aborta** (`aborted_owner_activity`). Si sigue sin intento y no fue cancelado, ejecuta exactamente una vez el motor local `QuizRunner` (usando el objetivo configurado en `ponki quiz connections`, modo/proveedor/modelo del perfil de cuestionarios y presupuesto acotado por `min(remaining, timelimit)`), notifica el resultado por Telegram y deja las preguntas e imágenes guardadas en `quizzes.db`.
+4. **Respaldo según duración:** vuelve a consultar `mod_quiz_get_user_attempts` en vivo; si el propietario ya inició o completó un intento, **aborta** (`aborted_owner_activity`). Si sigue sin intento y no fue cancelado, registra el inicio antes de ejecutar el motor local `QuizRunner` (usando el objetivo configurado en `ponki quiz connections`, modo/proveedor/modelo del perfil de cuestionarios y presupuesto acotado por `min(remaining, timelimit)`), notifica el resultado por Telegram y deja las preguntas e imágenes guardadas en `quizzes.db`.
 5. **Rechazos duros para cuestionarios:** cuestionarios cerrados o no abiertos aún, cuestionarios con contraseña no guardada localmente, Safe Exam Browser (`browsersecurity` restringido), CAPTCHA o 2FA (nunca se eluden controles de acceso ni anti-bot), o ausencia de objetivo configurado en `ponki quiz connections`.
 6. **Práctica nocturna automática:** todo cuestionario ejecutado aparece automáticamente con respuestas ocultas en la ventana web `p:practica` (puente local `127.0.0.1`), en Telegram (`/practicar`) y en el recordatorio nocturno de `ponki academic alerts` (20:00 hora local, insistiendo cada noche hasta completarlo y guardar el repaso en Obsidian, sin bloquear otras funciones).
 

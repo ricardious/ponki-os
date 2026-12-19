@@ -274,3 +274,98 @@ def test_update_preserves_only_project_playwright(tmp_path: Path) -> None:
     assert update(environment="custom env") == [sync, doctor]
     local.parent.parent.rename(tmp_path / "custom env")
     assert update(environment="custom env") == browser
+
+
+def _agent_tools(home: Path) -> None:
+    for name in ("codex", "agy", "opencode", "systemctl"):
+        tool = home / name
+        tool.write_text("""#!/bin/bash
+name=${0##*/}
+case "$1" in
+ --version) if [[ -f "$HOME/$name.done" ]]; then echo v2.0.0; else echo v1.0.0; fi;;
+ --help) echo "  update   Update"; echo "  upgrade, update    Upgrade";;
+ --user)
+   if [[ "$2" == list-units ]]; then
+     if [[ "$*" == *ponki-academic-sync.service* ]]; then
+       if [[ -e "$HOME/busy" ]]; then echo ponki-academic-sync.service; fi
+     else
+       echo ponki-worker.service
+       echo ponki-academic-quizzes.timer
+     fi
+   else
+     echo "$*" >> "$HOME/services"
+   fi;;
+ *) echo "$name $*" >> "$HOME/calls"
+    [[ ! -e "$HOME/$name.fail" ]] || exit 1
+    touch "$HOME/$name.done";;
+esac
+""")
+        tool.chmod(0o700)
+
+
+def _update_agents(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        [str(INSTALL_SCRIPT), "--update-agents", *args],
+        env={"HOME": str(home), "PATH": f"{home}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_agent_update_versions_and_partial_failure(tmp_path: Path) -> None:
+    _agent_tools(tmp_path)
+    (tmp_path / "codex.fail").touch()
+    result = _update_agents(tmp_path)
+    assert result.returncode == 1
+    assert "1.0.0 → 2.0.0" in result.stdout
+    assert "Error al actualizar codex" in result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "agy update",
+        "codex update",
+        "opencode upgrade",
+    ]
+    assert (tmp_path / "services").read_text().splitlines() == [
+        "--user stop ponki-academic-quizzes.timer ponki-worker.service",
+        "--user start ponki-academic-quizzes.timer ponki-worker.service",
+    ]
+
+
+def test_agent_update_scope_and_busy_checks(tmp_path: Path) -> None:
+    import fcntl
+
+    _agent_tools(tmp_path)
+    assert _update_agents(tmp_path, "--update").returncode != 0
+    assert _update_agents(tmp_path, "unknown").returncode != 0
+    (tmp_path / "busy").touch()
+    assert _update_agents(tmp_path, "agy").returncode != 0
+    (tmp_path / "busy").unlink()
+    profile = tmp_path / ".config/ponki/agents/antigravity/.gemini/antigravity-cli"
+    profile.mkdir(parents=True)
+    with (profile / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert _update_agents(tmp_path, "agy").returncode != 0
+    assert not (tmp_path / "calls").exists()
+    assert not (tmp_path / "services").exists()
+    result = _update_agents(tmp_path, "antigravity")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text() == "agy update\n"
+
+
+def test_agent_update_uses_matching_global_npm_only(tmp_path: Path) -> None:
+    _agent_tools(tmp_path)
+    entry = tmp_path / "node_modules/@openai/codex/bin/codex.js"
+    entry.parent.mkdir(parents=True)
+    (tmp_path / "codex").rename(entry)
+    (tmp_path / "codex").symlink_to(entry)
+    npm = tmp_path / "npm"
+    npm.write_text("""#!/bin/bash
+if [[ "$1" == root ]]; then
+    echo "$HOME/node_modules"
+else
+    echo "$*" >> "$HOME/calls"
+fi
+""")
+    npm.chmod(0o700)
+    result = _update_agents(tmp_path, "codex")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text() == "install -g @openai/codex@latest\n"

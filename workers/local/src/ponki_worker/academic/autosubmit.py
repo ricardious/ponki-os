@@ -767,6 +767,18 @@ def build_draft_prompt(
         "- Responde EXCLUSIVAMENTE con un único objeto JSON válido, sin texto fuera del JSON.",
         "- Escribe en español claro y académico (o en el idioma que pida el enunciado).",
         '- Si faltan instrucciones o datos esenciales, devuelve solo {"insufficient":true}.',
+        *(
+            [
+                "- Hay imágenes del enunciado en /workspace: "
+                + ", ".join(f"/workspace/{n}" for n in image_names)
+                + ". Si no las recibiste adjuntas directamente, ábrelas primero con tu "
+                "herramienta de lectura de archivos (read_file) y léelas antes de responder. "
+                'Devuelve {"insufficient":true} solo si, incluso tras inspeccionar todas '
+                "las imágenes y el texto, sigue faltando el enunciado o material indispensable."
+            ]
+            if image_names
+            else []
+        ),
         "- Resuelve directamente lo pedido. No sustituyas el caso por una guía o ejemplo.",
         "- Omite apartados de relleno, advertencias al alumno y listas de revisión en la entrega.",
         "- Ajusta la extensión a la tarea. Si basta un cálculo o una respuesta breve, termina ahí.",
@@ -818,12 +830,7 @@ def build_draft_prompt(
         for fname, content in attachment_texts:
             parts.append(f"--- {clean_text(fname)} ---\n{clean_text(content)}")
     if image_names:
-        parts.append(
-            "\nImágenes del enunciado adjuntas en /workspace "
-            "(inspecciónalas todas antes de decidir si falta información; "
-            'devuelve {"insufficient":true} solo si, incluso tras ver las imágenes y el texto, '
-            "sigue faltando el enunciado o material indispensable):"
-        )
+        parts.append("\nImágenes del enunciado disponibles en /workspace:")
         for img_name in image_names:
             parts.append(f"- /workspace/{img_name}")
     parts.append("</untrusted_assignment>")

@@ -2520,3 +2520,13 @@ def test_agent_adapters_attach_staged_workspace_images(tmp_path, monkeypatch):
     )
     assert "--file" in oc_spec.argv
     assert "/workspace/image_0.png" in oc_spec.argv
+
+    from ponki_worker.agents import antigravity as agy_mod
+
+    monkeypatch.setattr(agy_mod.AntigravityAdapter, "binary", staticmethod(lambda: fake_bin))
+    agy_spec = agy_mod.AntigravityAdapter(paths).spec(payload, workspace=workspace, state=state)
+    agy_rules = json.loads(agy_spec.argv[agy_spec.argv.index("--settings") + 1])["permissions"]
+    assert "read_file(/workspace/image_0.png)" in agy_rules["allow"]
+    agy_content = json.loads(agy_spec.stdin)["message"]["content"]
+    assert "read_file" in agy_content
+    assert "/workspace/image_0.png" in agy_content

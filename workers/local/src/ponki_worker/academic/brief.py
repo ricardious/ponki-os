@@ -180,8 +180,11 @@ def review_prompt(
         payload["images"] = image_names
     data = json.dumps(payload, ensure_ascii=False)
     image_note = (
-        " Si hay imágenes listadas en images, inspecciónalas en /workspace antes de "
-        "evaluar complete, grounded y requirements_met."
+        " Si hay imágenes listadas en images ("
+        + ", ".join(f"/workspace/{n}" for n in image_names)
+        + "), ábrelas primero con tu herramienta de lectura de archivos (read_file) si no "
+        "vienen adjuntas directamente, e inspecciónalas antes de evaluar complete, grounded "
+        "y requirements_met."
         if image_names
         else ""
     )

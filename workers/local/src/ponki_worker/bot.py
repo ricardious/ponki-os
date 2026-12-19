@@ -756,6 +756,14 @@ class Bot:
         if not parts or not parts[0].startswith("/"):
             return None
         command = parts[0][1:].split("@")[0].lower()
+        if command == "correrquiz" and self.exams and self.autoquiz and len(parts) == 2:
+            store = self.autoquiz.quiz_store
+            try:
+                previous = store.find_by_code(store.load(), parts[1])
+            except ConfigurationError:
+                return TelegramReply("No pude leer el estado local de los exámenes.")
+            if previous and previous.status in ("rejected", "failed"):
+                return await self.exams.screen(f"iniciarquiz {previous.cmid}", html=html)
         if command in ("examenes", "iniciarquiz", "recordarquiz"):
             if not self.exams:
                 return TelegramReply("No está configurada la sesión de UEDi en la PC.")

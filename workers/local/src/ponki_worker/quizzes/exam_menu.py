@@ -1,6 +1,8 @@
 """Owner-only, live Moodle listings. Discovery never opens an attempt."""
 
+import asyncio
 import json
+import sqlite3
 from datetime import timedelta
 from secrets import token_hex
 from typing import Any
@@ -16,6 +18,7 @@ from ponki_worker.quizzes.autoquiz import (
     AutoQuizTelegramController,
     _unix_to_dt,
     _when_local,
+    exam_budget,
     execute_scheduled_quiz,
     fetch_live_quizzes,
     format_quiz_result_message,
@@ -23,6 +26,7 @@ from ponki_worker.quizzes.autoquiz import (
     resolve_quiz_target,
 )
 from ponki_worker.quizzes.local_ai import resolve_exam_ai
+from ponki_worker.quizzes.storage import LocalQuizStore
 from ponki_worker.quizzes.telegram_control import TelegramReply
 from ponki_worker.quizzes.timing import duration, start_time, warning
 from ponki_worker.telegram import Fmt, TelegramSender
@@ -61,6 +65,22 @@ class ExamMenu:
         except (ValueError, OSError, KeyError, TypeError):
             return
 
+    def retry_blocked(self, item: AutoQuizRecord) -> bool:
+        if item.questions_answered or item.questions_total:
+            return True
+        if not item.run_id:
+            return False
+        local = LocalQuizStore(self.ctrl.quiz_store.path.parent.parent)
+        run = local.load_run(item.run_id)
+        return bool(
+            not run
+            or (
+                run["moodle_attempt_id"]
+                or run["execution_status"] != "failed"
+                or local.load_results(item.run_id)
+            )
+        )
+
     async def screen(self, command: str, *, html: bool = True) -> TelegramReply:
         fmt = Fmt(html=html)
         try:
@@ -84,6 +104,10 @@ class ExamMenu:
                 lines = []
                 listing = action == "examenes"
                 key = parts[1] if len(parts) > 1 else ""
+                if action == "iniciarquiz" and (
+                    previous := self.ctrl.quiz_store.find_by_code(state, key)
+                ):
+                    key = str(previous.cmid)
                 if listing:
                     lines.append(fmt.b("Exámenes · UEDi"))
                 for course, raw in sorted(live, key=lambda p: p[1].get("timeclose") or 2**50):
@@ -93,6 +117,8 @@ class ExamMenu:
                     opened = _unix_to_dt(raw.get("timeopen"))
                     close = _unix_to_dt(raw.get("timeclose"))
                     if close and now >= close:
+                        if not listing:
+                            return TelegramReply("El cuestionario ya cerró en UEDi.")
                         continue
                     name = plain(raw.get("name"))[:100] or f"Examen {cmid}"
                     seconds = int(raw.get("timelimit") or 0)
@@ -105,8 +131,12 @@ class ExamMenu:
                         f"Abre {_when_local(opened)}" if opened and opened > now else "En horario"
                     )
                     item = state.quizzes.get(str(cmid))
+                    retry = bool(item and item.status in ("rejected", "failed"))
                     if item:
-                        status += f" · {item.status}"
+                        status += {
+                            "rejected": " · Rechazo anterior",
+                            "failed": " · Fallo anterior",
+                        }.get(item.status, f" · {item.status}")
                     detail = (
                         f"{fmt.b(name)} · {fmt.code(cmid)}\n"
                         f"{fmt.esc(course.name[:65])} · {status}\n"
@@ -123,7 +153,10 @@ class ExamMenu:
                         detail += " · Sin cierre indicado"
                     if listing:
                         lines.append(detail)
-                        rows.append([button(f"Ver {cmid} · {name[:28]}", f"iniciarquiz {cmid}")])
+                        label = "Revisar" if retry else "Ver"
+                        rows.append(
+                            [button(f"{label} {cmid} · {name[:28]}", f"iniciarquiz {cmid}")]
+                        )
                         continue
                     if site.startswith("https://"):
                         rows.append(
@@ -156,10 +189,28 @@ class ExamMenu:
                     info = await inspect_live_quiz(client, uid, course, raw, target=target, now=now)
                     if not course_allowed(cfg, course):
                         info.problems.append("curso excluido en la configuración")
-                    if item and item.status not in ("scheduled", "cancelled", "rejected"):
+                    if retry and item:
+                        if (
+                            item.course_id != course.id
+                            or item.quiz_instance_id != info.quiz_instance_id
+                        ):
+                            info.problems.append(
+                                "la actividad no coincide con el registro anterior"
+                            )
+                        elif self.retry_blocked(item):
+                            info.problems.append(
+                                "no se pudo descartar un intento previo en la PC. Revisa UEDi"
+                            )
+                        if item.status == "rejected" and item.detail:
+                            detail += "\nRechazo anterior: " + fmt.esc(item.detail[:300])
+                        elif item.status == "failed":
+                            detail += "\nLa ejecución anterior falló."
+                    elif item and item.status not in ("scheduled", "cancelled"):
                         info.problems.append("ya existe una ejecución o intento registrado")
                     if info.problems or not close or not start or not target:
-                        detail += "\n" + fmt.esc("; ".join(info.problems))
+                        detail += "\nImpedimento actual: " + fmt.esc("; ".join(info.problems))
+                        if retry:
+                            rows.append([button("Volver a comprobar", f"iniciarquiz {cmid}")])
                     else:
                         defaults = LocalQuizDefaultsStore(self.ctrl.config_dir).load()
                         execution = defaults.execution
@@ -172,6 +223,20 @@ class ExamMenu:
                         detail += "\nIA: " + fmt.esc(ai.label)
                         if "exam_timeout_ms" in execution.model_fields_set:
                             detail += "\nTope local: " + duration(execution.exam_timeout_ms // 1000)
+                        if retry:
+                            reason = ""
+                            if not exam_budget(defaults, close, seconds, self.ctrl.now()):
+                                reason = "Tiempo insuficiente para abrir un intento seguro."
+                            elif ai.override and await asyncio.to_thread(
+                                ai.override.adapter.problem
+                            ):
+                                reason = f"{ai.provider.value} no está listo. Revisa /provider."
+                            if reason:
+                                rows.append([button("Volver a comprobar", f"iniciarquiz {cmid}")])
+                                return TelegramReply(
+                                    detail + "\nImpedimento actual: " + fmt.esc(reason),
+                                    {"inline_keyboard": rows},
+                                )
                         binding = (
                             ai.label,
                             site,
@@ -184,7 +249,7 @@ class ExamMenu:
                             opened,
                             close,
                             seconds,
-                            item.status if item else None,
+                            item.model_dump_json() if item else None,
                         )
                         if len(parts) == 4 and parts[2] == "confirmar":
                             pending = self.pending.pop(parts[3], None)
@@ -206,7 +271,7 @@ class ExamMenu:
                                     course_id=course.id,
                                     course=course.name,
                                     name=name,
-                                    code=token_hex(4),
+                                    code=item.code if retry and item else token_hex(4),
                                     trigger_reason="manual",
                                     timeopen=opened,
                                     timeclose=close,
@@ -240,7 +305,14 @@ class ExamMenu:
                             "\nConfirmar consume un intento y cuota de IA. "
                             "Puede enviar respuestas a UEDi.\n" + fmt.code("/" + confirm)
                         )
-                        rows.append([button("Confirmar inicio ahora", confirm)])
+                        rows.append(
+                            [
+                                button(
+                                    "Confirmar reintento" if retry else "Confirmar inicio ahora",
+                                    confirm,
+                                )
+                            ]
+                        )
                     if item and item.status == "scheduled":
                         detail += "\n" + fmt.code(f"/cancelarquiz {item.code}")
                         rows.append([button("Cancelar respaldo", f"cancelarquiz {item.code}")])
@@ -264,7 +336,7 @@ class ExamMenu:
                     ),
                     {"inline_keyboard": rows[offset : offset + 6] + ([nav] if nav else [])},
                 )
-        except (ValueError, TypeError, KeyError, OSError):
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error):
             return TelegramReply("No pude leer los datos del cuestionario. Revisa /examenes.")
         except PonkiError as exc:
             return TelegramReply("No pude comprobar UEDi. " + fmt.esc(exc))

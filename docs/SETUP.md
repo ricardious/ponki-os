@@ -501,6 +501,8 @@ Abre **Exámenes** en `/menu` o envía `/examenes`. El bot consulta los cuestion
 - **Confirmar inicio ahora** autoriza al agente a abrir un intento y enviar respuestas. Consume cuota. La confirmación dura dos minutos, se usa una sola vez y se invalida si cambia el horario. El bot vuelve a comprobar el estado en Moodle. No interviene si ya hay un intento.
 - Para un respaldo programado, `/correrquiz CÓDIGO` sigue siendo una orden directa de ejecución. `/cancelarquiz CÓDIGO` retira el respaldo. Puedes consultar los códigos con `/quizzespendientes`.
 
+Si aparece **Rechazo anterior** o **Fallo anterior**, toca **Revisar** en `/examenes` o usa `/correrquiz CÓDIGO` con el código anterior. `/iniciarquiz` admite el ID y el código. El bot consulta UEDi y muestra el impedimento actual, si lo hay. Corrige la causa y toca **Volver a comprobar**. Cuando ya no haya bloqueos, **Confirmar reintento** autoriza una nueva ejecución manual. El bot no vuelve a programar el respaldo. Si UEDi registra un intento o la PC no puede descartar que haya comenzado, revisa la actividad en UEDi.
+
 #### IA de los exámenes locales
 
 Por defecto, el inicio manual, el respaldo y `ponki quiz run` toman el agente, modelo y esfuerzo de Telegram al iniciar. La ficha muestra la selección y la confirmación vence si cambia. El agente recibe las preguntas de texto mediante su sesión aislada, sin el historial del chat. Los cambios posteriores se aplican al siguiente intento. Este modo no transmite imágenes y respeta la política de preguntas visuales (omitir por defecto). Los trabajos remotos de laboratorio de `/quiz` conservan su proveedor explícito.

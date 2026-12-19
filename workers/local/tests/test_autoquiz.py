@@ -45,6 +45,7 @@ from ponki_worker.credentials import CredentialStore
 from ponki_worker.integrations.moodle.session import MoodleLabTarget, MoodleTargetStore
 from ponki_worker.quizzes.autoquiz import (
     AutoQuizCoordinator,
+    AutoQuizRecord,
     AutoQuizStore,
     AutoQuizTelegramController,
     evaluate_quiz_trigger,
@@ -592,7 +593,8 @@ async def test_early_discovery_and_reschedule_for_long_quiz(tmp_path):
         assert store.load().quizzes["88"].fallback_at == now + timedelta(minutes=124)
 
 
-async def test_manual_live_exam_flow_without_scheduled_fallback(tmp_path):
+@pytest.mark.parametrize("prior", [None, "rejected", "failed"])
+async def test_manual_live_exam_flow_without_scheduled_fallback(tmp_path, prior):
     now = datetime.now(UTC).replace(microsecond=0)
     moodle = FakeQuizMoodle(timeclose=now + timedelta(hours=4))
     moodle.timelimit = 3600
@@ -647,6 +649,55 @@ async def test_manual_live_exam_flow_without_scheduled_fallback(tmp_path):
     assert "Recordatorio" in await bot.answer("/recordarquiz 88")
     assert not calls
     assert bot.exams
+    if prior:
+        state = store.load()
+        state.quizzes["88"] = AutoQuizRecord(
+            cmid=88,
+            quiz_instance_id=501,
+            course_id=7,
+            course="test",
+            name="test",
+            code="ab12cd34",
+            trigger_reason="manual",
+            timeclose=moodle.timeclose,
+            fallback_at=now,
+            created_at=now,
+            updated_at=now,
+            status=prior,
+            detail="test rejection",
+            run_id="run1" if prior == "failed" else None,
+        )
+        store.save(state)
+        if prior == "failed":
+            local = LocalQuizStore(tmp_path)
+            assert "no se pudo descartar" in await bot.answer("/correrquiz ab12cd34")
+            local.save_run(
+                run_id="run1",
+                target_slug="uedi",
+                quiz_id="88",
+                mode="direct",
+                engine="rest",
+                provider="openai",
+                model="test",
+                config={},
+                execution_status=ExecutionStatus.FAILED,
+                evaluation_status=EvaluationStatus.PENDING,
+            )
+        moodle.has_password = True
+        blocked = await bot.answer("/correrquiz ab12cd34")
+        assert "contraseña" in blocked
+        assert "confirmar" not in blocked
+        if prior == "rejected":
+            assert "test rejection" in blocked
+        moodle.has_password = False
+        original_close = moodle.timeclose
+        moodle.timeclose = now + timedelta(seconds=20)
+        assert "Tiempo insuficiente" in await bot.answer("/correrquiz ab12cd34")
+        moodle.timeclose = original_close
+        assert "confirmar" in await bot.answer("/iniciarquiz ab12cd34")
+        assert "confirmar" in await bot.answer("/correrquiz ab12cd34")
+        assert store.load().quizzes["88"].status == prior
+        assert not calls
     page = await bot.exams.screen("iniciarquiz 88")
     assert page.reply_markup
     buttons = page.reply_markup["inline_keyboard"]
@@ -677,6 +728,13 @@ async def test_manual_live_exam_flow_without_scheduled_fallback(tmp_path):
     page = await bot.answer("/iniciarquiz 88")
     assert "test-v2" in page
     assert not calls
+    if prior:
+        page = await bot.answer("/correrquiz ab12cd34")
+        moodle.attempts = [{"id": 7, "state": "finished"}]
+        assert "intento iniciado" in await bot.answer(page.splitlines()[-1])
+        assert not calls
+        moodle.attempts = []
+        page = await bot.answer("/correrquiz ab12cd34")
     command = page.splitlines()[-1]
     assert "ejecutado" in await bot.answer(command)
     await bot.answer(command)

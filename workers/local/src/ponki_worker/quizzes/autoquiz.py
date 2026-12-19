@@ -43,6 +43,7 @@ from ponki_worker.academic.sync import Course, Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentPaths
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.integrations.moodle.session import (
+    LocalQuizDefaults,
     LocalQuizDefaultsStore,
     MoodleLabTarget,
     MoodleTargetStore,
@@ -367,6 +368,18 @@ def _quiz_code(course_id: int, cmid: int, timeclose: datetime) -> str:
     return hashlib.sha256(seed).hexdigest()[:8]
 
 
+def exam_budget(defaults: LocalQuizDefaults, close: datetime, seconds: int, now: datetime) -> int:
+    remaining_ms = int((close - now).total_seconds() * 1000) - 15_000
+    limit_ms = seconds * 1000 if seconds > 0 else remaining_ms
+    cap = defaults.execution.exam_timeout_ms
+    if seconds > 0 and "exam_timeout_ms" not in defaults.execution.model_fields_set:
+        cap = 14_400_000
+    exam_timeout_ms = min(remaining_ms, limit_ms, cap)
+    if exam_timeout_ms < max(30_000, defaults.execution.submission_reserve_ms + 1):
+        return 0
+    return exam_timeout_ms
+
+
 async def execute_scheduled_quiz(
     *,
     client: MoodleClient,
@@ -421,7 +434,9 @@ async def execute_scheduled_quiz(
         defaults = store.load()
         ai = resolve_exam_ai(AgentPaths(config_dir, quiz_store.path.parent.parent), defaults)
         if expected_ai and ai.label != expected_ai:
-            return updated(detail="Cambió la IA. Confirma de nuevo desde /examenes.")
+            return updated(
+                status="rejected", detail="Cambió la IA. Confirma de nuevo desde /examenes."
+            )
         if ai.override and ai.override.adapter.problem():
             return updated(
                 status="rejected",
@@ -431,16 +446,8 @@ async def execute_scheduled_quiz(
         return updated(
             status="rejected", detail="Revisa /provider y ponki quiz defaults show en la PC."
         )
-    remaining_ms = int((record.timeclose - now).total_seconds() * 1000) - 15_000
-    limit_ms = record.timelimit_seconds * 1000 if record.timelimit_seconds > 0 else remaining_ms
-    cap = defaults.execution.exam_timeout_ms
-    if (
-        record.timelimit_seconds > 0
-        and "exam_timeout_ms" not in defaults.execution.model_fields_set
-    ):
-        cap = 14_400_000
-    exam_timeout_ms = min(remaining_ms, limit_ms, cap)
-    if exam_timeout_ms < max(30_000, defaults.execution.submission_reserve_ms + 1):
+    exam_timeout_ms = exam_budget(defaults, record.timeclose, record.timelimit_seconds, now)
+    if not exam_timeout_ms:
         return updated(
             status="rejected", detail="Tiempo insuficiente para abrir un intento seguro."
         )
@@ -548,6 +555,17 @@ def format_quiz_result_message(
         tail = (
             f"Esta noche contesta tú mismo las mismas preguntas en la web "
             f"({fmt.code('p:practica')}) o aquí con {fmt.code('/practicar')}."
+        )
+    elif record.status in ("rejected", "failed"):
+        title = (
+            "No se inició el cuestionario"
+            if record.status == "rejected"
+            else "Falló el cuestionario"
+        )
+        icon = "⚠️"
+        tail = (
+            f"Comprueba si puedes reintentar con {fmt.code(f'/iniciarquiz {record.cmid}')}. "
+            "Se revisarán los intentos en UEDi antes de pedir confirmación."
         )
     elif record.status == "aborted_owner_activity":
         title = "Respaldo cancelado (ya hay intento tuyo)"
@@ -929,6 +947,8 @@ class AutoQuizTelegramController:
         rec = self.quiz_store.find_by_code(state, ref)
         if rec is None:
             return f"No encontré ningún cuestionario programado con código {fmt.code(ref)}."
+        if rec.status in ("rejected", "failed"):
+            return f"Revisa el bloqueo y confirma con {fmt.code(f'/iniciarquiz {rec.cmid}')}."
         if ref.casefold() != rec.code.casefold():
             return "Para iniciar por ID, usa /iniciarquiz ID y confirma el intento."
         if rec.status != "scheduled":

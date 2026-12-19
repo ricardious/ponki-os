@@ -33,6 +33,7 @@ PonkiOS — Instalador y actualizador multiplataforma (Linux y macOS)
 Uso:
   ./install.sh                  Instalación guiada paso a paso
   ./install.sh --update         Actualización segura (conserva Playwright si ya está instalado)
+  ./install.sh --update-agents [agy|codex|opencode]  Actualiza las CLI instaladas en Linux
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
   ./install.sh --telegram-admin Activa cuestionarios y aprobaciones en Telegram
   ./install.sh --agy            Configura Antigravity con Google en Linux
@@ -57,6 +58,17 @@ while [[ $# -gt 0 ]]; do
       fi
       MODE="${1#--}"
       shift
+      ;;
+    --update-agents)
+      if [[ "$ARG_COUNT" -ne "$#" || "$#" -gt 2 || "${2:-}" == -* ]]; then
+        echo "Usa ./install.sh --update-agents [agy|codex|opencode] por separado." >&2
+        exit 1
+      fi
+      [[ "$(uname -s)" == Linux ]] || { echo "La actualización de agentes requiere Linux." >&2; exit 1; }
+      PYTHON="$REPO_ROOT/.venv/bin/python"
+      [[ -x "$PYTHON" ]] || PYTHON=python3
+      shift
+      exec "$PYTHON" "$REPO_ROOT/infrastructure/scripts/update_agents.py" "$@"
       ;;
     --update)
       MODE="update"

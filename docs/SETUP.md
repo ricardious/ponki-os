@@ -532,6 +532,20 @@ systemctl --user enable --now ponki-academic-autosubmit.timer             # acti
 uv run ponki academic autosubmit disable                                  # apaga borradores y respaldos
 ```
 
+## Actualizar los agentes en Linux
+
+Ejecuta el mantenimiento en la PC de PonkiOS cuando no haya trabajos, sincronizaciones ni exámenes en curso o próximos a comenzar. Cierra también las sesiones de trabajo de las aplicaciones que compartan los ejecutables. En versiones anteriores a v1.7.2, ejecuta primero `./install.sh --update` para obtener el nuevo comando.
+
+```bash
+./install.sh --update-agents
+```
+
+El comando actualiza las CLI instaladas y muestra sus versiones antes y después. Para elegir solo una, añade `agy`, `codex` u `opencode`, por ejemplo `./install.sh --update-agents agy`. PonkiOS usa [agy update](https://antigravity.google/docs/cli/reference/), [codex update](https://developers.openai.com/codex/cli/reference/) u [opencode upgrade](https://opencode.ai/docs/cli/). Si Codex pertenece a la instalación global de npm activa, actualiza `@openai/codex@latest` mediante npm. Cuando el gestor de instalación exige otro procedimiento, usa ese gestor.
+
+La operación pausa el bot, el worker y los temporizadores académicos de sincronización, tareas y exámenes que estén activos en systemd. Intenta restaurarlos al terminar, incluso si alguna CLI falla. Si detecta una sesión de agente ocupada o una comprobación académica en curso, espera a que termine y repite el comando. Ante un fallo parcial, revisa el mensaje y reintenta solo el agente afectado. El cambio de versión afecta al ejecutable compartido en la PC y no requiere volver a configurar las credenciales de PonkiOS.
+
+Comprueba `uv run ponki agent status` y vuelve a abrir `/model` en Telegram. El catálogo depende de la sesión de PonkiOS y del proveedor. Actualizar una CLI no cambia el modelo seleccionado ni garantiza acceso a modelos nuevos. `./install.sh --update` sigue actualizando PonkiOS por separado.
+
 ## Actualizar
 
 Desde la raíz del repositorio, comprueba primero que no haya una sincronización en curso. En Linux con systemd, espera a que `systemctl --user is-active ponki-academic-sync.service` indique `inactive`.

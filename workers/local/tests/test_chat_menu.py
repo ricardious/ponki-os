@@ -142,3 +142,90 @@ async def test_switch_next_question_and_drop_old_context(chat, monkeypatch, tmp_
     assert "24 de entrada y 12 de salida" in await service.answer("/usage")
     service.state.day -= timedelta(days=1)
     assert "0/150" in await service.answer("/usage")
+
+
+def test_model_pages_keep_native_labels_and_ids(chat, monkeypatch):
+    catalog = {f"m-{i}": f"Native {i}" for i in range(25)}
+    monkeypatch.setattr(menu, "codex_models", lambda _: catalog)
+    chat.screen("provider", "codex")
+    page = chat.screen("model")
+    for _ in range(2):
+        rows = chat.buttons("model", page)
+        page = chat.click(rows[-1][-1]["callback_data"])
+    rows = chat.buttons("model", page)
+    assert rows[0][0]["text"] == "Native 19"
+    chat.click(rows[0][0]["callback_data"])
+    assert chat.load().model == "m-19"
+
+
+def test_native_google_names_are_not_limited_to_known_families(chat, monkeypatch):
+    monkeypatch.setattr(
+        menu, "google_info", lambda *_: "new-v2\tNew (High)\nprivate@example.test\n"
+    )
+    chat.screen("provider", "antigravity")
+    screen = chat.screen("model")
+    assert screen.options == ("default", "new-v2")
+    assert chat.buttons("model", screen)[1][0]["text"] == "New (High)"
+
+
+def test_discovered_opencode_model_reuses_only_selected_profile(chat, monkeypatch):
+    oc = OpenCodeAdapter(chat.paths)
+    oc.save_settings(OpenCodeSettings(model="a/old", allowed_hosts={"a.example.com"}))
+    monkeypatch.setattr(menu, "opencode_models", lambda *_: ["a/new"])
+    chat.screen("provider", "opencode/a")
+    assert "a/new" in chat.screen("model").options
+    chat.screen("model", "a/new")
+    chat.screen("effort", "high")
+    chat.screen("model", "b/new")
+    _, adapter = ChatMenu(chat.paths).current()
+    assert adapter.settings().model == "a/new"
+    assert adapter.settings().allowed_hosts == {"a.example.com"}
+    assert adapter.settings().variant == "high"
+    assert oc.settings().model == "a/old"
+
+
+async def test_local_exam_freezes_chat_and_never_uses_openai_key(chat, monkeypatch):
+    from ponki_contracts.quizzes import QuizQuestionRecord
+    from ponki_worker.agents.base import AgentRunner
+    from ponki_worker.integrations.moodle.session import LocalQuizDefaults
+    from ponki_worker.quizzes.local_ai import LocalExamPayload, resolve_exam_ai
+
+    chat.screen("provider", "antigravity")
+    chat.screen("model", "new-v2")
+    chat.screen("effort", "high")
+    ai = resolve_exam_ai(chat.paths, LocalQuizDefaults())
+    payload = LocalExamPayload(provider=ai.provider, model=ai.model, target="lab", quiz_id="1")
+    assert payload.model_dump(mode="json")["provider"] == "antigravity"
+    chat.screen("provider", "codex")
+
+    async def run(self, prompt, **kwargs):
+        assert self._adapter.name == "antigravity"
+        assert self._adapter.model() == "new-v2"
+        assert self._adapter._effort == "high"
+        return AgentOutput(summary='{"text":"sample"}')
+
+    monkeypatch.setattr(AgentRunner, "run_local", run)
+    result = await ai.override.solve(
+        QuizQuestionRecord(
+            question_id="q", question_key="abcdefgh", question_index=0, question_type="text"
+        )
+    )
+    assert result.text == "sample"
+    assert not result.parse_error
+    assert resolve_exam_ai(chat.paths, LocalQuizDefaults()).provider == "codex"
+    independent = resolve_exam_ai(chat.paths, LocalQuizDefaults(follow_chat=False))
+    assert independent.override is None
+    assert independent.provider == "openai"
+
+
+def test_legacy_exam_defaults_and_explicit_override(chat):
+    from ponki_contracts.quizzes import QuizUserDefaults
+    from ponki_worker.integrations.moodle.session import LocalQuizDefaultsStore
+
+    store = LocalQuizDefaultsStore(chat.paths.config_dir)
+    store.save(QuizUserDefaults())
+    assert store.load().follow_chat
+    store.save(QuizUserDefaults(provider="ollama", model="local"))
+    assert not store.load().follow_chat
+    store.save(store.load().model_copy(update={"follow_chat": True}))
+    assert store.load().follow_chat

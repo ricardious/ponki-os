@@ -25,7 +25,6 @@ from ponki_contracts.quizzes import (
     QuizCreateRequest,
     QuizEngine,
     QuizExecutionConfig,
-    QuizJobPayload,
     QuizMode,
     QuizMultimodalConfig,
     QuizTargetCreateRequest,
@@ -42,6 +41,7 @@ from ponki_worker.integrations.moodle.browser import PersistentBrowserService
 from ponki_worker.integrations.moodle.connections import MoodleConnectionManager
 from ponki_worker.integrations.moodle.errors import MoodleTargetError
 from ponki_worker.integrations.moodle.session import (
+    LocalQuizDefaults,
     LocalQuizDefaultsStore,
     MoodleLabTarget,
     MoodleTargetStore,
@@ -55,6 +55,7 @@ from ponki_worker.quizzes.exporter import (
     export_json_bytes,
     export_zip_bundle_bytes,
 )
+from ponki_worker.quizzes.local_ai import LocalExamPayload, resolve_exam_ai
 from ponki_worker.quizzes.practice import QuizPracticeService
 from ponki_worker.quizzes.runner import QuizRunner
 from ponki_worker.quizzes.storage import LocalQuizStore
@@ -411,6 +412,13 @@ def defaults_set(
     exam_timeout_ms: Annotated[int | None, typer.Option("--exam-timeout-ms")] = None,
     multimodal: Annotated[bool | None, typer.Option("--multimodal/--no-multimodal")] = None,
     sync_api: Annotated[bool, typer.Option("--sync-api/--local-only")] = False,
+    follow_chat: Annotated[
+        bool | None,
+        typer.Option(
+            "--follow-chat/--independent",
+            help="Use the Telegram agent or independent settings for local exams.",
+        ),
+    ] = None,
 ) -> None:
     """Save per-user default quiz configuration locally (and optionally to the API)."""
     state = _root_state(ctx)
@@ -436,7 +444,10 @@ def defaults_set(
         if multimodal is not None
         else cur.multimodal
     )
-    updated = QuizUserDefaults(
+    updated = LocalQuizDefaults(
+        follow_chat=follow_chat
+        if follow_chat is not None
+        else (cur.follow_chat and provider is None and model is None),
         default_target=default_target if default_target is not None else cur.default_target,
         mode=mode or cur.mode,
         engine=engine or cur.engine,
@@ -652,7 +663,18 @@ def quiz_run_local(
         if multimodal is not None
         else defaults.multimodal
     )
-    payload = QuizJobPayload(
+    if provider or model:
+        defaults = defaults.model_copy(
+            update={
+                "follow_chat": False,
+                "provider": provider or defaults.provider,
+                "model": model or defaults.model,
+            }
+        )
+    ai = resolve_exam_ai(paths, defaults)
+    if ai.override and ai.override.adapter.problem():
+        raise _abort("Check ponki agent status before starting.")
+    payload = LocalExamPayload(
         target=target,
         quiz_id=quiz_id,
         source_url=source_url,
@@ -660,13 +682,13 @@ def quiz_run_local(
         start_page=start_page,
         mode=mode or defaults.mode,
         engine=engine or QuizEngine.REST,
-        provider=provider or defaults.provider,
-        model=model or defaults.model,
+        provider=ai.provider,
+        model=ai.model,
         execution=exec_cfg,
         multimodal=mm_cfg,
     )
     runner = QuizRunner(config_dir=paths.config_dir, data_dir=paths.data_dir)
-    result = _run_coro(runner.execute(payload))
+    result = _run_coro(runner.execute(payload, provider_override=ai.override))
     console.print_json(result.model_dump_json())
 
 

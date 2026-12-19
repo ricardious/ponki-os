@@ -40,12 +40,14 @@ from ponki_worker.academic.autosubmit import (
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Course, Snapshot, SnapshotStore, plain
+from ponki_worker.agents.base import AgentPaths
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.integrations.moodle.session import (
     LocalQuizDefaultsStore,
     MoodleLabTarget,
     MoodleTargetStore,
 )
+from ponki_worker.quizzes.local_ai import LocalExamPayload, resolve_exam_ai
 from ponki_worker.quizzes.runner import QuizRunner
 from ponki_worker.quizzes.timing import BUFFER, duration, start_time, warning
 from ponki_worker.telegram import Fmt, TelegramSender, clean_course_name
@@ -374,6 +376,7 @@ async def execute_scheduled_quiz(
     config: AutoSubmitConfig,
     record: AutoQuizRecord,
     mode: Literal["manual", "fallback"],
+    expected_ai: str | None = None,
     run_quiz: QuizExecFn | None = None,
     site_url: str | None = None,
     now: datetime | None = None,
@@ -414,7 +417,20 @@ async def execute_scheduled_quiz(
         )
 
     store = LocalQuizDefaultsStore(config_dir)
-    defaults = store.load()
+    try:
+        defaults = store.load()
+        ai = resolve_exam_ai(AgentPaths(config_dir, quiz_store.path.parent.parent), defaults)
+        if expected_ai and ai.label != expected_ai:
+            return updated(detail="Cambió la IA. Confirma de nuevo desde /examenes.")
+        if ai.override and ai.override.adapter.problem():
+            return updated(
+                status="rejected",
+                detail=f"{ai.provider.value} no está listo. Revisa /provider y ponki agent status.",
+            )
+    except (ConfigurationError, ValueError, OSError):
+        return updated(
+            status="rejected", detail="Revisa /provider y ponki quiz defaults show en la PC."
+        )
     remaining_ms = int((record.timeclose - now).total_seconds() * 1000) - 15_000
     limit_ms = record.timelimit_seconds * 1000 if record.timelimit_seconds > 0 else remaining_ms
     cap = defaults.execution.exam_timeout_ms
@@ -430,14 +446,14 @@ async def execute_scheduled_quiz(
         )
 
     run_uuid = uuid.uuid4()
-    payload = QuizJobPayload(
+    payload = LocalExamPayload(
         quiz_run_id=run_uuid,
         target=target.slug,
         quiz_id=str(record.cmid),
         mode=defaults.mode,
         engine=defaults.engine,
-        provider=defaults.provider,
-        model=defaults.model,
+        provider=ai.provider,
+        model=ai.model,
         execution=defaults.execution.model_copy(update={"exam_timeout_ms": exam_timeout_ms}),
         multimodal=defaults.multimodal,
         metrics=defaults.metrics,
@@ -450,7 +466,7 @@ async def execute_scheduled_quiz(
 
     async def _default_run(job_payload: QuizJobPayload) -> QuizJobResult:
         runner = QuizRunner(config_dir=config_dir, data_dir=quiz_store.path.parent.parent)
-        return await runner.execute(job_payload)
+        return await runner.execute(job_payload, provider_override=ai.override)
 
     executor = run_quiz or _default_run
     try:

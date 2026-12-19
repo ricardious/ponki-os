@@ -103,6 +103,8 @@ class FakeQuizMoodle:
 def _seed_target(
     cfg_dir: Path, *, slug: str = "uedi", quiz_passwords: dict[str, SecretStr] | None = None
 ) -> None:
+    (cfg_dir / "agents").mkdir(exist_ok=True, parents=True)
+    (cfg_dir / "agents" / "primary").write_text("codex")
     store = MoodleTargetStore(cfg_dir)
     store.save(
         MoodleLabTarget(
@@ -669,6 +671,11 @@ async def test_manual_live_exam_flow_without_scheduled_fallback(tmp_path):
     assert "cambiados" in await bot.answer(command)
     page = await bot.answer("/iniciarquiz 88")
     assert "Solo quedan" in page
+    assert "Chat · codex" in page
+    (tmp_path / "agents" / "chat.json").write_text('{"agent":"codex","model":"test-v2"}')
+    assert "cambiados" in await bot.answer(page.splitlines()[-1])
+    page = await bot.answer("/iniciarquiz 88")
+    assert "test-v2" in page
     assert not calls
     command = page.splitlines()[-1]
     assert "ejecutado" in await bot.answer(command)
@@ -703,3 +710,10 @@ def test_automatic_and_manual_execution_are_mutually_exclusive(tmp_path):
         AutoQuizStore(tmp_path).exclusive(),
     ):
         pytest.fail("duplicate initiation")
+
+
+@pytest.fixture(autouse=True)
+def fake_agent_session(monkeypatch):
+    from ponki_worker.agents.codex import CodexAdapter
+
+    monkeypatch.setattr(CodexAdapter, "problem", lambda self: None)

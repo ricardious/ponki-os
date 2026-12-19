@@ -286,19 +286,29 @@ class MoodleTargetStore:
         return parsed, selected
 
 
+class LocalQuizDefaults(QuizUserDefaults):
+    follow_chat: bool = True
+
+
 class LocalQuizDefaultsStore:
     """Per-user local fallback defaults stored at ``<config_dir>/quizzes/defaults.json``."""
 
     def __init__(self, config_dir: Path) -> None:
         self.path = config_dir / "quizzes" / "defaults.json"
 
-    def load(self) -> QuizUserDefaults:
+    def load(self) -> LocalQuizDefaults:
         if not self.path.exists():
-            return QuizUserDefaults()
+            return LocalQuizDefaults()
         if stat.S_IMODE(self.path.stat().st_mode) & 0o077:
             raise ConfigurationError(f"{self.path} must be private: chmod 600 {self.path}")
         try:
-            return QuizUserDefaults.model_validate_json(self.path.read_text(encoding="utf-8"))
+            defaults = LocalQuizDefaults.model_validate_json(self.path.read_text(encoding="utf-8"))
+            if "follow_chat" not in defaults.model_fields_set and (
+                defaults.provider,
+                defaults.model,
+            ) != ("openai", "gpt-4o-mini"):
+                return defaults.model_copy(update={"follow_chat": False})
+            return defaults
         except (OSError, ValidationError) as exc:
             raise ConfigurationError(f"cannot read {self.path}: {type(exc).__name__}") from None
 

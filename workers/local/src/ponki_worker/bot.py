@@ -450,7 +450,14 @@ class Bot:
                         )
                     elif self.menu and cb_data.startswith("ai:"):
                         result = await asyncio.to_thread(self.menu.click, cb_data)
-                        toast, reply = "IA", TelegramReply(text=Fmt(html=True).esc(result.text))
+                        rows = self.menu.buttons(result.command, result) if result.options else []
+                        toast, reply = (
+                            "IA",
+                            TelegramReply(
+                                text=Fmt(html=True).esc(result.text),
+                                reply_markup={"inline_keyboard": rows} if rows else None,
+                            ),
+                        )
                     elif self.quizzes:
                         toast, reply = await self.quizzes.handle_callback(cb_data, html=True)
                     else:

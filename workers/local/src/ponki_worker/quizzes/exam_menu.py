@@ -8,6 +8,7 @@ from typing import Any
 from ponki_worker.academic.autosubmit import course_allowed
 from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import SnapshotStore, plain
+from ponki_worker.agents.base import AgentPaths
 from ponki_worker.errors import PonkiError
 from ponki_worker.integrations.moodle.session import LocalQuizDefaultsStore, MoodleTargetStore
 from ponki_worker.quizzes.autoquiz import (
@@ -21,6 +22,7 @@ from ponki_worker.quizzes.autoquiz import (
     inspect_live_quiz,
     resolve_quiz_target,
 )
+from ponki_worker.quizzes.local_ai import resolve_exam_ai
 from ponki_worker.quizzes.telegram_control import TelegramReply
 from ponki_worker.quizzes.timing import duration, start_time, warning
 from ponki_worker.telegram import Fmt, TelegramSender
@@ -159,10 +161,19 @@ class ExamMenu:
                     if info.problems or not close or not start or not target:
                         detail += "\n" + fmt.esc("; ".join(info.problems))
                     else:
-                        execution = LocalQuizDefaultsStore(self.ctrl.config_dir).load().execution
+                        defaults = LocalQuizDefaultsStore(self.ctrl.config_dir).load()
+                        execution = defaults.execution
+                        ai = resolve_exam_ai(
+                            AgentPaths(
+                                self.ctrl.config_dir, self.ctrl.quiz_store.path.parent.parent
+                            ),
+                            defaults,
+                        )
+                        detail += "\nIA: " + fmt.esc(ai.label)
                         if "exam_timeout_ms" in execution.model_fields_set:
                             detail += "\nTope local: " + duration(execution.exam_timeout_ms // 1000)
                         binding = (
+                            ai.label,
                             site,
                             uid,
                             target.slug,
@@ -212,6 +223,7 @@ class ExamMenu:
                                     config=cfg,
                                     record=rec,
                                     mode="manual",
+                                    expected_ai=ai.label,
                                     run_quiz=self.ctrl.run_quiz,
                                     site_url=site,
                                     now=self.ctrl.now(),

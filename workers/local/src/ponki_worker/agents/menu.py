@@ -4,13 +4,14 @@ import re
 import secrets
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from ponki_worker.agents.antigravity import MODEL_ID, AntigravityAdapter
 from ponki_worker.agents.base import AgentAdapter, AgentPaths, write_private
+from ponki_worker.agents.catalog import codex_models, google_models, opencode_models
 from ponki_worker.agents.codex import CodexAdapter
 from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.errors import ConfigurationError
@@ -26,6 +27,7 @@ EFFORTS = {
 class Selection(BaseModel):
     agent: Literal["antigravity", "codex", "opencode"] | None = None
     model: str | None = Field(default=None, max_length=160)
+    base_profile: str | None = None
     effort: str | None = Field(default=None, pattern="^[a-z]{2,16}$")
 
 
@@ -33,6 +35,9 @@ class Selection(BaseModel):
 class Screen:
     text: str
     options: tuple[str, ...] = ()
+    page: int = 0
+    labels: dict[str, str] = field(default_factory=dict)
+    command: str = "model"
 
 
 def google_info(adapter: AntigravityAdapter, action: Literal["models", "usage"]) -> str:
@@ -77,7 +82,8 @@ class ChatMenu:
     def __init__(self, paths: AgentPaths) -> None:
         self.paths = paths
         self.file = paths.config_dir / "agents" / "chat.json"
-        self.pending: dict[str, tuple[float, Selection, str, str]] = {}
+        self.pending: dict[str, tuple[float, Selection, str, str | Screen]] = {}
+        self.catalog: tuple[float, str, list[str]] = (0, "", [])
 
     def load(self) -> Selection:
         return (
@@ -93,6 +99,10 @@ class ChatMenu:
     def profile(self, choice: Selection) -> OpenCodeSettings:
         oc = OpenCodeAdapter(self.paths)
         profile = oc.profiles().get(choice.model) if choice.model else oc.settings()
+        if not profile and choice.base_profile and choice.model:
+            base = oc.profiles().get(choice.base_profile)
+            if base and choice.model.startswith(base.model.split("/", 1)[0] + "/"):
+                profile = OpenCodeSettings(model=choice.model, allowed_hosts=base.allowed_hosts)
         if not profile:
             raise ConfigurationError(
                 "Configura un modelo en la PC con ponki agent configure-opencode."
@@ -128,7 +138,11 @@ class ChatMenu:
         model, effort = choice.model, choice.effort
         if name == "opencode":
             oc = OpenCodeAdapter(self.paths)
-            profile = oc.profiles().get(model) if model else oc.settings()
+            profile = (
+                self.profile(choice)
+                if choice.base_profile
+                else (oc.profiles().get(model) if model else oc.settings())
+            )
             if profile:
                 model, effort = profile.model, effort or profile.variant
         elif name == "antigravity":
@@ -182,38 +196,53 @@ class ChatMenu:
             else:
                 new = Selection(agent=None if value == "default" else value)
         elif command == "model":
+            labels = {}
             models = []
             if name == "opencode":
                 profile = self.profile(choice)
                 prefix = profile.model.split("/", 1)[0] + "/"
                 models = [m for m in oc.profiles() if m.startswith(prefix)]
-                if value and value not in models:
+                expires, cached_prefix, discovered = self.catalog
+                if not value or (
+                    value not in models and (expires < time.monotonic() or cached_prefix != prefix)
+                ):
+                    discovered = opencode_models(oc, prefix)
+                    self.catalog = (time.monotonic() + 300, prefix, discovered)
+                if value and value not in models and value not in discovered:
                     return Screen("Elige un modelo local de /model o cambia de /provider.")
+                models.extend(discovered)
             elif not value and name == "antigravity":
-                lines = google_info(AntigravityAdapter(self.paths), "models").splitlines()
-                for line in lines:
-                    parts = line.strip(" *•│").split()
-                    if (
-                        parts
-                        and MODEL_ID.fullmatch(parts[0])
-                        and re.match(
-                            r"(?i)(gemini|claude|gpt|deepseek|grok|qwen|antigravity)[-._0-9]",
-                            parts[0],
-                        )
-                        and "@" not in line
-                    ):
-                        models.append(parts[0])
+                labels = google_models(google_info(AntigravityAdapter(self.paths), "models"))
+            elif not value and name == "codex":
+                labels = codex_models(CodexAdapter(self.paths))
             if not value:
+                models.extend(labels)
                 options = tuple(
                     dict.fromkeys(models if name == "opencode" else ["default", *models])
                 )
                 return Screen(
-                    f"{title}\nUsa /model ID. Al cambiar se restablece el esfuerzo.",
+                    f"{title}\nUsa /model ID. Al cambiar se restablece el esfuerzo."
+                    + (
+                        "\nNo se pudo leer el catálogo de la sesión de PonkiOS."
+                        if not models
+                        else (
+                            "\nSolo perfiles guardados. Catálogo no disponible."
+                            if name == "opencode" and not discovered
+                            else ""
+                        )
+                    ),
                     options,
+                    labels=labels,
                 )
             if name != "opencode" and not MODEL_ID.fullmatch(value):
                 return Screen("Identificador inválido. Usa /model ID.")
-            new = Selection(agent=name, model=None if value == "default" else value)
+            new = Selection(
+                agent=name,
+                model=None if value == "default" else value,
+                base_profile=(choice.base_profile or profile.model)
+                if name == "opencode" and value not in oc.profiles()
+                else None,
+            )
         elif command == "effort":
             options = ("default", *EFFORTS[name])
             if not value:
@@ -227,6 +256,7 @@ class ChatMenu:
             new = Selection(
                 agent=name,
                 model=self.profile(choice).model if name == "opencode" else choice.model,
+                base_profile=choice.base_profile,
                 effort=None if value == "default" else value,
             )
         else:
@@ -247,10 +277,24 @@ class ChatMenu:
             choice = self.load()
         except (ValueError, OSError):
             return rows
-        for value in screen.options[:20]:
+
+        def button(label: str, value: str | Screen) -> dict[str, str]:
             key = "ai:" + secrets.token_hex(10)
             self.pending[key] = (time.monotonic() + 300, choice, command, value)
-            rows.append([{"text": value, "callback_data": key}])
+            return {"text": label, "callback_data": key}
+
+        start = screen.page * 10
+        for value in screen.options[start : start + 10]:
+            rows.append([button(screen.labels.get(value, value), value)])
+        nav = []
+        if start:
+            nav.append(button("← Anterior", replace(screen, page=screen.page - 1, command=command)))
+        if start + 10 < len(screen.options):
+            nav.append(
+                button("Siguiente →", replace(screen, page=screen.page + 1, command=command))
+            )
+        if nav:
+            rows.append(nav)
         return rows
 
     def click(self, key: str) -> Screen:
@@ -261,5 +305,7 @@ class ChatMenu:
             return Screen("Revisa la configuración del chat en la PC.")
         if item and time.monotonic() < item[0] and choice == item[1]:
             self.pending.clear()
+            if isinstance(item[3], Screen):
+                return item[3]
             return self.screen(item[2], item[3])
         return Screen("Menú vencido. Abre el comando de nuevo.")

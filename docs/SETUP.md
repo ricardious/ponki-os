@@ -164,9 +164,11 @@ En el chat privado, envía `/provider` y toca el proveedor que recibirá tus pre
 | Comando | Qué puedes hacer |
 |---|---|
 | `/provider` | Elegir Antigravity, Codex o un proveedor de OpenCode configurado en esta PC. `/provider default` vuelve a seguir al agente principal. |
-| `/model` | Ver los modelos detectados de Antigravity o los perfiles locales del proveedor de OpenCode. Con Codex escribe `/model ID`. Antigravity también admite el identificador escrito. |
+| `/model` | Consultar el catálogo de la sesión de PonkiOS mediante `agy models`, [Codex model/list](https://developers.openai.com/codex/app-server/) u [OpenCode models](https://opencode.ai/docs/cli/). Usa los botones de página o escribe `/model ID`. |
 | `/effort` | Cambiar el esfuerzo, por ejemplo con `/effort high`. Usa `/effort default` para recuperar el valor del perfil. |
 | `/usage` | Consultar las preguntas del día, el límite del bot y los tokens que hayan reportado los agentes. Antigravity también muestra porcentajes si su CLI los devuelve en un formato reconocible. En los demás casos consulta la cuota en la cuenta del proveedor. |
+
+La cuenta aislada puede ofrecer modelos distintos de la aplicación personal. Antigravity y Codex muestran el nombre de la CLI cuando está disponible y guardan su identificador. OpenCode consulta solo la integración configurada, mantiene los perfiles guardados y reutiliza los hosts del perfil elegido. Si falla la consulta, puedes usar los perfiles guardados o escribir un identificador en Codex y Antigravity.
 
 Los botones caducan al abrir otro menú o después de cinco minutos. El menú no genera respuestas de IA. La disponibilidad de un modelo y sus niveles de esfuerzo dependen de tu cuenta. Si el modelo falla, vuelve a `/model default` en Codex o Antigravity, o elige otro perfil en OpenCode. Cambiar de modelo restablece el esfuerzo.
 
@@ -498,6 +500,14 @@ Abre **Exámenes** en `/menu` o envía `/examenes`. El bot consulta los cuestion
 - **Recordarme** o `/recordarquiz ID` guarda un aviso local para cinco minutos antes del inicio recomendado, como pronto al abrir. El aviso requiere que la PC y el bot estén activos. Si cambió el horario, vuelve a programarlo.
 - **Confirmar inicio ahora** autoriza al agente a abrir un intento y enviar respuestas. Consume cuota. La confirmación dura dos minutos, se usa una sola vez y se invalida si cambia el horario. El bot vuelve a comprobar el estado en Moodle. No interviene si ya hay un intento.
 - Para un respaldo programado, `/correrquiz CÓDIGO` sigue siendo una orden directa de ejecución. `/cancelarquiz CÓDIGO` retira el respaldo. Puedes consultar los códigos con `/quizzespendientes`.
+
+#### IA de los exámenes locales
+
+Por defecto, el inicio manual, el respaldo y `ponki quiz run` toman el agente, modelo y esfuerzo de Telegram al iniciar. La ficha muestra la selección y la confirmación vence si cambia. El agente recibe las preguntas de texto mediante su sesión aislada, sin el historial del chat. Los cambios posteriores se aplican al siguiente intento. Este modo no transmite imágenes y respeta la política de preguntas visuales (omitir por defecto). Los trabajos remotos de laboratorio de `/quiz` conservan su proveedor explícito.
+
+- `uv run ponki quiz defaults set --follow-chat` activa el agente del chat. Si el agente falla, PonkiOS no cambia de proveedor automáticamente.
+- `uv run ponki quiz defaults set --independent --provider openai --model gpt-4o-mini` selecciona la API independiente. Configura la clave en la PC mediante `PONKI_OPENAI_API_KEY` o `providers.json`. Para recuperar la configuración independiente guardada basta con `--independent`.
+- `uv run ponki quiz defaults show` muestra `follow_chat` y los valores independientes guardados. Elegir un proveedor o modelo con `defaults set` activa el modo independiente salvo que se especifique `--follow-chat`. Los perfiles anteriores con proveedor o modelo personalizado siguen independientes. La pareja predeterminada `openai/gpt-4o-mini` pasa a seguir el chat.
 
 El inicio recomendado reserva la duración publicada por Moodle más cinco minutos, con un mínimo de diez minutos por defecto (`--quiz-fallback`). Si faltan 65 minutos para el cierre de un examen de una hora, ya corresponde iniciar. Nunca se inicia antes de la apertura. Si no hay límite de duración se usa el margen mínimo. Sin hora de cierre, el menú permite consultar UEDi pero bloquea la ejecución.
 

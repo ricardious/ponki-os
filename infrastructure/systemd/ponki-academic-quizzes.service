@@ -1,0 +1,11 @@
+[Unit]
+Description=PonkiOS duration-aware quiz check
+Requisite=ponki-academic-autosubmit.timer
+After=ponki-academic-autosubmit.timer
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/ponki academic autosubmit run --quizzes-only --notify
+TimeoutStartSec=4h5min
+UMask=0077

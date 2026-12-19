@@ -3,7 +3,7 @@
 Detects open Moodle quizzes via ``mod_quiz_get_quizzes_by_courses``, verifies live owner
 activity via ``mod_quiz_get_user_attempts``, notifies Telegram BEFORE opening any attempt
 (allowing ``/cancelarquiz`` or ``/correrquiz``), and executes at most once at
-``T - quiz_fallback_minutes`` using the local ``QuizRunner`` so questions automatically land
+the recommended start using the local ``QuizRunner`` so questions automatically land
 in ``p:practica`` for the owner's nightly self-assessment.
 
 Never bypasses passwords, Safe Exam Browser, CAPTCHA, or 2FA, and never touches a quiz if
@@ -12,9 +12,11 @@ the owner already started or finished an attempt in Moodle.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -37,7 +39,7 @@ from ponki_worker.academic.autosubmit import (
 )
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.session import write_private
-from ponki_worker.academic.sync import Course, Snapshot, plain
+from ponki_worker.academic.sync import Course, Snapshot, SnapshotStore, plain
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.integrations.moodle.session import (
     LocalQuizDefaultsStore,
@@ -45,6 +47,7 @@ from ponki_worker.integrations.moodle.session import (
     MoodleTargetStore,
 )
 from ponki_worker.quizzes.runner import QuizRunner
+from ponki_worker.quizzes.timing import BUFFER, duration, start_time, warning
 from ponki_worker.telegram import Fmt, TelegramSender, clean_course_name
 
 QuizExecFn = Callable[[QuizJobPayload], Awaitable[QuizJobResult]]
@@ -103,6 +106,19 @@ class AutoQuizStore:
 
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "quizzes" / "auto_quiz.json"
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """Serialize timer, immediate starts and cancellation across processes."""
+        self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        with self.path.with_suffix(".lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ConfigurationError(
+                    "Hay una comprobación o ejecución en curso. Intenta de nuevo."
+                ) from None
+            yield
 
     def load(self) -> AutoQuizState:
         try:
@@ -181,10 +197,7 @@ async def fetch_live_quizzes(
     if not snapshot.courses:
         return []
     params = {f"courseids[{i}]": c.id for i, c in enumerate(snapshot.courses)}
-    try:
-        data = await client.call("mod_quiz_get_quizzes_by_courses", **params)
-    except MoodleError:
-        return []
+    data = await client.call("mod_quiz_get_quizzes_by_courses", **params)
     by_course = {c.id: c for c in snapshot.courses}
     out: list[tuple[Course, dict[str, Any]]] = []
     for raw in data.get("quizzes") or []:
@@ -205,7 +218,14 @@ async def fetch_user_quiz_attempts(
         userid=user_id,
         status="all",
     )
-    return [a for a in (resp.get("attempts") or []) if isinstance(a, dict)]
+    attempts = resp.get("attempts")
+    if (
+        not isinstance(attempts, list)
+        or any(not isinstance(a, dict) for a in attempts)
+        or resp.get("warnings")
+    ):
+        raise MoodleError("UEDi no confirmó el estado de los intentos.")
+    return attempts
 
 
 async def inspect_live_quiz(
@@ -316,7 +336,10 @@ def evaluate_quiz_trigger(
         return None
 
     remaining = timeclose - now
-    if remaining <= timedelta(minutes=config.margin_minutes):
+    recommended = start_time(
+        timeopen, timeclose, int(raw_quiz.get("timelimit") or 0), config.quiz_fallback_minutes
+    )
+    if remaining <= timedelta(minutes=config.margin_minutes) or now + BUFFER >= recommended:
         return "margin"
 
     first_seen = state.first_seen.get(str(cmid))
@@ -390,10 +413,21 @@ async def execute_scheduled_quiz(
             detail="revisa el sitio, cuenta y selección en `ponki quiz connections list`",
         )
 
-    defaults = LocalQuizDefaultsStore(config_dir).load()
-    remaining_ms = max(30_000, int((record.timeclose - now).total_seconds() * 1000) - 15_000)
+    store = LocalQuizDefaultsStore(config_dir)
+    defaults = store.load()
+    remaining_ms = int((record.timeclose - now).total_seconds() * 1000) - 15_000
     limit_ms = record.timelimit_seconds * 1000 if record.timelimit_seconds > 0 else remaining_ms
-    exam_timeout_ms = max(30_000, min(remaining_ms, limit_ms, defaults.execution.exam_timeout_ms))
+    cap = defaults.execution.exam_timeout_ms
+    if (
+        record.timelimit_seconds > 0
+        and "exam_timeout_ms" not in defaults.execution.model_fields_set
+    ):
+        cap = 14_400_000
+    exam_timeout_ms = min(remaining_ms, limit_ms, cap)
+    if exam_timeout_ms < max(30_000, defaults.execution.submission_reserve_ms + 1):
+        return updated(
+            status="rejected", detail="Tiempo insuficiente para abrir un intento seguro."
+        )
 
     run_uuid = uuid.uuid4()
     payload = QuizJobPayload(
@@ -455,7 +489,7 @@ async def execute_scheduled_quiz(
 def format_quiz_scheduled_message(record: AutoQuizRecord, *, html: bool = True) -> str:
     fmt = Fmt(html=html)
     course = clean_course_name(record.course)
-    limit = f"{record.timelimit_seconds // 60} min" if record.timelimit_seconds else "sin límite"
+    limit = duration(record.timelimit_seconds)
     return "\n\n".join(
         [
             f"⏱️ {fmt.b('Cuestionario próximo a cerrar')} {fmt.code(record.code)}",
@@ -463,6 +497,17 @@ def format_quiz_scheduled_message(record: AutoQuizRecord, *, html: bool = True) 
             f"• Cuestionario: {fmt.esc(record.name)} (cmid {record.cmid})\n"
             f"• Cierre: {fmt.b(_when_local(record.timeclose))} · Límite: {limit}\n"
             f"• Respaldo automático: {fmt.b(_when_local(record.fallback_at))}",
+            *filter(
+                None,
+                [
+                    warning(
+                        record.updated_at,
+                        record.timeopen,
+                        record.timeclose,
+                        record.timelimit_seconds,
+                    )
+                ],
+            ),
             "Aún no abrí ningún intento en Moodle. Si lo vas a contestar tú, cancélalo; "
             "si no, PonkiOS lo ejecutará a la hora de respaldo y te dejará las preguntas en "
             f"{fmt.code('p:practica')} para esta noche.",
@@ -521,7 +566,7 @@ class QuizTickSummary:
 
 
 class AutoQuizCoordinator:
-    """Runs one idempotent ADR-0028 quiz cycle: T-10min fallbacks first, then new detections."""
+    """Run duration-aware fallbacks before new detections."""
 
     def __init__(
         self,
@@ -536,7 +581,11 @@ class AutoQuizCoordinator:
         self.quiz_store = quiz_store
         self.inbox = inbox
 
-    async def tick(
+    async def tick(self, **kwargs: Any) -> QuizTickSummary:
+        with self.quiz_store.exclusive():
+            return await self._tick(**kwargs)
+
+    async def _tick(
         self,
         *,
         client: MoodleClient | None = None,
@@ -548,6 +597,7 @@ class AutoQuizCoordinator:
         dry_run: bool = False,
         sender: TelegramSender | None = None,
     ) -> QuizTickSummary:
+        fixed_time = now
         now = now or datetime.now(UTC)
         config = self.config_store.load()
         state = self.quiz_store.load()
@@ -557,10 +607,67 @@ class AutoQuizCoordinator:
         if not (config.enabled and config.auto_quiz_enabled):
             return summary
 
-        # 1. Process scheduled quizzes that reached T - quiz_fallback_minutes.
-        for key, rec in list(state.quizzes.items()):
+        live_quizzes = await fetch_live_quizzes(client, snapshot) if client else []
+        live_by_id = {
+            raw["coursemodule"]: (course, raw)
+            for course, raw in live_quizzes
+            if isinstance(raw.get("coursemodule"), int)
+        }
+        target = (
+            resolve_quiz_target(
+                MoodleTargetStore(self.config_dir),
+                config,
+                site_url=site_url or client.site,
+                user_id=user_id,
+            )
+            if client and user_id is not None
+            else None
+        )
+        # Refresh the advertised window before any attempt, including old fixed-time records.
+        for key, rec in sorted(state.quizzes.items(), key=lambda pair: pair[1].timeclose):
+            now = fixed_time or datetime.now(UTC)
             if rec.status != "scheduled":
                 continue
+            fresh = live_by_id.get(rec.cmid)
+            if client is not None and fresh is None and now < rec.timeclose:
+                continue
+            if fresh:
+                course, raw = fresh
+                if (
+                    not course_allowed(config, course)
+                    or course.id != rec.course_id
+                    or raw.get("id") != rec.quiz_instance_id
+                ):
+                    continue
+                closing = _unix_to_dt(raw.get("timeclose"))
+                opening = _unix_to_dt(raw.get("timeopen"))
+                if closing is None:
+                    continue
+                seconds = int(raw.get("timelimit") or 0)
+                start = start_time(opening, closing, seconds, config.quiz_fallback_minutes)
+                if (rec.timeopen, rec.timeclose, rec.timelimit_seconds, rec.fallback_at) != (
+                    opening,
+                    closing,
+                    seconds,
+                    start,
+                ):
+                    rec = rec.model_copy(
+                        update={
+                            "timeopen": opening,
+                            "timeclose": closing,
+                            "timelimit_seconds": seconds,
+                            "fallback_at": start,
+                            "updated_at": now,
+                        }
+                    )
+                    state.quizzes[key] = rec
+                    mutated = True
+                    if not dry_run and now < closing:
+                        await self._notify(
+                            "Horario actualizado. " + format_quiz_scheduled_message(rec),
+                            sender=sender,
+                        )
+                        continue
             if now >= rec.timeclose:
                 state.quizzes[key] = rec.model_copy(
                     update={"status": "expired", "updated_at": now, "detail": "deadline passed"}
@@ -573,22 +680,37 @@ class AutoQuizCoordinator:
                     continue
                 if client is None or user_id is None:
                     raise ConfigurationError("Moodle session required for quiz fallback")
-                done = await execute_scheduled_quiz(
-                    client=client,
-                    user_id=user_id,
-                    config_dir=self.config_dir,
-                    quiz_store=self.quiz_store,
-                    config=config,
-                    record=rec,
-                    mode="fallback",
-                    run_quiz=run_quiz,
-                    site_url=site_url,
-                    now=now,
-                )
-                # Reload state in case execute_scheduled_quiz saved "running"
-                state = self.quiz_store.load()
+                if not fresh:
+                    continue
+                info = await inspect_live_quiz(client, user_id, *fresh, target=target, now=now)
+                if info.problems:
+                    done = rec.model_copy(
+                        update={
+                            "status": "aborted_owner_activity"
+                            if info.has_owner_attempt
+                            else "rejected",
+                            "updated_at": now,
+                            "detail": "; ".join(info.problems),
+                        }
+                    )
+                else:
+                    self.quiz_store.save(state)
+                    done = await execute_scheduled_quiz(
+                        client=client,
+                        user_id=user_id,
+                        config_dir=self.config_dir,
+                        quiz_store=self.quiz_store,
+                        config=config,
+                        record=rec,
+                        mode="fallback",
+                        run_quiz=run_quiz,
+                        site_url=site_url,
+                        now=fixed_time or datetime.now(UTC),
+                    )
+
                 done = done.model_copy(update={"notified_final": True})
                 state.quizzes[key] = done
+                self.quiz_store.save(state)
                 mutated = True
                 if done.status == "completed_fallback":
                     summary.executed_fallback.append(done)
@@ -609,16 +731,10 @@ class AutoQuizCoordinator:
                 self.quiz_store.save(state)
             return summary
 
-        live_quizzes = await fetch_live_quizzes(client, snapshot)
+        now = fixed_time or datetime.now(UTC)
         if record_quiz_first_seen(state, live_quizzes, now):
             mutated = True
 
-        target = resolve_quiz_target(
-            MoodleTargetStore(self.config_dir),
-            config,
-            site_url=site_url or client.site,
-            user_id=user_id,
-        )
         for course, raw in live_quizzes:
             reason = evaluate_quiz_trigger(config, state, course, raw, now=now)
             if reason is None:
@@ -631,7 +747,9 @@ class AutoQuizCoordinator:
 
             info = await inspect_live_quiz(client, user_id, course, raw, target=target, now=now)
             close_dt = info.timeclose or (now + timedelta(minutes=config.margin_minutes))
-            fallback_at = close_dt - timedelta(minutes=config.quiz_fallback_minutes)
+            fallback_at = start_time(
+                info.timeopen, close_dt, info.timelimit_seconds, config.quiz_fallback_minutes
+            )
             short_code = _quiz_code(course.id, info.cmid, close_dt)
 
             if info.problems:
@@ -684,6 +802,7 @@ class AutoQuizCoordinator:
             mutated = True
             summary.scheduled.append(rec)
             await self._notify(format_quiz_scheduled_message(rec, html=True), sender=sender)
+            self.quiz_store.save(state)
 
         if mutated and not dry_run:
             self.quiz_store.save(state)
@@ -728,10 +847,14 @@ class AutoQuizTelegramController:
 
         if cmd == "/quizzespendientes":
             return self._list(html=html)
-        if cmd == "/cancelarquiz":
-            return self._cancel(arg, html=html)
-        if cmd == "/correrquiz":
-            return await self._run_now(arg, html=html)
+        try:
+            with self.quiz_store.exclusive():
+                if cmd == "/cancelarquiz":
+                    return self._cancel(arg, html=html)
+                if cmd == "/correrquiz":
+                    return await self._run_now(arg, html=html)
+        except PonkiError as exc:
+            return Fmt(html=html).esc(exc)
         return f"Comando no reconocido: {Fmt(html=html).code(cmd)}."
 
     def _list(self, *, html: bool) -> str:
@@ -790,13 +913,43 @@ class AutoQuizTelegramController:
         rec = self.quiz_store.find_by_code(state, ref)
         if rec is None:
             return f"No encontré ningún cuestionario programado con código {fmt.code(ref)}."
+        if ref.casefold() != rec.code.casefold():
+            return "Para iniciar por ID, usa /iniciarquiz ID y confirma el intento."
         if rec.status != "scheduled":
-            return f"Ese cuestionario ya está en estado {fmt.b(rec.status)}: no hice nada."
+            return f"Estado {fmt.b(rec.status)}. Revisa /examenes para comprobar si puedes iniciar."
         if self.client_factory is None:
             return "No hay sesión de UEDi configurada en la PC."
         config = self.config_store.load()
         try:
             async with self.client_factory() as (client, user_id, site_url):
+                snapshot = SnapshotStore(self.quiz_store.path.parent.parent).load()
+                if not snapshot:
+                    return "Sin cursos sincronizados."
+                live = await fetch_live_quizzes(client, snapshot)
+                matches = [
+                    (c, q)
+                    for c, q in live
+                    if c.id == rec.course_id
+                    and q.get("coursemodule") == rec.cmid
+                    and q.get("id") == rec.quiz_instance_id
+                    and course_allowed(config, c)
+                ]
+                if len(matches) != 1:
+                    return "No encontré el cuestionario activo. Consulta /examenes."
+                target = resolve_quiz_target(
+                    MoodleTargetStore(self.config_dir), config, site_url=site_url, user_id=user_id
+                )
+                info = await inspect_live_quiz(
+                    client, user_id, *matches[0], target=target, now=self.now()
+                )
+                if info.problems:
+                    return fmt.esc("; ".join(info.problems))
+                if (info.timeopen, info.timeclose, info.timelimit_seconds) != (
+                    rec.timeopen,
+                    rec.timeclose,
+                    rec.timelimit_seconds,
+                ):
+                    return "Cambió el horario. Consulta /examenes."
                 done = await execute_scheduled_quiz(
                     client=client,
                     user_id=user_id,

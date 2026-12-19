@@ -293,31 +293,35 @@ async def test_full_autoquiz_lifecycle_notifies_executes_once_and_feeds_nightly_
         assert f"/cancelarquiz {code}" in sent_texts[0]
         assert f"/correrquiz {code}" in sent_texts[0]
 
-        # Tick 2 (T - 20 min): still before T - 10 min -> nothing runs
+        assert t1.scheduled[0].fallback_at == datetime.fromtimestamp(
+            int(close_at.timestamp()), UTC
+        ) - timedelta(minutes=25)
+        # Tick 2: still before the recommended start.
         t2 = await coord.tick(
             client=client,
             user_id=7,
             snapshot=snap,
             run_quiz=fake_run_quiz,
             site_url=DEFAULT_SITE,
-            now=close_at - timedelta(minutes=20),
+            now=close_at - timedelta(minutes=26),
             sender=sender,
         )
         assert not t2.executed_fallback
         assert executed_payloads == []
 
-        # Tick 3 (T - 9 min): executes once, notifies Telegram, and feeds p:practica automatically!
+        # Tick 3 (T - 25 min): executes once, notifies Telegram, and feeds p:practica automatically!
         t3 = await coord.tick(
             client=client,
             user_id=7,
             snapshot=snap,
             run_quiz=fake_run_quiz,
             site_url=DEFAULT_SITE,
-            now=close_at - timedelta(minutes=9),
+            now=close_at - timedelta(minutes=25),
             sender=sender,
         )
         assert len(t3.executed_fallback) == 1
         assert t3.executed_fallback[0].status == "completed_fallback"
+        assert executed_payloads[0].execution.exam_timeout_ms == 1_200_000
         assert len(executed_payloads) == 1
         assert "p:practica" in sent_texts[-1]
 
@@ -541,3 +545,161 @@ async def test_telegram_cancelarquiz_correrquiz_and_cli_flags(
     assert res_st.exit_code == 0, res_st.output
     assert "Auto-quiz fallback" in res_st.output
     assert "T - 12 min" in res_st.output
+
+
+@pytest.mark.parametrize(("limit", "lead"), [(0, 10), (15, 20), (30, 35), (60, 65), (90, 95)])
+def test_quiz_start_reserves_attempt_and_buffer(limit, lead):
+    from ponki_worker.quizzes.timing import start_time
+
+    close = datetime(2026, 12, 18, 18, tzinfo=UTC)
+    assert start_time(None, close, limit * 60, 10) == close - timedelta(minutes=lead)
+    opening = close - timedelta(minutes=7)
+    assert start_time(opening, close, limit * 60, 10) == opening
+    assert start_time(None, close, 300, 25) == close - timedelta(minutes=25)
+
+
+async def test_early_discovery_and_reschedule_for_long_quiz(tmp_path):
+    now = datetime.now(UTC).replace(microsecond=0)
+    moodle = FakeQuizMoodle(timeclose=now + timedelta(minutes=99))
+    moodle.timelimit = 5400
+    _seed_target(tmp_path)
+    config = AutoSubmitConfigStore(tmp_path)
+    config.save(AutoSubmitConfig(enabled=True, auto_quiz_enabled=True))
+    store = AutoQuizStore(tmp_path)
+    coord = AutoQuizCoordinator(config_dir=tmp_path, config_store=config, quiz_store=store)
+
+    async def fail(_payload):
+        pytest.fail("rescheduled exam must not open")
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+    ) as client:
+        first = await coord.tick(
+            client=client, user_id=7, snapshot=_snapshot(now), now=now, run_quiz=fail
+        )
+        assert first.scheduled[0].fallback_at == now + timedelta(minutes=4)
+        moodle.timeclose += timedelta(hours=2)
+        later = await coord.tick(
+            client=client,
+            user_id=7,
+            snapshot=_snapshot(now),
+            now=now + timedelta(minutes=5),
+            run_quiz=fail,
+        )
+        assert not later.executed_fallback
+        assert store.load().quizzes["88"].fallback_at == now + timedelta(minutes=124)
+
+
+async def test_manual_live_exam_flow_without_scheduled_fallback(tmp_path):
+    now = datetime.now(UTC).replace(microsecond=0)
+    moodle = FakeQuizMoodle(timeclose=now + timedelta(hours=4))
+    moodle.timelimit = 3600
+    _seed_target(tmp_path)
+    config = AutoSubmitConfigStore(tmp_path)
+    store = AutoQuizStore(tmp_path)
+    snaps = SnapshotStore(tmp_path)
+    snaps.save(_snapshot(now))
+    calls = []
+
+    @asynccontextmanager
+    async def factory():
+        async with MoodleClient(
+            DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle)
+        ) as client:
+            yield client, 7, DEFAULT_SITE
+
+    async def run(payload):
+        calls.append(payload)
+        return QuizJobResult(
+            quiz_run_id=payload.quiz_run_id,
+            execution_status=ExecutionStatus.COMPLETED,
+            evaluation_status=EvaluationStatus.PENDING,
+            questions_total=1,
+            questions_answered=1,
+            duration_ms=20,
+        )
+
+    ctrl = AutoQuizTelegramController(
+        config_dir=tmp_path,
+        config_store=config,
+        quiz_store=store,
+        client_factory=factory,
+        run_quiz=run,
+        now=lambda: now,
+    )
+    notifications = []
+
+    def send(req):
+        notifications.append(json.loads(req.content)["text"])
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(send),
+    )
+    bot = Bot(sender, BotStore(tmp_path), snaps, None, autoquiz=ctrl)
+    listing = await bot.answer("/examenes")
+    assert "60 min" in listing
+    assert "88" in listing
+    assert not store.load().quizzes
+    assert "Recordatorio" in await bot.answer("/recordarquiz 88")
+    assert not calls
+    assert bot.exams
+    page = await bot.exams.screen("iniciarquiz 88")
+    assert page.reply_markup
+    buttons = page.reply_markup["inline_keyboard"]
+    assert buttons[0][0]["url"].endswith("/mod/quiz/view.php?id=88")
+    command = "/" + buttons[-1][0]["callback_data"].removeprefix("exam:")
+    assert "confirmar" in command
+    now += timedelta(minutes=3)
+    assert "vencida" in await bot.answer(command)
+    assert not calls
+    moodle.timeopen = now + timedelta(hours=1)
+    assert "todavía no" in await bot.answer("/iniciarquiz 88")
+    moodle.timeopen = None
+    moodle.attempts = [{"id": 4, "state": "inprogress"}]
+    assert "intento iniciado" in await bot.answer("/iniciarquiz 88")
+    moodle.attempts = []
+    now = moodle.timeclose - timedelta(minutes=69)
+    await bot.announce()
+    await bot.announce()
+    assert len(notifications) == 1
+    command = (await bot.answer("/iniciarquiz 88")).splitlines()[-1]
+    moodle.timelimit = 5400
+    assert "cambiados" in await bot.answer(command)
+    page = await bot.answer("/iniciarquiz 88")
+    assert "Solo quedan" in page
+    assert not calls
+    command = page.splitlines()[-1]
+    assert "ejecutado" in await bot.answer(command)
+    await bot.answer(command)
+    assert len(calls) == 1
+    assert calls[0].execution.exam_timeout_ms == 69 * 60 * 1000 - 15000
+    assert store.load().quizzes["88"].status == "completed_manual"
+
+
+def test_implicit_timeout_is_not_persisted_as_owner_cap(tmp_path):
+    from ponki_contracts.quizzes import QuizUserDefaults
+    from ponki_worker.integrations.moodle.session import LocalQuizDefaultsStore
+
+    store = LocalQuizDefaultsStore(tmp_path)
+    defaults = QuizUserDefaults()
+    store.save(defaults)
+    assert "exam_timeout_ms" not in store.load().execution.model_fields_set
+    defaults = defaults.model_copy(
+        update={"execution": defaults.execution.model_copy(update={"exam_timeout_ms": 600_000})}
+    )
+    store.save(defaults)
+    assert "exam_timeout_ms" in store.load().execution.model_fields_set
+
+
+def test_automatic_and_manual_execution_are_mutually_exclusive(tmp_path):
+    from ponki_worker.errors import ConfigurationError
+
+    store = AutoQuizStore(tmp_path)
+    with (
+        store.exclusive(),
+        pytest.raises(ConfigurationError, match="en curso"),
+        AutoQuizStore(tmp_path).exclusive(),
+    ):
+        pytest.fail("duplicate initiation")

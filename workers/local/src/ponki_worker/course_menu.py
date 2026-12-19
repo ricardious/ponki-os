@@ -11,6 +11,7 @@ SHORTCUTS = {
     "borradores": "📄 Borradores",
     "procesos": "⏳ Procesos",
     "cursos": "📚 Cursos",
+    "examenes": "📝 Exámenes",
     "resumen": "Resumen",
     "ayuda": "Ayuda",
 }

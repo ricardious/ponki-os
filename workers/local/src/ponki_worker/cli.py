@@ -1547,7 +1547,7 @@ def academic_autosubmit_status(ctx: typer.Context) -> None:
         "[green]yes[/]" if config.auto_quiz_enabled else "[yellow]no[/]",
     )
     table.add_row("Quiz target", config.quiz_target or "(auto-match site)")
-    table.add_row("Quiz fallback margin", f"T - {config.quiz_fallback_minutes} min")
+    table.add_row("Minimum quiz lead", f"T - {config.quiz_fallback_minutes} min")
     table.add_row("Allow courses", ", ".join(config.allow_courses) or "(all)")
     table.add_row("Deny courses", ", ".join(config.deny_courses) or "(none)")
     hours = (
@@ -1648,7 +1648,7 @@ def academic_autosubmit_enable(
         bool | None,
         typer.Option(
             "--auto-quiz/--no-auto-quiz",
-            help="Also watch & run automatic T-10min fallback for open quizzes (ADR-0028).",
+            help="Also watch & run duration-aware fallback for open quizzes (ADR-0028).",
         ),
     ] = None,
     quiz_target: Annotated[
@@ -1661,7 +1661,10 @@ def academic_autosubmit_enable(
     quiz_fallback: Annotated[
         int | None,
         typer.Option(
-            "--quiz-fallback", min=2, max=60, help="Run quiz fallback T-N min before close."
+            "--quiz-fallback",
+            min=2,
+            max=60,
+            help="Minimum quiz lead in minutes. Timed quizzes reserve duration plus 5 min.",
         ),
     ] = None,
     allow_course: Annotated[
@@ -1747,6 +1750,12 @@ def academic_autosubmit_disable(ctx: typer.Context) -> None:
 @autosubmit_app.command("run")
 def academic_autosubmit_run(
     ctx: typer.Context,
+    quizzes_only: Annotated[
+        bool, typer.Option("--quizzes-only", help="Check quizzes only.")
+    ] = False,
+    assignments_only: Annotated[
+        bool, typer.Option("--assignments-only", help="Check assignments only.")
+    ] = False,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Show what would trigger without calling AI or Moodle."),
@@ -1766,7 +1775,11 @@ def academic_autosubmit_run(
         ),
     ] = False,
 ) -> None:
-    """Run one ADR-0028 check cycle (fallbacks at T-10min first, then eligible drafts)."""
+    """Check assignment and quiz windows (ADR-0028)."""
+    if quizzes_only and assignments_only:
+        raise _abort("Choose only one scope.")
+    if quizzes_only:
+        refresh = False
     state = _state(ctx)
     paths = state.agent_paths()
     config_store, draft_store, journal, inbox = _autosubmit_stores(state)
@@ -1783,6 +1796,8 @@ def academic_autosubmit_run(
         )
         return
 
+    if quizzes_only and not config.auto_quiz_enabled:
+        return
     snapshot = _snapshot(state)
     notes_store = _notes_store(state) if config.save_to_obsidian else None
     coordinator = AutoSubmitCoordinator(
@@ -1814,8 +1829,16 @@ def academic_autosubmit_run(
     async def go() -> tuple[TickSummary, QuizTickSummary]:
         nonlocal snapshot
         if dry_run and not refresh:
-            assign_res = await coordinator.tick(snapshot=snapshot, dry_run=True)
-            quiz_res = await quiz_coordinator.tick(snapshot=snapshot, dry_run=True)
+            assign_res = (
+                TickSummary()
+                if quizzes_only
+                else await coordinator.tick(snapshot=snapshot, dry_run=True)
+            )
+            quiz_res = (
+                QuizTickSummary()
+                if assignments_only
+                else await quiz_coordinator.tick(snapshot=snapshot, dry_run=True)
+            )
             return assign_res, quiz_res
         session = sessions.load()
         async with submit_writer(session.site, session.token, transport=state.transport) as client:
@@ -1823,20 +1846,28 @@ def academic_autosubmit_run(
                 snapshot = await refresh_assignments(client, snapshot, now=utcnow())
                 if not dry_run:
                     snapshot_store.save_assignments(snapshot)
-            assign_res = await coordinator.tick(
-                client=client,
-                snapshot=snapshot,
-                run_agent=run_agent,
-                dry_run=dry_run,
-                sender=sender,
+            assign_res = (
+                TickSummary()
+                if quizzes_only
+                else await coordinator.tick(
+                    client=client,
+                    snapshot=snapshot,
+                    run_agent=run_agent,
+                    dry_run=dry_run,
+                    sender=sender,
+                )
             )
-            quiz_res = await quiz_coordinator.tick(
-                client=client,
-                user_id=session.user_id,
-                snapshot=snapshot,
-                site_url=session.site,
-                dry_run=dry_run,
-                sender=sender,
+            quiz_res = (
+                QuizTickSummary()
+                if assignments_only
+                else await quiz_coordinator.tick(
+                    client=client,
+                    user_id=session.user_id,
+                    snapshot=snapshot,
+                    site_url=session.site,
+                    dry_run=dry_run,
+                    sender=sender,
+                )
             )
             return assign_res, quiz_res
 

@@ -1820,11 +1820,18 @@ def academic_autosubmit_run(
         if tg_config is not None:
             sender = TelegramSender(tg_config, transport=state.transport)
 
-    async def run_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
+    async def run_agent(
+        prompt: str,
+        timeout_seconds: int,
+        *,
+        images: list[tuple[str, bytes]] | None = None,
+    ) -> AgentOutput:
         adapter = next(a for a in adapters(paths) if a.name == config.agent)
         if problem := (await agent_problems(paths))[adapter.name]:
             raise ConfigurationError(f"{adapter.name}: {problem}")
-        return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=timeout_seconds)
+        return await AgentRunner(adapter, paths).run_local(
+            prompt, timeout_seconds=timeout_seconds, images=images
+        )
 
     async def go() -> tuple[TickSummary, QuizTickSummary]:
         nonlocal snapshot

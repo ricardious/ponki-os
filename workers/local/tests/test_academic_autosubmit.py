@@ -2388,3 +2388,135 @@ async def test_missing_instructions_buttons_and_reply(draft_chat):
     assert "estados de un proceso" in await bot.answer("/materiales 9")
     assert not prompts
     assert not controller.draft_store.load().drafts
+
+
+async def test_image_only_assignment_passes_image_to_ai_and_generates_draft(tmp_path):
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    moodle.attachments["enunciado.png"] = fake_png
+    moodle.extra["intro"] = (
+        f'<p><img src="{DEFAULT_SITE}/pluginfile.php/1/f/enunciado.png" alt="enunciado"></p>'
+    )
+    moodle.extra["introfiles"] = [
+        {
+            "filename": "enunciado.png",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/enunciado.png",
+            "filesize": len(fake_png),
+            "mimetype": "image/png",
+        }
+    ]
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+    calls: list[tuple[str, list[tuple[str, bytes]] | None]] = []
+
+    async def agent(prompt, _timeout, *, images=None):
+        calls.append((prompt, images))
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(summary=_agent_json())
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="manual",
+            run_agent=agent,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "draft_ready"
+    assert len(calls) == 2
+    gen_prompt, gen_images = calls[0]
+    rev_prompt, rev_images = calls[1]
+    assert "/workspace/image_0.png" in gen_prompt
+    assert gen_images == [("enunciado.png", fake_png)]
+    assert "image_0.png" in rev_prompt
+    assert rev_images == [("enunciado.png", fake_png)]
+
+
+async def test_image_attachment_ai_decides_insufficient(tmp_path):
+    from ponki_worker.academic import brief
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"1" * 24
+    moodle.attachments["captura.png"] = fake_png
+    moodle.extra["intro"] = ""
+    moodle.extra["introattachments"] = [
+        {
+            "filename": "captura.png",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/captura.png",
+            "filesize": len(fake_png),
+            "mimetype": "image/png",
+        }
+    ]
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+    seen_images: list[list[tuple[str, bytes]] | None] = []
+
+    async def agent(prompt, _timeout, *, images=None):
+        seen_images.append(images)
+        return AgentOutput(summary='{"insufficient": true}')
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        with pytest.raises(brief.IncompleteError, match="Falta el enunciado"):
+            await generate_draft_bundle(
+                client,
+                store,
+                config,
+                course_id=10,
+                assignment_id=9,
+                trigger_reason="manual",
+                run_agent=agent,
+                now=moodle.due - timedelta(minutes=30),
+            )
+
+    assert seen_images == [[("captura.png", fake_png)]]
+
+
+def test_agent_adapters_attach_staged_workspace_images(tmp_path, monkeypatch):
+    from ponki_contracts.jobs import AgentRunPayload
+    from ponki_worker.agents import codex as codex_mod
+    from ponki_worker.agents import opencode as opencode_mod
+    from ponki_worker.agents.base import AgentPaths, stage_workspace_images
+
+    workspace = tmp_path / "ws"
+    state = tmp_path / "state"
+    workspace.mkdir()
+    state.mkdir()
+    staged = stage_workspace_images(workspace, [("enunciado.png", b"\x89PNG\r\n\x1a\n123")])
+    assert staged == ["image_0.png"]
+
+    fake_bin = tmp_path / "bin" / "codex"
+    fake_bin.parent.mkdir()
+    fake_bin.write_bytes(b"\x7fELF")
+    paths = AgentPaths(tmp_path / "cfg", tmp_path / "data")
+    payload = AgentRunPayload(prompt="inspect image", timeout_seconds=60)
+
+    monkeypatch.setattr(codex_mod, "native_binary", lambda: fake_bin)
+    codex_spec = codex_mod.CodexAdapter(paths).spec(payload, workspace=workspace, state=state)
+    assert "-i" in codex_spec.argv
+    assert "/workspace/image_0.png" in codex_spec.argv
+
+    monkeypatch.setattr(opencode_mod.OpenCodeAdapter, "binary", staticmethod(lambda: fake_bin))
+    monkeypatch.setattr(opencode_mod, "supported", lambda _b: True)
+    oc_settings = opencode_mod.OpenCodeSettings(
+        model="openai/gpt-4o", allowed_hosts=frozenset({"api.openai.com"})
+    )
+    (state / "auth.json").write_text(
+        json.dumps({"openai": {"type": "api", "key": "sk-test"}}), encoding="utf-8"
+    )
+    oc_spec = opencode_mod.OpenCodeAdapter(paths, profile=oc_settings).spec(
+        payload, workspace=workspace, state=state
+    )
+    assert "--file" in oc_spec.argv
+    assert "/workspace/image_0.png" in oc_spec.argv

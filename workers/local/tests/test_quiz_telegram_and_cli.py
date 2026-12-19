@@ -638,3 +638,108 @@ async def test_telegram_moodle_url_only_with_defaults_nl_review_and_unregistered
     assert created[-1].quiz_id == "42"
     assert created[-1].execution is not None
     assert created[-1].execution.question_timeout_ms == 5_000
+
+
+def test_cli_quiz_connections_login_opens_browser_and_persists_cookies(tmp_path, monkeypatch):
+    from ponki_contracts.quizzes import MoodleConnectionStatus
+    from ponki_worker.cli import CliState, app
+    from ponki_worker.credentials import CredentialStore
+    from ponki_worker.integrations.moodle.session import MoodleTargetStore
+    from ponki_worker.quizzes import cli as quiz_cli
+
+    runner = CliRunner()
+    state = CliState(
+        api_url="https://api.example.test",
+        store=CredentialStore(tmp_path / "cfg"),
+        data_dir=tmp_path / "data",
+    )
+    res_add = runner.invoke(
+        app,
+        [
+            "quiz",
+            "connections",
+            "add",
+            "--slug",
+            "uedi-web",
+            "--label",
+            "UEDi Web",
+            "--url",
+            "https://lab.example.edu/campus",
+            "--auth-mode",
+            "persistent_session",
+            "--default",
+            "--local-only",
+        ],
+        obj=state,
+    )
+    assert res_add.exit_code == 0, res_add.output
+
+    captured: dict[str, object] = {}
+
+    async def fake_open_browser(target, *, login_url, wait_for_user, config_dir=None):
+        captured["slug"] = target.slug
+        captured["login_url"] = login_url
+        captured["config_dir"] = config_dir
+        await wait_for_user()
+        return {"MoodleSession": "secret-session-cookie-value"}
+
+    monkeypatch.setattr(quiz_cli, "open_manual_login_browser", fake_open_browser)
+
+    res_login = runner.invoke(
+        app,
+        ["quiz", "connections", "login", "uedi-web"],
+        input="\n",
+        obj=state,
+    )
+    assert res_login.exit_code == 0, res_login.output
+    assert "secret-session-cookie-value" not in res_login.output
+    assert captured["slug"] == "uedi-web"
+    assert captured["login_url"] == "https://lab.example.edu/campus/login/index.php"
+
+    saved = MoodleTargetStore(tmp_path / "cfg").require_authorized("uedi-web")
+    assert saved.connection_status is MoodleConnectionStatus.CONNECTED
+    assert saved.cookies == {"MoodleSession": "secret-session-cookie-value"}
+
+    # --no-browser prepares the profile without launching Chromium
+    called_no_browser = False
+
+    async def should_not_open(*args, **kwargs):
+        nonlocal called_no_browser
+        called_no_browser = True
+        return {}
+
+    monkeypatch.setattr(quiz_cli, "open_manual_login_browser", should_not_open)
+    res_no_browser = runner.invoke(
+        app,
+        ["quiz", "connections", "login", "uedi-web", "--no-browser"],
+        obj=state,
+    )
+    assert res_no_browser.exit_code == 0, res_no_browser.output
+    assert not called_no_browser
+    assert "Persistent browser profile prepared" in _plain(res_no_browser.output)
+
+
+async def test_open_manual_login_browser_missing_playwright(tmp_path, monkeypatch):
+    import pytest
+
+    from ponki_worker.integrations.moodle import browser as moodle_browser
+    from ponki_worker.integrations.moodle.errors import MoodleSessionError
+    from ponki_worker.integrations.moodle.session import MoodleLabTarget
+
+    monkeypatch.setattr(moodle_browser, "playwright_installed", lambda: False)
+    target = MoodleLabTarget(
+        slug="uedi-web",
+        label="UEDi Web",
+        base_url="https://lab.example.edu/campus",
+    )
+
+    async def noop() -> None:
+        return None
+
+    with pytest.raises(MoodleSessionError, match="Playwright"):
+        await moodle_browser.open_manual_login_browser(
+            target,
+            login_url="https://lab.example.edu/campus/login/index.php",
+            wait_for_user=noop,
+            config_dir=tmp_path,
+        )

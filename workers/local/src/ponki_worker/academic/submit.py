@@ -141,7 +141,14 @@ def brief_digest(item: dict[str, Any]) -> str:
         for f in item.get("introattachments") or []
         if isinstance(f, dict)
     ]
-    data = [item.get("name"), item.get("intro"), files]
+    data: list[Any] = [item.get("name"), item.get("intro"), files]
+    intro_files = [
+        [f.get(key) for key in ("filename", "filesize", "timemodified", "contenthash")]
+        for f in item.get("introfiles") or []
+        if isinstance(f, dict)
+    ]
+    if intro_files:
+        data.append(intro_files)
     return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 

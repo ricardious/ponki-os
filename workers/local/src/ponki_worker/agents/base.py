@@ -9,7 +9,7 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
@@ -43,6 +43,35 @@ RETENTION_SECONDS = 30 * 24 * 3600
 STALE_SESSION_SECONDS = 2 * 3600
 SESSION_PREFIX = "session-"
 MAX_AUTH_BYTES = 256 * 1024
+WORKSPACE_IMAGE_TYPES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
+
+
+def workspace_images(workspace: Path) -> list[Path]:
+    """Return regular image files placed at the root of an isolated agent workspace."""
+    if not workspace.is_dir():
+        return []
+    return [
+        entry
+        for entry in sorted(workspace.iterdir(), key=lambda p: p.name)
+        if not entry.is_symlink()
+        and entry.is_file()
+        and entry.suffix.lower() in WORKSPACE_IMAGE_TYPES
+    ]
+
+
+def stage_workspace_images(workspace: Path, images: Sequence[tuple[str, bytes]]) -> list[str]:
+    """Write validated image attachments into an isolated workspace with safe filenames."""
+    staged: list[str] = []
+    for idx, (name, raw) in enumerate(images):
+        ext = Path(name).suffix.lower()
+        if ext not in WORKSPACE_IMAGE_TYPES or not raw:
+            continue
+        safe_name = f"image_{idx}{ext}"
+        write_private(workspace / safe_name, raw)
+        staged.append(safe_name)
+    return staged
+
+
 MIN_SECRET_LENGTH = 16
 # Leaves room in the API's 64 KiB body for the lease token and JSON envelope.
 MAX_RESULT_BYTES = 60_000
@@ -139,7 +168,13 @@ class AgentRunner:
             await ctx.checkpoint()
             return await self._run(payload, ctx)
 
-    async def run_local(self, prompt: str, *, timeout_seconds: int = 900) -> AgentOutput:
+    async def run_local(
+        self,
+        prompt: str,
+        *,
+        timeout_seconds: int = 900,
+        images: Sequence[tuple[str, bytes]] | None = None,
+    ) -> AgentOutput:
         """Run read-only in an empty workspace, outside the API: nothing reaches the cloud.
 
         The log holds the owner's material, so it is kept only when the run fails. A cut answer
@@ -157,7 +192,10 @@ class AgentRunner:
                 tempfile.TemporaryDirectory(prefix=SESSION_PREFIX, dir=runs) as workspace,
                 tempfile.TemporaryDirectory(prefix=SESSION_PREFIX, dir=runs) as state,
             ):
-                result, secrets = await self._execute(payload, Path(workspace), Path(state))
+                ws_path = Path(workspace)
+                if images:
+                    stage_workspace_images(ws_path, images)
+                result, secrets = await self._execute(payload, ws_path, Path(state))
         output = self._adapter.parse(result.stdout)
         if result.timed_out or result.exit_code != 0 or output is None:
             log = self._paths.logs / f"local-{uuid4()}.log"

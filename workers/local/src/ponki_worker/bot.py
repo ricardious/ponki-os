@@ -6,6 +6,7 @@ message can at most produce a wrong answer, never an action.
 """
 
 import asyncio
+import inspect
 import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -877,7 +878,12 @@ class Bot:
                         "Te aviso cuando haya un borrador o si encuentro un problema."
                     )
 
-            async def draft_agent(prompt: str, timeout_seconds: int) -> AgentOutput:
+            async def draft_agent(
+                prompt: str,
+                timeout_seconds: int,
+                *,
+                images: list[tuple[str, bytes]] | None = None,
+            ) -> AgentOutput:
                 reviewing = request.action == "revisar" or prompt.startswith(brief.REVIEW)
                 if process:
                     process.stage = "Preparando el agente"
@@ -908,7 +914,10 @@ class Bot:
                         )
                     typing = asyncio.create_task(self._typing())
                 try:
-                    output = await ask(prompt)
+                    if images and "images" in inspect.signature(ask).parameters:
+                        output = await ask(prompt, images=images)
+                    else:
+                        output = await ask(prompt)
                 finally:
                     if typing is not None:
                         typing.cancel()

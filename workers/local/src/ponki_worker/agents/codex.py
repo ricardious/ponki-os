@@ -11,6 +11,7 @@ from ponki_worker.agents.base import (
     is_elf,
     json_events,
     read_auth,
+    workspace_images,
 )
 from ponki_worker.isolation import Mount, SandboxSpec
 
@@ -99,6 +100,8 @@ class CodexAdapter:
             argv += ["-c", f'model_reasoning_effort="{self._effort}"']
         for feature in DISABLED_FEATURES:
             argv += ["--disable", feature]
+        for img in workspace_images(workspace):
+            argv += ["-i", f"/workspace/{img.name}"]
         return SandboxSpec(
             argv=(*argv, "-"),
             workspace=workspace,

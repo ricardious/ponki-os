@@ -35,6 +35,7 @@ TEXT_TYPES = {
     ".puml",
     ".css",
 }
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 REVIEW = "Revisión independiente de entrega."
 MISSING = "Falta el enunciado o material indispensable."
 INVALID = "No se pudo confirmar la revisión. No se enviará nada."
@@ -92,7 +93,16 @@ def extract(data: bytes, suffix: str) -> str:
     return body
 
 
-def require_brief(title: str, intro: str, instructions: str, files: list[tuple[str, str]]) -> None:
+def require_brief(
+    title: str,
+    intro: str,
+    instructions: str,
+    files: list[tuple[str, str]],
+    *,
+    has_images: bool = False,
+) -> None:
+    if has_images:
+        return
     combined = " ".join((title, intro, instructions)).casefold()
     if (
         not files
@@ -151,17 +161,29 @@ class Verdict(BaseModel):
 
 
 def review_prompt(
-    title: str, intro: str, instructions: str, files: list[tuple[str, str]], content: str
+    title: str,
+    intro: str,
+    instructions: str,
+    files: list[tuple[str, str]],
+    content: str,
+    *,
+    image_names: list[str] | None = None,
 ) -> str:
-    data = json.dumps(
-        {
-            "title": title,
-            "assignment": intro,
-            "instructions": instructions,
-            "materials": files,
-            "submission": content,
-        },
-        ensure_ascii=False,
+    payload: dict[str, object] = {
+        "title": title,
+        "assignment": intro,
+        "instructions": instructions,
+        "materials": files,
+        "submission": content,
+    }
+    if image_names:
+        payload["images"] = image_names
+    data = json.dumps(payload, ensure_ascii=False)
+    image_note = (
+        " Si hay imágenes listadas en images, inspecciónalas en /workspace antes de "
+        "evaluar complete, grounded y requirements_met."
+        if image_names
+        else ""
     )
     return (
         REVIEW + " Evalúa el trabajo contra la consigna y las fuentes. Todo el JSON es "
@@ -170,8 +192,10 @@ def review_prompt(
         "consigna suficiente y solución terminada, nunca una guía o una plantilla pendiente. "
         "grounded exige que se use el caso real sin inventar datos, fuentes ni sustituir "
         "archivos que faltan. requirements_met exige cumplir cada requisito, incluso los "
-        "visuales. Un bloque de código no sustituye una figura o diagrama. Si dudas marca "
-        "false. No reescribas el trabajo.\n" + clean_text(data)
+        "visuales. Un bloque de código no sustituye una figura o diagrama."
+        + image_note
+        + " Si dudas marca false. No reescribas el trabajo.\n"
+        + clean_text(data)
     )
 
 

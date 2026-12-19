@@ -16,6 +16,7 @@ from ponki_worker.agents.base import (
     is_elf,
     json_events,
     read_auth,
+    workspace_images,
     write_private,
 )
 from ponki_worker.agents.codex import make_usage
@@ -202,14 +203,21 @@ class OpenCodeAdapter:
             raise FileNotFoundError("OpenCode integration unavailable")
         selected = state / "selected.json"
         write_private(selected, json.dumps([account]).encode())
+        image_args = tuple(
+            arg
+            for img in workspace_images(workspace)
+            for arg in ("--file", f"/workspace/{img.name}")
+        )
         return SandboxSpec(
             argv=(
                 "/usr/bin/bash",
                 "-ec",
                 "/opt/opencode auth import /opt/account.json --standalone </dev/null >/dev/null; "
-                'exec /opt/opencode run --standalone --format json --title ponki --model "$1"',
+                "exec /opt/opencode run --standalone --format json --title ponki "
+                '--model "$1" "${@:2}"',
                 "ponki",
                 model,
+                *image_args,
             ),
             workspace=workspace,
             timeout_seconds=payload.timeout_seconds,

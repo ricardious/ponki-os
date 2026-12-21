@@ -743,3 +743,66 @@ async def test_open_manual_login_browser_missing_playwright(tmp_path, monkeypatc
             wait_for_user=noop,
             config_dir=tmp_path,
         )
+
+
+async def test_persistent_session_authenticates_via_my_and_waits_for_silent_sso():
+    from ponki_contracts.quizzes import MoodleAuthMode
+    from ponki_worker.integrations.moodle.session import MoodleLabTarget
+    from ponki_worker.integrations.moodle.transports.browser import BrowserMoodleTransport
+
+    class FakeSession:
+        def __init__(self, steps):
+            self.steps = list(steps)
+            self.navigated: list[str] = []
+            self._idx = 0
+
+        async def navigate(self, url: str) -> None:
+            self.navigated.append(url)
+
+        async def evaluate(self, script: str):
+            if "document.readyState" in script:
+                return True
+            if "outerHTML" in script:
+                return "<html><body>oauth2</body></html>"
+            state = self.steps[min(self._idx, len(self.steps) - 1)]
+            self._idx += 1
+            return state["auth"]
+
+        async def current_url(self) -> str:
+            return self.steps[min(self._idx, len(self.steps) - 1)]["url"]
+
+        async def screenshot(self, selector: str | None = None):
+            return None
+
+        async def cookies(self) -> dict[str, str]:
+            return {"MoodleSession": "fresh"}
+
+        async def close(self) -> None:
+            return None
+
+    target = MoodleLabTarget(
+        slug="uedi-web",
+        label="UEDi Web",
+        base_url="https://lab.example.edu/campus",
+        auth_mode=MoodleAuthMode.PERSISTENT_SESSION,
+    )
+
+    # 1. Active session on /my/ never visits /login/index.php
+    sess_active = FakeSession([{"url": "https://lab.example.edu/campus/my/", "auth": True}])
+    t1 = BrowserMoodleTransport(target, sess_active)
+    res1 = await t1.authenticate()
+    assert res1 == {"authenticated": True, "relogin": False}
+    assert sess_active.navigated == ["https://lab.example.edu/campus/my/"]
+
+    # 2. Silent SSO starts on /auth/oauth2/ and redirects back to /my/ authenticated
+    sess_silent = FakeSession(
+        [
+            {"url": "https://lab.example.edu/campus/auth/oauth2/login.php", "auth": False},
+            {"url": "https://lab.example.edu/campus/auth/oauth2/login.php", "auth": False},
+            {"url": "https://lab.example.edu/campus/my/", "auth": True},
+        ]
+    )
+    t2 = BrowserMoodleTransport(target, sess_silent)
+    res2 = await t2.authenticate()
+    assert res2 == {"authenticated": True, "relogin": True}
+    assert sess_silent.navigated == ["https://lab.example.edu/campus/my/"]

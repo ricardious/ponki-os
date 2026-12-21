@@ -130,12 +130,15 @@ class PersistentBrowserService:
             context = await self._pw.chromium.launch_persistent_context(
                 str(profile), **launch_kwargs
             )
+            cookie_url = target.base_url.rstrip("/") + "/"
             if target.cookies:
-                cookie_entries = [
-                    {"name": k, "value": v, "url": target.base_url}
-                    for k, v in target.cookies.items()
-                ]
-                await context.add_cookies(cookie_entries)
+                existing = await context.cookies([cookie_url])
+                if not existing:
+                    cookie_entries = [
+                        {"name": k, "value": v, "url": cookie_url}
+                        for k, v in target.cookies.items()
+                    ]
+                    await context.add_cookies(cookie_entries)
             page = context.pages[0] if context.pages else await context.new_page()
             pw_session = PlaywrightBrowserSession(context, page, timeout_ms=self.timeout_ms)
             self._active_sessions.append(pw_session)
@@ -146,8 +149,9 @@ class PersistentBrowserService:
             raise MoodleSessionError("E_NO_TAB", "persistent browser failed to initialize")
         context = await self._browser.new_context(ignore_https_errors=False)
         if target.cookies:
+            cookie_url = target.base_url.rstrip("/") + "/"
             cookie_entries = [
-                {"name": k, "value": v, "url": target.base_url} for k, v in target.cookies.items()
+                {"name": k, "value": v, "url": cookie_url} for k, v in target.cookies.items()
             ]
             await context.add_cookies(cookie_entries)
         page = await context.new_page()
@@ -210,7 +214,8 @@ async def open_manual_login_browser(
         await page.goto(login_url)
         await wait_for_user()
         try:
-            raw_cookies = await context.cookies([target.base_url])
+            cookie_url = target.base_url.rstrip("/") + "/"
+            raw_cookies = await context.cookies([cookie_url])
             cookies = {
                 str(c["name"]): str(c["value"])
                 for c in raw_cookies

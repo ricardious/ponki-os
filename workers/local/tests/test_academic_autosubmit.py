@@ -2530,3 +2530,175 @@ def test_agent_adapters_attach_staged_workspace_images(tmp_path, monkeypatch):
     agy_content = json.loads(agy_spec.stdin)["message"]["content"]
     assert "read_file" in agy_content
     assert "/workspace/image_0.png" in agy_content
+
+
+async def test_introfiles_without_webservice_prefix_inline_data_uri_and_ocr(tmp_path, monkeypatch):
+    import base64
+
+    from ponki_worker.academic import autosubmit
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"2" * 32
+    moodle.attachments["captura.png"] = fake_png
+    b64 = base64.b64encode(fake_png).decode("ascii")
+    moodle.extra["intro"] = f'<p><img src="data:image/png;base64,{b64}"></p>'
+    moodle.extra["introfiles"] = [
+        {
+            "filename": "captura.png",
+            # Moodle URL without /webservice/ prefix and mismatched filesize
+            "fileurl": f"{DEFAULT_SITE}/pluginfile.php/1/f/captura.png",
+            "filesize": 9999,
+            "mimetype": "image/png",
+        }
+    ]
+    monkeypatch.setattr(autosubmit, "tesseract_available", lambda: True)
+    monkeypatch.setattr(autosubmit, "ocr_bytes", lambda _b: "Resuelve la integral de x^2 dx")
+
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+    captured: list[tuple[str, list[tuple[str, bytes]] | None]] = []
+
+    async def agent(prompt, _timeout, *, images=None):
+        captured.append((prompt, images))
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(summary=_agent_json())
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="manual",
+            run_agent=agent,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "draft_ready"
+    gen_prompt, gen_images = captured[0]
+    assert len(gen_images or []) == 2
+    assert "Resuelve la integral de x^2 dx" in gen_prompt
+    assert "image_0.png (OCR)" in gen_prompt
+
+
+async def test_failed_intro_image_download_reports_download_error(tmp_path):
+    from ponki_worker.academic import brief
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    moodle.attachments["no_existe.png"] = b'{"error":"filenotfound"}'
+    moodle.extra["intro"] = ""
+    moodle.extra["introfiles"] = [
+        {
+            "filename": "faltante.png",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/no_existe.png",
+            "filesize": 123,
+            "mimetype": "image/png",
+        }
+    ]
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+
+    async def should_not_run(_prompt, _timeout, *, images=None):
+        raise AssertionError("agent must not run when intro image download fails")
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        with pytest.raises(brief.IncompleteError, match="No pude descargar la imagen"):
+            await generate_draft_bundle(
+                client,
+                store,
+                config,
+                course_id=10,
+                assignment_id=9,
+                trigger_reason="manual",
+                run_agent=should_not_run,
+                now=moodle.due - timedelta(minutes=30),
+            )
+
+
+async def test_automatic_draft_rejects_unrenderable_zip_instead_of_corrupt_file(tmp_path):
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    moodle.file_configs["filetypeslist"] = ".zip"
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+
+    async def should_not_run(_prompt, _timeout):
+        raise AssertionError("agent must not generate plain text disguised as .zip")
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="margin",
+            run_agent=should_not_run,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "rejected"
+    assert not rec.deliverable_files
+    assert choose_file_extension(".zip,.java") == ".java"
+
+
+async def test_telegram_photo_attachment_saved_and_passed_to_agent(draft_chat, monkeypatch):
+    bot, controller, tg, moodle, _prompts = draft_chat
+    moodle.extra["intro"] = ""
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"J" * 32
+
+    async def fake_download(file_id: str, limit: int) -> bytes:
+        assert file_id == "photo_big"
+        assert len(fake_jpg) <= limit
+        return fake_jpg
+
+    monkeypatch.setattr(bot.sender, "download_document", fake_download)
+
+    tg.next_id += 1
+    tg.queue.append(
+        {
+            "update_id": tg.next_id,
+            "message": {
+                "message_id": tg.next_id,
+                "date": int(datetime.now(UTC).timestamp()),
+                "chat": {"type": "private", "id": OWNER_CHAT},
+                "from": {"id": OWNER_CHAT},
+                "caption": "/adjuntar 9",
+                "photo": [
+                    {"file_id": "photo_small", "file_unique_id": "u1", "file_size": 10},
+                    {
+                        "file_id": "photo_big",
+                        "file_unique_id": "u2abc",
+                        "file_size": len(fake_jpg),
+                    },
+                ],
+            },
+        }
+    )
+    await bot.poll_once(wait=0)
+    assert "Material guardado" in tg.sent_texts[-1]
+    assert "foto_u2abc.jpg" in await bot.answer("/materiales 9")
+
+    mat_path = controller.draft_store.materials_path(9)
+    loaded = brief_mod_load(mat_path)
+    assert loaded == [("foto_u2abc.jpg", fake_jpg)]
+
+    assert "eliminados" in await bot.answer("/limpiar_materiales 9")
+    assert not brief_mod_load(mat_path)
+
+
+def brief_mod_load(mat_path: Path) -> list[tuple[str, bytes]]:
+    from ponki_worker.academic import brief
+
+    return brief.Materials.load(mat_path).load_images(mat_path)

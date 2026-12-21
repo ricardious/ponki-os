@@ -250,16 +250,82 @@ class BrowserMoodleTransport:
             delay = min(0.08, delay * 2.0)
         return False
 
+    async def _is_authenticated(self) -> bool:
+        js = """(() => {
+            const href = String(location.href || '').toLowerCase();
+            if (
+                href.includes('/login/index.php') ||
+                href.includes('/auth/oauth2/') ||
+                href.includes('/auth/saml2/') ||
+                href.includes('/local/oauthalternateloginurl/')
+            ) {
+                return false;
+            }
+            if (document.querySelector('a[href*="logout.php"], .usertext, .userinitials')) {
+                return true;
+            }
+            const uid = document.querySelector('[data-userid]');
+            const val = uid ? String(uid.getAttribute('data-userid') || '').trim() : '';
+            return Boolean(val && val !== '0' && val !== '1');
+        })()"""
+        return bool(await self.session.evaluate(js))
+
     async def authenticate(self) -> dict[str, Any]:
+        if self.target.auth_mode is MoodleAuthMode.PERSISTENT_SESSION:
+            # Check /my/ first so Moodle OAuth2 alternate-login plugins do not force an SSO redirect
+            # when the persistent profile already holds an active Moodle session.
+            probe_url = f"{self._site}/my/"
+            self._assert_same_site(probe_url)
+            await self.session.navigate(probe_url)
+            await self._wait_for_condition("document.readyState !== 'loading'", wait_seconds=8.0)
+            if await self._is_authenticated():
+                return {"authenticated": True, "relogin": False}
+
+            # Allow silent SSO (active IdP cookies in the persistent profile) to complete redirects
+            # back to the Moodle campus before declaring manual auth required.
+            silent_ok = await self._wait_for_condition(
+                """(() => {
+                    const href = String(location.href || '').toLowerCase();
+                    if (
+                        href.includes('/login/index.php') ||
+                        href.includes('/auth/oauth2/') ||
+                        href.includes('/auth/saml2/') ||
+                        href.includes('/local/oauthalternateloginurl/')
+                    ) {
+                        return false;
+                    }
+                    if (document.querySelector('a[href*="logout.php"], .usertext, .userinitials')) {
+                        return true;
+                    }
+                    const uid = document.querySelector('[data-userid]');
+                    const val = uid ? String(uid.getAttribute('data-userid') || '').trim() : '';
+                    return Boolean(val && val !== '0' && val !== '1');
+                })()""",
+                wait_seconds=12.0,
+            )
+            if silent_ok or await self._is_authenticated():
+                return {"authenticated": True, "relogin": True}
+
+            cur_url = await self.session.current_url()
+            cur_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+            challenge = detect_auth_challenge(cur_url, cur_html)
+            if challenge and challenge.error_code == "E_MANUAL_AUTH_REQUIRED":
+                raise MoodleManualAuthRequiredError(
+                    challenge.reason, challenge_url=challenge.challenge_url
+                )
+            if not (self.target.username and self.target.password):
+                raise MoodleManualAuthRequiredError(
+                    "La sesión persistente requiere autenticación manual (SSO / 2FA) "
+                    "en el navegador",
+                    challenge_url=cur_url or probe_url,
+                )
+
         login_url = f"{self._site}/login/index.php"
         self._assert_same_site(login_url)
         await self.session.navigate(login_url)
         await self._wait_for_condition("document.readyState !== 'loading'", wait_seconds=8.0)
 
-        already = await self.session.evaluate(
-            "Boolean(document.querySelector('.usertext, [data-userid], a[href*=\"logout.php\"]'))"
-        )
-        if already:
+        if await self._is_authenticated():
             return {"authenticated": True, "relogin": False}
 
         cur_url = await self.session.current_url()

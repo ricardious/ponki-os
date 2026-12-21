@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -41,6 +43,18 @@ MISSING = "Falta el enunciado o material indispensable."
 INVALID = "No se pudo confirmar la revisión. No se enviará nada."
 
 
+def is_valid_image_bytes(data: bytes) -> bool:
+    """Verify magic bytes for PNG, JPEG, GIF or WEBP to reject HTML/JSON error pages."""
+    if len(data) < 12:
+        return False
+    return (
+        data.startswith(b"\x89PNG\r\n\x1a\n")
+        or data.startswith(b"\xff\xd8\xff")
+        or data.startswith((b"GIF87a", b"GIF89a"))
+        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+    )
+
+
 class IncompleteError(PonkiError):
     """A fixed owner-facing reason. Never include raw material or model output."""
 
@@ -48,6 +62,11 @@ class IncompleteError(PonkiError):
 class Materials(BaseModel):
     instructions: str = ""
     files: dict[str, str] = {}
+    images: dict[str, str] = {}
+
+    @staticmethod
+    def images_dir(path: Path) -> Path:
+        return path.with_name(f"{path.stem}-images")
 
     @classmethod
     def load(cls, path: Path) -> "Materials":
@@ -63,7 +82,55 @@ class Materials(BaseModel):
             raise IncompleteError(
                 "Máximo 5 archivos y 18 000 caracteres en total. Divide el material."
             )
+        if len(self.images) > 5:
+            raise IncompleteError("Máximo 5 imágenes adicionales por tarea.")
         write_private(path, self.model_dump_json())
+
+    def save_image(self, path: Path, name: str, data: bytes) -> None:
+        safe = Path(name).name
+        if (
+            not safe
+            or safe != name
+            or Path(safe).suffix.lower() not in IMAGE_TYPES
+            or not 0 < len(data) <= MAX_BYTES
+            or not is_valid_image_bytes(data)
+        ):
+            raise IncompleteError("Imagen inválida o demasiado grande (máximo 4 MiB).")
+        if safe not in self.images and len(self.images) >= 5:
+            raise IncompleteError("Máximo 5 imágenes adicionales por tarea.")
+        folder = self.images_dir(path)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(folder, 0o700)
+        dest = folder / safe
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        self.images[safe] = hashlib.sha256(data).hexdigest()
+        self.save(path)
+
+    def load_images(self, path: Path) -> list[tuple[str, bytes]]:
+        folder = self.images_dir(path)
+        if not self.images or not folder.is_dir():
+            return []
+        loaded: list[tuple[str, bytes]] = []
+        for name in list(self.images)[:5]:
+            safe = Path(name).name
+            if safe != name or Path(safe).suffix.lower() not in IMAGE_TYPES:
+                continue
+            file_path = folder / safe
+            if not file_path.is_file() or file_path.is_symlink():
+                continue
+            try:
+                raw = file_path.read_bytes()
+            except OSError:
+                continue
+            if 0 < len(raw) <= MAX_BYTES:
+                loaded.append((safe, raw))
+        return loaded
+
+    @classmethod
+    def clear_images(cls, path: Path) -> None:
+        shutil.rmtree(cls.images_dir(path), ignore_errors=True)
 
     def digest(self) -> str:
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()

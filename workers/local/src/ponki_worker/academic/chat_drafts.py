@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from ponki_worker.academic import brief
 from ponki_worker.academic.autosubmit import (
+    MAX_INTRO_IMAGES,
     RENDERABLE_TYPES,
     AgentRunFn,
     AutoDraftRecord,
@@ -20,6 +21,7 @@ from ponki_worker.academic.autosubmit import (
     AutoSubmitTelegramController,
     DraftError,
     _call_agent,
+    _ocr_image_extracts,
     _read_intro_media,
     _staged_image_names,
     choose_file_extension,
@@ -307,12 +309,18 @@ async def reactivate(
             files, intro_images, read_att_count = await _read_intro_media(
                 client, info.intro_attachments, info.intro_images
             )
-        if read_att_count != len(info.intro_attachments) and not materials.files:
+        materials_path = store.materials_path(aid)
+        if read_att_count != len(info.intro_attachments) and not (
+            materials.files or materials.images
+        ):
             raise brief.IncompleteError("No pude leer todos los adjuntos.")
+        owner_images = materials.load_images(materials_path)
+        all_images = [*intro_images, *owner_images][:MAX_INTRO_IMAGES]
         files.extend(materials.files.items())
-        staged_images = _staged_image_names(intro_images)
+        files.extend(await _ocr_image_extracts(all_images))
+        staged_images = _staged_image_names(all_images)
         brief.require_brief(
-            info.name, info.intro, materials.instructions, files, has_images=bool(intro_images)
+            info.name, info.intro, materials.instructions, files, has_images=bool(all_images)
         )
         brief.check_content(source)
         output = await _call_agent(
@@ -326,7 +334,7 @@ async def reactivate(
                 image_names=staged_images,
             ),
             controller.config_store.load().timeout_seconds,
-            intro_images,
+            all_images,
         )
         if not output.complete:
             raise brief.IncompleteError(brief.INVALID)
@@ -502,12 +510,15 @@ async def handle_draft(
             info = await inspect_live_assignment(
                 client, course_id, assignment_id, now=controller.now()
             )
-            materials = brief.Materials.load(store.materials_path(assignment_id))
+            materials_path = store.materials_path(assignment_id)
+            materials = brief.Materials.load(materials_path)
             attachments, intro_images, _ = await _read_intro_media(
                 client, info.intro_attachments, info.intro_images
             )
+            all_images = [*intro_images, *materials.load_images(materials_path)][:MAX_INTRO_IMAGES]
             attachments.extend(materials.files.items())
-            staged_images = _staged_image_names(intro_images)
+            attachments.extend(await _ocr_image_extracts(all_images))
+            staged_images = _staged_image_names(all_images)
             review_payload: dict[str, object] = {
                 "assignment": info.name,
                 "instructions": info.intro + "\n" + materials.instructions,
@@ -527,7 +538,7 @@ async def handle_draft(
                 + clean_text(data)
             )
             output = await _call_agent(
-                run, prompt, controller.config_store.load().timeout_seconds, intro_images
+                run, prompt, controller.config_store.load().timeout_seconds, all_images
             )
             if not output.complete or not output.summary.strip():
                 raise DraftError("La revisión quedó incompleta. El borrador sigue intacto.")
@@ -548,7 +559,7 @@ async def handle_draft(
                     "Tarea grupal · borrador privado sin nombre ni carné. Entrega en UEDi."
                 )
             saved = brief.Materials.load(store.materials_path(assignment_id))
-            if saved.files or saved.instructions:
+            if saved.files or saved.images or saved.instructions:
                 lines.append(f"Material adicional guardado · /materiales {assignment_id}")
             elif not info.intro and not info.intro_attachments and not info.intro_images:
                 lines.append(f"Falta la consigna. Usa /consigna {assignment_id} texto.")

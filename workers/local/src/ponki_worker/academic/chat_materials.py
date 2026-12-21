@@ -14,8 +14,9 @@ from ponki_worker.telegram import TelegramError, TelegramSender
 
 COMMANDS = {"/consigna", "/adjuntar", "/materiales", "/limpiar_materiales"}
 HELP = (
-    "Escribe /consigna ID texto o envía un documento con /adjuntar ID en el pie. "
-    "Admito PDF con texto, TXT, Markdown, CSV y código fuente. Máximo 4 MiB por archivo."
+    "Escribe /consigna ID texto o envía un documento o imagen con /adjuntar ID en el pie. "
+    "Admito imágenes (PNG, JPG, WEBP, GIF), PDF con texto, TXT, Markdown, CSV y código fuente. "
+    "Máximo 4 MiB por archivo."
 )
 
 
@@ -35,6 +36,9 @@ async def manage(
         return "No encuentro esa tarea activa. Revisa /tareas y el ID."
     path = store.materials_path(aid)
     try:
+        image_data: bytes | None = None
+        body = ""
+        name = ""
         if document is not None:
             if command != "/adjuntar" or len(parts) != 2:
                 return HELP
@@ -46,39 +50,52 @@ async def manage(
                 or len(name) > 120
                 or Path(name).name != name
                 or "\n" in name
-                or suffix not in brief.TEXT_TYPES | {".pdf"}
+                or suffix not in brief.TEXT_TYPES | {".pdf"} | brief.IMAGE_TYPES
                 or not document.get("file_id")
-                or not isinstance(size, int)
-                or not 0 < size <= brief.MAX_BYTES
+                or (
+                    size is not None
+                    and (not isinstance(size, int) or not 0 < size <= brief.MAX_BYTES)
+                )
             ):
                 return HELP
             data = await sender.download_document(document["file_id"], brief.MAX_BYTES)
-            if len(data) != size:
+            if isinstance(size, int) and len(data) != size:
                 return "La descarga quedó incompleta. Reenvía el documento."
-            body = await asyncio.to_thread(brief.extract, data, suffix)
+            if not 0 < len(data) <= brief.MAX_BYTES:
+                return HELP
+            if suffix in brief.IMAGE_TYPES:
+                image_data = data
+            else:
+                body = await asyncio.to_thread(brief.extract, data, suffix)
         elif command == "/adjuntar":
             return HELP
         store.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         async with session_lock(store.state_path):
             if command == "/limpiar_materiales":
                 path.unlink(missing_ok=True)
+                brief.Materials.clear_images(path)
                 return f"Materiales locales de {aid} eliminados. Los borradores se conservan."
             saved = brief.Materials.load(path)
             if command == "/materiales":
+                listed = [*saved.files, *(f"Imagen · {img}" for img in saved.images)]
                 return (
                     f"Tarea {aid} · {saved.instructions[:800] or 'Sin consigna adicional.'}\n"
-                    + ("\n".join(saved.files) or "Sin archivos adicionales.")
+                    + ("\n".join(listed) or "Sin archivos adicionales.")
                 )
             current = store.load().drafts.get(str(aid))
             if current and current.status == "draft_ready" and not current.chat_version:
                 return f"Respaldo activo. Revisa /ver {current.code} antes de cancelarlo."
             if document is not None:
-                saved.files[name] = body
+                if image_data is not None:
+                    saved.save_image(path, name, image_data)
+                else:
+                    saved.files[name] = body
+                    saved.save(path)
             elif command == "/consigna" and len(parts) == 3 and len(parts[2]) <= 3000:
                 saved.instructions = clean_text(parts[2])
+                saved.save(path)
             else:
                 return HELP
-            saved.save(path)
             next_step = (
                 f"/corregir {current.code} Usa los materiales nuevos"
                 if current and current.status == "draft_ready"
@@ -86,7 +103,7 @@ async def manage(
             )
             return (
                 f"Tarea {aid} · Material guardado en la PC. Revisa /materiales {aid}. "
-                f"Para compartir el texto con el agente y preparar el trabajo usa {next_step}."
+                f"Para compartirlo con el agente y preparar el trabajo usa {next_step}."
             )
     except brief.IncompleteError as exc:
         return str(exc)

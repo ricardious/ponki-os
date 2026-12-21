@@ -8,10 +8,13 @@ journal, hard rejections, and byte-by-byte SHA-256 verification.
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import html as html_lib
 import inspect
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -62,6 +65,7 @@ from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
 from ponki_worker.academic.writing import WritingProfile
 from ponki_worker.agents.base import AgentOutput, clean_text, session_lock
 from ponki_worker.errors import ConfigurationError, PonkiError
+from ponki_worker.integrations.moodle.vision import ocr_bytes, tesseract_available
 from ponki_worker.notes.pdf import read_pdf
 from ponki_worker.notes.vault import NoteCourse, NotesStore, line, render_note, safe_name
 from ponki_worker.telegram import Fmt, TelegramSender, clean_course_name
@@ -469,6 +473,10 @@ class LiveAssignmentInfo:
 
 
 _IMG_SRC_RE = re.compile(r"""<img\b[^>]*\bsrc=["']([^"']+)["']""", re.IGNORECASE)
+_DATA_IMAGE_RE = re.compile(
+    r"^data:(image/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$",
+    re.IGNORECASE,
+)
 _MIME_TO_IMAGE_EXT = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -477,6 +485,7 @@ _MIME_TO_IMAGE_EXT = {
     "image/gif": ".gif",
 }
 MAX_INTRO_IMAGES = 5
+logger = logging.getLogger("ponki_worker.academic.autosubmit")
 
 
 def _image_ext(filename: str, mimetype: str = "") -> str | None:
@@ -486,18 +495,29 @@ def _image_ext(filename: str, mimetype: str = "") -> str | None:
     return _MIME_TO_IMAGE_EXT.get(mimetype.lower().split(";", 1)[0].strip())
 
 
+def _normalize_moodle_file_url(url: str) -> str:
+    cleaned = html_lib.unescape(url).strip()
+    if "/pluginfile.php/" in cleaned and "/webservice/pluginfile.php/" not in cleaned:
+        cleaned = cleaned.replace("/pluginfile.php/", "/webservice/pluginfile.php/", 1)
+    return cleaned
+
+
 def _extract_intro_images(
     client: MoodleClient,
     item: dict[str, Any],
     attachments: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Collect image metadata embedded in Moodle introfiles or <img src> tags."""
-    seen_urls = {str(a.get("fileurl") or "").strip() for a in attachments if a.get("fileurl")}
+    seen_urls = {
+        _normalize_moodle_file_url(str(a.get("fileurl") or ""))
+        for a in attachments
+        if a.get("fileurl")
+    }
     images: list[dict[str, Any]] = []
     for raw in item.get("introfiles") or []:
         if not isinstance(raw, dict):
             continue
-        url = str(raw.get("fileurl") or "").strip()
+        url = _normalize_moodle_file_url(str(raw.get("fileurl") or ""))
         if not url or url in seen_urls:
             continue
         fname = plain(raw.get("filename") or "")
@@ -518,12 +538,28 @@ def _extract_intro_images(
 
     raw_intro = str(item.get("intro") or "")
     is_site_file = getattr(client, "is_site_file", None)
+    inline_idx = 0
     for match in _IMG_SRC_RE.finditer(raw_intro):
-        url = html_lib.unescape(match.group(1)).strip()
-        if not url:
+        raw_src = html_lib.unescape(match.group(1)).strip()
+        if not raw_src:
             continue
-        if "/pluginfile.php/" in url and "/webservice/pluginfile.php/" not in url:
-            url = url.replace("/pluginfile.php/", "/webservice/pluginfile.php/", 1)
+        data_match = _DATA_IMAGE_RE.match(raw_src)
+        if data_match:
+            mime = data_match.group(1).lower()
+            ext = _MIME_TO_IMAGE_EXT.get(mime)
+            if ext and len(raw_src) <= MAX_ATTACHMENT_BYTES * 2:
+                images.append(
+                    {
+                        "filename": f"inline_{inline_idx}{ext}",
+                        "fileurl": "",
+                        "data_uri": raw_src,
+                        "filesize": 0,
+                        "mimetype": mime,
+                    }
+                )
+                inline_idx += 1
+            continue
+        url = _normalize_moodle_file_url(raw_src)
         if url in seen_urls:
             continue
         if callable(is_site_file) and not is_site_file(url):
@@ -631,7 +667,26 @@ async def inspect_live_assignment(
 # ---------------------------------------------------------------- PDF & file formatting
 
 
-RENDERABLE_TYPES = {".txt", ".md", ".pdf", ".py", ".html", ".csv", ".json", ".sql", ".c", ".cpp"}
+RENDERABLE_TYPES = {
+    ".txt",
+    ".md",
+    ".pdf",
+    ".py",
+    ".html",
+    ".csv",
+    ".json",
+    ".sql",
+    ".c",
+    ".cpp",
+    ".h",
+    ".java",
+    ".js",
+    ".ts",
+    ".cs",
+    ".kt",
+    ".xml",
+    ".css",
+}
 
 
 def choose_file_extension(filetypeslist: str, requested_name: str | None = None) -> str | None:
@@ -646,6 +701,7 @@ def choose_file_extension(filetypeslist: str, requested_name: str | None = None)
         if _accepts(filetypeslist, candidate) is True:
             return Path(candidate).suffix.lower()
     tokens = [t.lower() for t in re.split(r"[\s,;]+", filetypeslist) if t]
+    fallback: str | None = None
     for tok in tokens:
         if (
             tok.startswith(".")
@@ -653,8 +709,11 @@ def choose_file_extension(filetypeslist: str, requested_name: str | None = None)
             and tok[1:].isalnum()
             and _accepts(filetypeslist, f"entrega{tok}") is True
         ):
-            return tok
-    return None
+            if tok in RENDERABLE_TYPES:
+                return tok
+            if fallback is None:
+                fallback = tok
+    return fallback
 
 
 def _wrap_lines(text: str, width: int = 86) -> list[str]:
@@ -861,6 +920,30 @@ def _staged_image_names(images: list[tuple[str, bytes]]) -> list[str]:
     return [f"image_{idx}{Path(name).suffix.lower()}" for idx, (name, _) in enumerate(images)]
 
 
+async def _ocr_image_extracts(
+    images: list[tuple[str, bytes]], *, budget: int = 8_000
+) -> list[tuple[str, str]]:
+    """Run local Tesseract OCR as supplementary text when available (never replaces vision)."""
+    if not images or not tesseract_available():
+        return []
+    extracts: list[tuple[str, str]] = []
+    remaining = budget
+    for idx, (name, raw) in enumerate(images[:MAX_INTRO_IMAGES]):
+        if remaining <= 200:
+            break
+        text = await asyncio.to_thread(ocr_bytes, raw)
+        if not text:
+            continue
+        cleaned = clean_text(text).strip()
+        if not cleaned:
+            continue
+        snippet = cleaned[:remaining]
+        staged = f"image_{idx}{Path(name).suffix.lower()}"
+        extracts.append((f"{staged} (OCR)", snippet))
+        remaining -= len(snippet)
+    return extracts
+
+
 async def _read_intro_media(
     client: MoodleClient,
     attachments: list[dict[str, Any]],
@@ -876,7 +959,7 @@ async def _read_intro_media(
     with tempfile.TemporaryDirectory(prefix="ponki-assign-att-") as tmp_str:
         tmp = Path(tmp_str)
         for idx, item in enumerate(attachments[:5]):
-            url = str(item.get("fileurl") or "")
+            url = _normalize_moodle_file_url(str(item.get("fileurl") or ""))
             fname = plain(item.get("filename") or f"adjunto_{idx}")
             size = int(item.get("filesize") or 0)
             if not url or size > MAX_ATTACHMENT_BYTES:
@@ -887,11 +970,14 @@ async def _read_intro_media(
                     continue
                 dest = tmp / f"att_img_{idx}{img_ext}"
                 try:
-                    await client.download(url, dest, expected_size=size)
+                    await client.download(url, dest, expected_size=0)
                     raw = dest.read_bytes()
-                except (MoodleError, OSError, ConfigurationError):
+                except (MoodleError, OSError, ConfigurationError) as exc:
+                    logger.warning(
+                        "assignment image attachment download failed: %s", type(exc).__name__
+                    )
                     continue
-                if raw:
+                if 0 < len(raw) <= MAX_ATTACHMENT_BYTES and brief.is_valid_image_bytes(raw):
                     safe_fname = (
                         fname
                         if Path(fname).suffix.lower() in brief.IMAGE_TYPES
@@ -899,6 +985,8 @@ async def _read_intro_media(
                     )
                     images.append((safe_fname, raw))
                     read_from_attachments += 1
+                else:
+                    logger.warning("assignment image attachment failed magic-byte validation")
                 continue
             if budget <= 200:
                 continue
@@ -913,7 +1001,8 @@ async def _read_intro_media(
                     extracted = "\n".join(doc.pages)
                 else:
                     extracted = dest.read_text(encoding="utf-8", errors="replace")
-            except (MoodleError, OSError, ConfigurationError):
+            except (MoodleError, OSError, ConfigurationError) as exc:
+                logger.warning("assignment attachment download failed: %s", type(exc).__name__)
                 continue
             snippet = extracted.strip()
             if len(snippet) > budget:
@@ -926,25 +1015,47 @@ async def _read_intro_media(
         for idx, item in enumerate((intro_images or [])[:MAX_INTRO_IMAGES]):
             if len(images) >= MAX_INTRO_IMAGES:
                 break
-            url = str(item.get("fileurl") or "")
             fname = plain(item.get("filename") or f"imagen_{idx}")
-            size = int(item.get("filesize") or 0)
             img_ext = _image_ext(fname, str(item.get("mimetype") or ""))
-            if not url or not img_ext or size > MAX_ATTACHMENT_BYTES:
+            if not img_ext:
+                continue
+            data_uri = str(item.get("data_uri") or "")
+            if data_uri:
+                m = _DATA_IMAGE_RE.match(data_uri)
+                if not m:
+                    continue
+                try:
+                    raw = base64.b64decode(m.group(2), validate=True)
+                except ValueError:
+                    continue
+                if 0 < len(raw) <= MAX_ATTACHMENT_BYTES and brief.is_valid_image_bytes(raw):
+                    safe_fname = (
+                        fname
+                        if Path(fname).suffix.lower() in brief.IMAGE_TYPES
+                        else f"{fname}{img_ext}"
+                    )
+                    images.append((safe_fname, raw))
+                continue
+            url = _normalize_moodle_file_url(str(item.get("fileurl") or ""))
+            size = int(item.get("filesize") or 0)
+            if not url or size > MAX_ATTACHMENT_BYTES:
                 continue
             dest = tmp / f"intro_img_{idx}{img_ext}"
             try:
-                await client.download(url, dest, expected_size=size)
+                await client.download(url, dest, expected_size=0)
                 raw = dest.read_bytes()
-            except (MoodleError, OSError, ConfigurationError):
+            except (MoodleError, OSError, ConfigurationError) as exc:
+                logger.warning("assignment intro image download failed: %s", type(exc).__name__)
                 continue
-            if raw:
+            if 0 < len(raw) <= MAX_ATTACHMENT_BYTES and brief.is_valid_image_bytes(raw):
                 safe_fname = (
                     fname
                     if Path(fname).suffix.lower() in brief.IMAGE_TYPES
                     else f"{fname}{img_ext}"
                 )
                 images.append((safe_fname, raw))
+            else:
+                logger.warning("assignment intro image failed magic-byte validation")
     return texts, images, read_from_attachments
 
 
@@ -1136,7 +1247,7 @@ async def generate_draft_bundle(
     target_ext: str | None = None
     if info.takes_files:
         target_ext = choose_file_extension(info.filetypeslist)
-        if target_ext is None or (manual and target_ext not in RENDERABLE_TYPES):
+        if target_ext is None or target_ext not in RENDERABLE_TYPES:
             return AutoDraftRecord(
                 assignment_id=assignment_id,
                 course_id=course_id,
@@ -1154,7 +1265,10 @@ async def generate_draft_bundle(
                 detail=(
                     "PonkiOS no puede generar un archivo en los formatos admitidos por la tarea."
                     if manual
-                    else "accepted file types use Moodle groups that cannot be verified"
+                    else (
+                        "accepted file types cannot be safely generated "
+                        f"({info.filetypeslist or 'unknown'})"
+                    )
                 ),
             )
 
@@ -1168,19 +1282,28 @@ async def generate_draft_bundle(
     if target_ext == ".pdf" and pdf_template is None:
         pdf_template = config.pdf_templates.get(course_id, config.default_pdf_template)
 
-    materials = brief.Materials.load(store.materials_path(assignment_id))
-    if not manual and (materials.files or materials.instructions):
+    materials_path = store.materials_path(assignment_id)
+    materials = brief.Materials.load(materials_path)
+    if not manual and (materials.files or materials.images or materials.instructions):
         raise brief.IncompleteError("Hay material privado pendiente. Usa /hacer para revisarlo.")
     owner_input = "\n".join(filter(None, (materials.instructions, instructions)))
     attachments, intro_images, read_att_count = await _read_intro_media(
         client, info.intro_attachments, info.intro_images
     )
-    if read_att_count != len(info.intro_attachments) and not materials.files:
+    if read_att_count != len(info.intro_attachments) and not (materials.files or materials.images):
         raise brief.IncompleteError("Falta leer un adjunto de UEDi. Envía una copia legible.")
+    owner_images = materials.load_images(materials_path)
+    if info.intro_images and not intro_images and not (materials.files or owner_images):
+        raise brief.IncompleteError(
+            "No pude descargar la imagen del enunciado desde UEDi. Adjúntala con /adjuntar."
+        )
+    all_images = [*intro_images, *owner_images][:MAX_INTRO_IMAGES]
     attachments.extend(materials.files.items())
-    staged_images = _staged_image_names(intro_images)
+    ocr_extracts = await _ocr_image_extracts(all_images)
+    attachments.extend(ocr_extracts)
+    staged_images = _staged_image_names(all_images)
     brief.require_brief(
-        info.name, info.intro, owner_input, attachments, has_images=bool(intro_images)
+        info.name, info.intro, owner_input, attachments, has_images=bool(all_images)
     )
     if restyle is not None:
         if (
@@ -1249,7 +1372,7 @@ async def generate_draft_bundle(
         except (ValidationError, OSError):
             raise DraftError("No pude leer /estilo.") from None
         prompt += "\n" + style.prompt()
-        output = await _call_agent(run_agent, prompt, config.timeout_seconds, intro_images)
+        output = await _call_agent(run_agent, prompt, config.timeout_seconds, all_images)
         if not output.complete:
             raise DraftError("La respuesta del agente quedó incompleta.")
         if re.search(r'"insufficient"\s*:\s*true', output.summary):
@@ -1299,7 +1422,7 @@ async def generate_draft_bundle(
         ensure_ascii=False,
     )
     brief.check_content(submission)
-    image_digests = [hashlib.sha256(raw).hexdigest() for _, raw in intro_images]
+    image_digests = [hashlib.sha256(raw).hexdigest() for _, raw in all_images]
     reviewed_source_payload: list[Any] = [info.name, info.intro, attachments, submission]
     if image_digests:
         reviewed_source_payload.append(image_digests)
@@ -1322,7 +1445,7 @@ async def generate_draft_bundle(
                 image_names=staged_images,
             ),
             config.timeout_seconds,
-            intro_images,
+            all_images,
         )
         if not verdict.complete:
             raise brief.IncompleteError(brief.INVALID)
@@ -1345,6 +1468,8 @@ async def generate_draft_bundle(
     if info.takes_files:
         assert target_ext is not None  # noqa: S101
         ext = choose_file_extension(info.filetypeslist, parsed.deliverable.filename) or target_ext
+        if ext not in RENDERABLE_TYPES:
+            raise DraftError(f"PonkiOS no puede generar archivos {ext} sin corromper el formato.")
         fname = _safe_deliverable_name(parsed.deliverable.filename, info.name, ext)
         if manual and fname.lower() in ("source.json", ONLINE_TEXT_FILENAME):
             fname = "entrega_" + fname

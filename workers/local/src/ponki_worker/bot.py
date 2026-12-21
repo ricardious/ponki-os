@@ -491,7 +491,20 @@ class Bot:
                 if (parent.get("from") or {}).get("is_bot")
                 else None
             )
-            if self.autosubmit and isinstance(message.get("document"), dict):
+            incoming_doc: dict[str, Any] | None = None
+            if isinstance(message.get("document"), dict):
+                incoming_doc = message["document"]
+            elif isinstance(message.get("photo"), list):
+                photos = [p for p in message["photo"] if isinstance(p, dict) and p.get("file_id")]
+                if photos:
+                    best = max(photos, key=lambda p: int(p.get("file_size") or 0))
+                    raw_uid = re.sub(r"[^A-Za-z0-9_-]", "", str(best.get("file_unique_id") or ""))
+                    incoming_doc = {
+                        "file_id": best["file_id"],
+                        "file_name": f"foto_{raw_uid[:12] or 'telegram'}.jpg",
+                        "file_size": best.get("file_size"),
+                    }
+            if self.autosubmit and incoming_doc is not None:
                 caption = str(message.get("caption") or "")
                 if not caption and reply_input and reply_input[1] == "adjuntar":
                     caption = f"/adjuntar {reply_input[2]}"
@@ -500,7 +513,7 @@ class Bot:
                     self._snapshot(),
                     self.sender,
                     caption,
-                    message["document"],
+                    incoming_doc,
                 )
                 await self.sender.send(result)
                 continue

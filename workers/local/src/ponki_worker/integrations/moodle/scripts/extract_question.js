@@ -84,6 +84,11 @@
           if (uri) stemImages.push({ src: uri, data_uri: uri, alt: "canvas", width: cv.width, height: cv.height });
         }
       }
+      for (const bgImg of q.querySelectorAll(".ddarea img.dropbackground, .droparea img")) {
+        if (!qtextEl || !qtextEl.contains(bgImg)) {
+          stemImages.push(await grabImageData(bgImg));
+        }
+      }
 
       const answerEl = q.querySelector(".answer") || q.querySelector(".ablock") || q;
       const choiceInputs = [...answerEl.querySelectorAll("input[type=radio], input[type=checkbox]")]

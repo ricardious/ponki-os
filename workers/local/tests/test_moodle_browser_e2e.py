@@ -417,7 +417,8 @@ class RealisticMoodleServer:
               <div class="content"><div class="formulation clearfix">
                 <div class="qtext">Explica brevemente qué es una transacción ACID.</div>
                 <div class="ablock"><div class="answer">
-                  <textarea name="q1001:6_answer" id="q6_ans"></textarea>
+                  <div class="editor_atto_content" contenteditable="true" id="q6_atto"></div>
+                  <textarea name="q1001:6_answer" id="q6_ans" style="display:none;"></textarea>
                 </div></div>
               </div></div>
             </div>
@@ -452,6 +453,53 @@ class RealisticMoodleServer:
                 </div></div>
               </div></div>
             </div>
+
+            <div id="question-1001-8" class="que ddwtos deferredfeedback notyetanswered">
+              <div class="info"><h3 class="no">Pregunta <span class="qno">8</span></h3></div>
+              <div class="content"><div class="formulation clearfix">
+                <div class="qtext">
+                  El protocolo orientado a conexión es
+                  <span class="place1 drop group1"></span>
+                  y el no orientado a conexión es
+                  <span class="place2 drop group1"></span>.
+                </div>
+                <div class="answercontainer">
+                  <div class="draggrouphomes1">
+                    <span class="draghome group1 choice1">TCP</span>
+                    <span class="draghome group1 choice2">UDP</span>
+                  </div>
+                </div>
+                <input type="hidden" class="placeinput place1 group1" name="q1001:8_p1" value="0">
+                <input type="hidden" class="placeinput place2 group1" name="q1001:8_p2" value="0">
+              </div></div>
+            </div>
+
+            <div id="question-1001-9" class="que ddimageortext deferredfeedback notyetanswered">
+              <div class="info"><h3 class="no">Pregunta <span class="qno">9</span></h3></div>
+              <div class="content"><div class="formulation clearfix">
+                <div class="qtext">Arrastra el dispositivo de capa 3 sobre el diagrama:</div>
+                <div class="ddarea">
+                  <div class="droparea">
+                    <img class="dropbackground"
+                         src="/campus/pluginfile.php/10/question/q9_bg.png"
+                         alt="diagrama red">
+                    <div class="dropzones">
+                      <span class="drop place1 group1"></span>
+                    </div>
+                  </div>
+                  <div class="draghomes">
+                    <span class="draghome group1 choice1">Router</span>
+                    <span class="draghome group1 choice2">Switch</span>
+                  </div>
+                </div>
+                <input type="hidden" class="placeinput place1 group1" name="q1001:9_p1" value="0">
+              </div></div>
+            </div>
+            <script>
+              document.getElementById('q6_atto').addEventListener('input', function() {
+                document.getElementById('q6_ans').value = this.textContent;
+              });
+            </script>
             """
             next_label = "Terminar intento..."
 
@@ -512,13 +560,13 @@ class RealisticMoodleServer:
             f'<div class="state">Correcta</div>'
             f'<div class="grade">Puntúa 1,00 sobre 1,00</div>'
             f"</div>"
-            for i in range(1, 8)
+            for i in range(1, 10)
         )
         return f"""<!doctype html><html><head><title>Revisión</title></head>
         <body>
           <h1>Revisión del intento</h1>
           <table class="quizreviewsummary">
-            <tr><th>Calificación</th><td>7,00 de un máximo de 7,00 (100%)</td></tr>
+            <tr><th>Calificación</th><td>9,00 de un máximo de 9,00 (100%)</td></tr>
           </table>
           {blocks}
         </body></html>"""
@@ -556,10 +604,25 @@ class DeterministicMultimodalProvider:
         if qtype is QuestionType.MULTIPLE_CHOICE:
             return ProviderAnswer(question_id=question.question_id, selected=[0, 2])
         if qtype is QuestionType.TEXT:
+            if question.metadata.get("is_essay"):
+                return ProviderAnswer(
+                    question_id=question.question_id,
+                    text="Garantiza atomicidad, consistencia, aislamiento y durabilidad.",
+                )
             return ProviderAnswer(question_id=question.question_id, text="HTTPS")
         if qtype is QuestionType.NUMERIC:
             return ProviderAnswer(question_id=question.question_id, text="42")
         if qtype in (QuestionType.SELECT, QuestionType.MATCHING):
+            if question.question_id.endswith("question-1001-8"):
+                return ProviderAnswer(
+                    question_id=question.question_id,
+                    fields={"q1001:8_p1": "TCP", "q1001:8_p2": "UDP"},
+                )
+            if question.question_id.endswith("question-1001-9"):
+                return ProviderAnswer(
+                    question_id=question.question_id,
+                    fields={"Zona 1": "Router"},
+                )
             return ProviderAnswer(
                 question_id=question.question_id,
                 fields={"Puerto 443": "HTTPS", "Puerto 22": "SSH"},
@@ -612,15 +675,15 @@ async def test_real_playwright_full_moodle_quiz_e2e(tmp_path: Path):
         )
 
         assert result.execution_status is ExecutionStatus.COMPLETED
-        assert result.questions_total == 7
-        assert result.questions_answered == 6  # Q6 (essay) is intentionally classified UNSUPPORTED
+        assert result.questions_total == 9
+        assert result.questions_answered == 9
         saved_run = runner.local_store.list_runs()[0]
         assert saved_run["moodle_attempt_id"] == "1001"
         assert moodle.sso_redirects >= 1
         assert moodle.attempt_started
         assert moodle.finished
 
-        # Verify Moodle actually received all 6 supported answers across all 3 pages
+        # Verify Moodle actually received all 9 answers across all 3 pages (including essay & D&D)
         assert moodle.saved_answers["q1001:1_answer"] == ["1"]
         assert moodle.saved_answers["q1001:2_answer"] == ["1"]
         assert moodle.saved_answers["q1001:3_choice0"] == ["1"]
@@ -628,10 +691,14 @@ async def test_real_playwright_full_moodle_quiz_e2e(tmp_path: Path):
         assert moodle.saved_answers["q1001:3_choice2"] == ["1"]
         assert moodle.saved_answers["q1001:4_answer"] == ["HTTPS"]
         assert moodle.saved_answers["q1001:5_answer"] == ["42"]
+        assert "atomicidad" in moodle.saved_answers["q1001:6_answer"][0]
         assert moodle.saved_answers["q1001:7_sub0"] == ["1"]
         assert moodle.saved_answers["q1001:7_sub1"] == ["2"]
+        assert moodle.saved_answers["q1001:8_p1"] == ["1"]
+        assert moodle.saved_answers["q1001:8_p2"] == ["2"]
+        assert moodle.saved_answers["q1001:9_p1"] == ["1"]
 
-        # Verify all images (stem PNG, canvas, and option PNGs) reached the AI provider
+        # Verify all images (stem PNG, canvas, option PNGs, and ddimageortext bg PNG) reached AI
         q1_imgs = provider.seen_images.get("1001:question-1001-1") or {}
         assert len(q1_imgs) == 1
         assert next(iter(q1_imgs.values()))[0].startswith(b"\x89PNG\r\n\x1a\n")
@@ -641,6 +708,10 @@ async def test_real_playwright_full_moodle_quiz_e2e(tmp_path: Path):
         for raw, mime in q3_imgs.values():
             assert mime == "image/png"
             assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+
+        q9_imgs = provider.seen_images.get("1001:question-1001-9") or {}
+        assert len(q9_imgs) == 1
+        assert next(iter(q9_imgs.values()))[0].startswith(b"\x89PNG\r\n\x1a\n")
 
         # Verify review grades reconciled
         assert result.evaluation_status is EvaluationStatus.GRADED

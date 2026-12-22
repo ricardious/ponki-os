@@ -780,33 +780,127 @@ class BrowserMoodleTransport:
             return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
 
         if question.question_type in (QuestionType.TEXT, QuestionType.NUMERIC):
-            val_js = json.dumps(text or "")
+            val_js = json.dumps(text or "", ensure_ascii=False)
             js = f"""(() => {{
                 const q = document.getElementById({qid_js}) || document.querySelector('.que');
                 if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
                 const sel = '.answer input[type=text], .answer input[type=number], '
-                    + '.answer textarea, input[type=text]';
+                    + '.answer textarea, input[type=text], textarea';
                 const el = [...q.querySelectorAll(sel)]
                     .filter(x => !String(x.name || '').includes('sesskey'))[0];
-                if (!el) return JSON.stringify({{ok: false, reason: 'no_input'}});
-                el.focus();
-                el.value = {val_js};
-                el.dispatchEvent(new Event('input', {{bubbles: true}}));
-                el.dispatchEvent(new Event('change', {{bubbles: true}}));
-                el.dispatchEvent(new Event('blur', {{bubbles: true}}));
-                return JSON.stringify({{ok: el.value === {val_js}}});
+                const val = {val_js};
+                let ok = false;
+                if (el) {{
+                    el.value = val;
+                    el.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    el.dispatchEvent(new Event('change', {{bubbles: true}}));
+                    el.dispatchEvent(new Event('blur', {{bubbles: true}}));
+                    ok = el.value === val;
+                }}
+                // Sync Moodle Atto rich-text editor if present so form submit keeps the essay.
+                const atto = q.querySelector('.editor_atto_content[contenteditable="true"]');
+                if (atto) {{
+                    atto.textContent = val;
+                    atto.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    atto.dispatchEvent(new Event('blur', {{bubbles: true}}));
+                    if (el) el.value = val;
+                    ok = true;
+                }}
+                // Sync Moodle TinyMCE editor if present.
+                if (el && el.id && window.tinymce && window.tinymce.get) {{
+                    const ed = window.tinymce.get(el.id);
+                    if (ed) {{
+                        ed.setContent(val);
+                        if (ed.save) ed.save();
+                        ok = true;
+                    }}
+                }} else {{
+                    const ifrSel = 'iframe.tox-edit-area__iframe, iframe.mceIframe';
+                    const iframe = q.querySelector(ifrSel);
+                    if (iframe && iframe.contentDocument && iframe.contentDocument.body) {{
+                        iframe.contentDocument.body.textContent = val;
+                        if (el) el.value = val;
+                        ok = true;
+                    }}
+                }}
+                if (!el && !ok) return JSON.stringify({{ok: false, reason: 'no_input'}});
+                return JSON.stringify({{ok}});
             }})()"""
             raw = await self.session.evaluate(js)
             return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
 
         if question.question_type in (QuestionType.SELECT, QuestionType.MATCHING):
             fields_js = json.dumps(fields, ensure_ascii=False)
+            meta_selects_js = json.dumps(question.metadata.get("selects") or [], ensure_ascii=False)
             js = f"""(() => {{
                 const q = document.getElementById({qid_js}) || document.querySelector('.que');
                 if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
+                const want = {fields_js};
+                const metaSelects = {meta_selects_js};
+                const placeInputs = [...q.querySelectorAll(
+                    'input.placeinput, input[type=hidden][class*=place]'
+                )].filter(x => x.name);
+                if (placeInputs.length > 0) {{
+                    const dragNodes = [...q.querySelectorAll('.draghome')];
+                    const choiceMap = [];
+                    dragNodes.forEach((node, di) => {{
+                        const cls = node.className || '';
+                        const mc = cls.match(/\\bchoice(\\d+)\\b/);
+                        const value = mc ? mc[1] : String(di + 1);
+                        let label = (node.textContent || '').replace(/\\s+/g, ' ').trim();
+                        if (!label) {{
+                            const img = node.querySelector('img');
+                            label = img ? (img.alt || '').trim() : '';
+                        }}
+                        choiceMap.push({{value, label, labelLow: label.toLowerCase()}});
+                    }});
+                    let applied = 0;
+                    placeInputs.forEach((inp, idx) => {{
+                        const cls = inp.className || '';
+                        const mp = cls.match(/\\bplace(\\d+)\\b/);
+                        const placeNum = mp ? mp[1] : String(idx + 1);
+                        const meta = metaSelects[idx] || {{}};
+                        const desired = (
+                            want[inp.name]
+                            ?? want[meta.prompt || '']
+                            ?? want[`Zona ${{placeNum}}`]
+                            ?? want[`place${{placeNum}}`]
+                            ?? want[String(idx)]
+                            ?? want[`field_${{idx}}`]
+                        );
+                        if (desired === undefined) return;
+                        const desiredStr = String(desired).trim();
+                        const desiredLow = desiredStr.toLowerCase();
+                        const metaOpts = meta.options || [];
+                        const fromMeta = metaOpts.find(
+                            o => String(o.value) === desiredStr
+                                || String(o.label || '').trim().toLowerCase() === desiredLow
+                        );
+                        const fromDom = choiceMap.find(
+                            c => c.value === desiredStr || c.labelLow === desiredLow
+                        );
+                        const chosenVal = fromMeta
+                            ? String(fromMeta.value)
+                            : (fromDom ? fromDom.value : null);
+                        if (!chosenVal) return;
+                        inp.value = chosenVal;
+                        inp.dispatchEvent(new Event('input', {{bubbles: true}}));
+                        inp.dispatchEvent(new Event('change', {{bubbles: true}}));
+                        const dropEl = q.querySelector(
+                            `.drop.place${{placeNum}}, .place${{placeNum}}.drop`
+                        );
+                        if (dropEl) {{
+                            dropEl.textContent = fromMeta
+                                ? String(fromMeta.label || chosenVal)
+                                : (fromDom ? fromDom.label : desiredStr);
+                        }}
+                        applied++;
+                    }});
+                    return JSON.stringify({{ok: applied > 0, applied, mode: 'dragdrop'}});
+                }}
+
                 const selects = [...q.querySelectorAll('.answer select, select')]
                     .filter(s => !s.closest('.othernav, #quiznav, nav'));
-                const want = {fields_js};
                 let applied = 0;
                 selects.forEach((s, idx) => {{
                     const row = s.closest('tr, .d-flex, li, p');

@@ -93,7 +93,7 @@ class ExamMenu:
             if not parts:
                 return TelegramReply("Usa /examenes.")
             action = parts[0].split("@")[0].lower().lstrip("/")
-            if action not in {"examenes", "iniciarquiz", "recordarquiz"}:
+            if action not in {"examenes", "iniciarquiz", "recordarquiz", "limpiarquiz"}:
                 return TelegramReply("Usa /examenes.")
             async with self.ctrl.client_factory() as (client, uid, site):
                 live = await fetch_live_quizzes(client, snapshot)
@@ -104,7 +104,7 @@ class ExamMenu:
                 lines = []
                 listing = action == "examenes"
                 key = parts[1] if len(parts) > 1 else ""
-                if action == "iniciarquiz" and (
+                if action in {"iniciarquiz", "limpiarquiz"} and (
                     previous := self.ctrl.quiz_store.find_by_code(state, key)
                 ):
                     key = str(previous.cmid)
@@ -187,8 +187,27 @@ class ExamMenu:
                         MoodleTargetStore(self.ctrl.config_dir), cfg, site_url=site, user_id=uid
                     )
                     info = await inspect_live_quiz(client, uid, course, raw, target=target, now=now)
+                    if action == "limpiarquiz":
+                        if info.has_owner_attempt:
+                            return TelegramReply(
+                                "Ya existe un intento iniciado o terminado en UEDi; "
+                                "no se puede limpiar el registro local."
+                            )
+                        if item is None:
+                            return await self.screen(f"iniciarquiz {cmid}", html=html)
+                        if item.questions_answered or item.questions_total:
+                            return TelegramReply(
+                                "El registro local tiene preguntas respondidas y no se puede "
+                                "limpiar."
+                            )
+                        with self.ctrl.quiz_store.exclusive():
+                            fresh = self.ctrl.quiz_store.load()
+                            fresh.quizzes.pop(str(cmid), None)
+                            self.ctrl.quiz_store.save(fresh)
+                        return await self.screen(f"iniciarquiz {cmid}", html=html)
                     if not course_allowed(cfg, course):
                         info.problems.append("curso excluido en la configuración")
+                    can_clear_local = False
                     if retry and item:
                         if (
                             item.course_id != course.id
@@ -201,14 +220,31 @@ class ExamMenu:
                             info.problems.append(
                                 "no se pudo descartar un intento previo en la PC. Revisa UEDi"
                             )
+                            if (
+                                not info.has_owner_attempt
+                                and not item.questions_answered
+                                and not item.questions_total
+                            ):
+                                can_clear_local = True
                         if item.status == "rejected" and item.detail:
                             detail += "\nRechazo anterior: " + fmt.esc(item.detail[:300])
                         elif item.status == "failed":
                             detail += "\nLa ejecución anterior falló."
                     elif item and item.status not in ("scheduled", "cancelled"):
                         info.problems.append("ya existe una ejecución o intento registrado")
+                        if (
+                            not info.has_owner_attempt
+                            and not item.questions_answered
+                            and not item.questions_total
+                        ):
+                            can_clear_local = True
                     if info.problems or not close or not start or not target:
                         detail += "\nImpedimento actual: " + fmt.esc("; ".join(info.problems))
+                        if can_clear_local:
+                            detail += "\n" + fmt.code(f"/limpiarquiz {cmid}")
+                            rows.append(
+                                [button("Limpiar registro local (0/0)", f"limpiarquiz {cmid}")]
+                            )
                         if retry:
                             rows.append([button("Volver a comprobar", f"iniciarquiz {cmid}")])
                     else:

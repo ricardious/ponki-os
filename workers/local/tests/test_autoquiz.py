@@ -775,3 +775,109 @@ def fake_agent_session(monkeypatch):
     from ponki_worker.agents.codex import CodexAdapter
 
     monkeypatch.setattr(CodexAdapter, "problem", lambda self: None)
+
+
+async def test_limpiarquiz_clears_zero_question_record_only_when_moodle_has_no_attempts(tmp_path):
+    from ponki_worker.bot import Bot, BotStore
+    from ponki_worker.telegram import TelegramConfig, TelegramSender
+
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    moodle = FakeQuizMoodle(timeclose=now + timedelta(hours=3))
+    moodle.timelimit = 3600
+    (tmp_path / "agents").mkdir(exist_ok=True)
+    (tmp_path / "agents" / "chat.json").write_text('{"agent":"codex","model":"test-v1"}')
+    MoodleTargetStore(tmp_path).save(
+        MoodleLabTarget(slug="uedi", label="UEDi", base_url=DEFAULT_SITE, is_default=True)
+    )
+    store = AutoQuizStore(tmp_path)
+    config = AutoSubmitConfigStore(tmp_path / "auto_submit.json")
+    snaps = SnapshotStore(tmp_path / "snap.json")
+    snaps.save(_snapshot(now))
+
+    @asynccontextmanager
+    async def factory():
+        async with MoodleClient(
+            DEFAULT_SITE,
+            SecretStr(TOKEN),
+            transport=httpx.MockTransport(moodle.handle),
+            pause=0,
+        ) as client:
+            yield client, 1, DEFAULT_SITE
+
+    ctrl = AutoQuizTelegramController(
+        config_dir=tmp_path,
+        config_store=config,
+        quiz_store=store,
+        client_factory=factory,
+        now=lambda: now,
+    )
+    sender = TelegramSender(
+        TelegramConfig(token=SecretStr(BOT_TOKEN), chat_id=OWNER_CHAT),
+        transport=httpx.MockTransport(
+            lambda _r: httpx.Response(200, json={"ok": True, "result": True})
+        ),
+    )
+    bot = Bot(sender, BotStore(tmp_path), snaps, None, autoquiz=ctrl)
+
+    # 1. Stale 0/0 completed_manual record shows /limpiarquiz button when Moodle has 0 attempts.
+    state = store.load()
+    state.quizzes["88"] = AutoQuizRecord(
+        cmid=88,
+        quiz_instance_id=501,
+        course_id=7,
+        course="test",
+        name="test",
+        code="dead0000",
+        trigger_reason="manual",
+        timeclose=moodle.timeclose,
+        fallback_at=now,
+        created_at=now,
+        updated_at=now,
+        status="completed_manual",
+        questions_answered=0,
+        questions_total=0,
+    )
+    store.save(state)
+    assert bot.exams
+    blocked_page = await bot.exams.screen("iniciarquiz 88")
+    assert "/limpiarquiz 88" in blocked_page.text
+    assert blocked_page.reply_markup
+    callbacks = [
+        b.get("callback_data") for row in blocked_page.reply_markup["inline_keyboard"] for b in row
+    ]
+    assert "exam:limpiarquiz 88" in callbacks
+
+    # 2. Refuses to clear if Moodle reports an existing attempt.
+    moodle.attempts = [{"id": 99, "state": "inprogress"}]
+    denied = await bot.answer("/limpiarquiz 88")
+    assert "no se puede limpiar" in denied
+    assert "88" in store.load().quizzes
+
+    # 3. With 0 attempts in Moodle, /limpiarquiz removes the stale 0/0 record and unlocks confirm.
+    moodle.attempts = []
+    cleared = await bot.answer("/limpiarquiz 88")
+    assert "88" not in store.load().quizzes
+    assert "confirmar" in cleared
+
+    # 4. Refuses to clear when the local record has answered questions.
+    state2 = store.load()
+    state2.quizzes["88"] = AutoQuizRecord(
+        cmid=88,
+        quiz_instance_id=501,
+        course_id=7,
+        course="test",
+        name="test",
+        code="done1111",
+        trigger_reason="manual",
+        timeclose=moodle.timeclose,
+        fallback_at=now,
+        created_at=now,
+        updated_at=now,
+        status="completed_manual",
+        questions_answered=3,
+        questions_total=3,
+    )
+    store.save(state2)
+    refused = await bot.answer("/limpiarquiz 88")
+    assert "preguntas respondidas" in refused
+    assert "88" in store.load().quizzes

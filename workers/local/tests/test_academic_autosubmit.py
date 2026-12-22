@@ -1176,7 +1176,7 @@ async def test_chat_draft_uses_selected_provider_and_tracks_quota(
 
 async def test_chat_rejects_unsupported_files_without_charging(draft_chat):
     bot, controller, _tg, moodle, prompts = draft_chat
-    moodle.file_configs["filetypeslist"] = ".docx"
+    moodle.file_configs["filetypeslist"] = ".xlsx"
     assert "no puede generar" in await bot.answer("/requisitos 9")
     assert "no puede generar" in await bot.answer("/hacer 9")
     assert not prompts
@@ -2770,3 +2770,163 @@ def test_prompts_enforce_strict_teacher_template_preservation():
         info.name, info.intro, "", [("plantilla.md", "# Sección fija")], "borrador"
     )
     assert "respetar sin alteraciones cualquier plantilla del docente" in rev_prompt
+
+
+def _build_rich_docx_template() -> bytes:
+    import io
+    import zipfile
+
+    doc_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b"<w:body>"
+        b"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>UNIVERSIDAD FIJA</w:t></w:r></w:p>"
+        b"<w:p><w:r><w:t>1. Explique el concepto:</w:t></w:r></w:p>"
+        b'<w:p><w:pPr><w:jc w:val="both"/></w:pPr>'
+        b'<w:r><w:rPr><w:color w:val="1F4E79"/></w:rPr><w:t></w:t></w:r></w:p>'
+        b"<w:tbl>"
+        b"<w:tr>"
+        b'<w:tc><w:tcPr><w:shd w:fill="EEEEEE"/></w:tcPr>'
+        b"<w:p><w:r><w:t>Tema:</w:t></w:r></w:p></w:tc>"
+        b"<w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>"
+        b"</w:tr>"
+        b"<w:tr>"
+        b"<w:tc><w:p><w:r><w:t>Resumen:</w:t></w:r></w:p></w:tc>"
+        b"<w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>"
+        b"</w:tr>"
+        b"</w:tbl>"
+        b"</w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/header1.xml", b"<hdr>Encabezado oficial</hdr>")
+        zf.writestr("word/media/logo.png", b"\x89PNG\r\n\x1a\nLOGO_BYTES")
+    return buf.getvalue()
+
+
+async def test_docx_template_filled_in_place_preserving_styles_and_media(tmp_path):
+    import io
+    import zipfile
+
+    from ponki_worker.academic.docx_template import extract_docx_text
+    from ponki_worker.academic.moodle import MoodleClient
+
+    template_bytes = _build_rich_docx_template()
+    moodle = FakeMoodle()
+    moodle.file_configs["filetypeslist"] = ".docx"
+    moodle.attachments["plantilla_practica.docx"] = template_bytes
+    moodle.extra["intro"] = "Llena la plantilla adjunta sin modificar su formato."
+    moodle.extra["introattachments"] = [
+        {
+            "filename": "plantilla_practica.docx",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/plantilla_practica.docx",
+            "filesize": len(template_bytes),
+        }
+    ]
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+    prompts_seen: list[str] = []
+
+    async def agent(prompt, _timeout):
+        prompts_seen.append(prompt)
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(
+            summary=json.dumps(
+                {
+                    "deliverable": {
+                        "filename": "plantilla_practica.docx",
+                        "template_fills": {
+                            "P2": "La paginación divide la memoria en marcos fijos.",
+                            "T0R0C1": "Memoria Virtual",
+                            "T0R1C1": "Evita fragmentación externa.",
+                        },
+                        "online_text": "",
+                    },
+                    "learning": {
+                        "summary": "Se completó la plantilla oficial.",
+                        "explanation": "Se llenaron los campos P2, T0R0C1 y T0R1C1.",
+                        "key_concepts": ["Paginación", "Marcos"],
+                        "self_check": [
+                            {"question": "¿Qué es paginación?", "answer": "Marcos fijos."}
+                        ],
+                    },
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="manual",
+            run_agent=agent,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "draft_ready"
+    assert rec.deliverable_files == ["plantilla_practica.docx"]
+    assert "[T0R0C0] Tema:" in prompts_seen[0]
+    assert "[P2] (vacío)" in prompts_seen[0]
+
+    out_path = store.files_for(rec) / "plantilla_practica.docx"
+    out_bytes = out_path.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(out_bytes), "r") as zf:
+        # Untouched header & university logo preserved byte-for-byte
+        assert zf.read("word/media/logo.png") == b"\x89PNG\r\n\x1a\nLOGO_BYTES"
+        assert zf.read("word/header1.xml") == b"<hdr>Encabezado oficial</hdr>"
+        xml_str = zf.read("word/document.xml").decode("utf-8")
+        # Original styles & shading preserved
+        assert "1F4E79" in xml_str
+        assert "EEEEEE" in xml_str
+
+    final_text = extract_docx_text(out_bytes)
+    assert "UNIVERSIDAD FIJA" in final_text
+    assert "1. Explique el concepto:" in final_text
+    assert "La paginación divide la memoria en marcos fijos." in final_text
+    assert "Tema:" in final_text
+    assert "Memoria Virtual" in final_text
+    assert "Evita fragmentación externa." in final_text
+
+
+async def test_docx_without_template_generates_valid_ooxml_file(tmp_path):
+    from ponki_worker.academic.docx_template import extract_docx_text
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    moodle.file_configs["filetypeslist"] = ".docx"
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+
+    async def agent(prompt, _timeout):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(summary=_agent_json(filename="entrega.docx"))
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="manual",
+            run_agent=agent,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "draft_ready"
+    assert rec.deliverable_files == ["entrega.docx"]
+    out_bytes = (store.files_for(rec) / "entrega.docx").read_bytes()
+    assert out_bytes.startswith(b"PK")
+    assert "Desarrollo completo" in extract_docx_text(out_bytes)

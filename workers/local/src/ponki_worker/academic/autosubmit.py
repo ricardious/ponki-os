@@ -32,6 +32,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 from ponki_worker.academic import brief
 from ponki_worker.academic.alerts import LOCAL
 from ponki_worker.academic.document import Document, plain_document
+from ponki_worker.academic.docx_template import (
+    DocxTemplateError,
+    extract_docx_text,
+    fill_docx_template,
+    format_docx_slots_for_prompt,
+    render_simple_docx,
+)
 from ponki_worker.academic.draft_pdf import (
     PDF_TEMPLATES,
     PdfTemplate,
@@ -671,6 +678,7 @@ RENDERABLE_TYPES = {
     ".txt",
     ".md",
     ".pdf",
+    ".docx",
     ".py",
     ".html",
     ".csv",
@@ -767,6 +775,7 @@ class _DeliverablePayload(BaseModel):
     content: str | Document = ""
     cover: bool = False
     online_text: str = ""
+    template_fills: dict[str, str] = Field(default_factory=dict)
 
 
 class _LearningPayload(BaseModel):
@@ -813,6 +822,8 @@ def build_draft_prompt(
     *,
     structured: bool = False,
     image_names: list[str] | None = None,
+    docx_template_name: str | None = None,
+    docx_slots_text: str | None = None,
 ) -> str:
     """Build a strict untrusted-data prompt producing both deliverable + study guide."""
     parts = [
@@ -863,9 +874,19 @@ def build_draft_prompt(
             {
                 "deliverable": {
                     "filename": f"entrega{target_extension or '.txt'}",
-                    "content": [{"kind": "paragraph", "text": "Contenido del párrafo."}]
-                    if structured
-                    else "Contenido completo del archivo entregable (si acepta archivo).",
+                    **(
+                        {
+                            "template_fills": {
+                                "SLOT_ID": "Texto exacto para rellenar ese campo sin tocar el resto"
+                            }
+                        }
+                        if docx_slots_text
+                        else {
+                            "content": [{"kind": "paragraph", "text": "Contenido del párrafo."}]
+                            if structured
+                            else "Contenido completo del archivo entregable (si acepta archivo)."
+                        }
+                    ),
                     "online_text": "Texto limpio para entrega en línea (si acepta texto en línea).",
                 },
                 "learning": {
@@ -898,6 +919,18 @@ def build_draft_prompt(
         parts.append("\nImágenes del enunciado disponibles en /workspace:")
         for img_name in image_names:
             parts.append(f"- /workspace/{img_name}")
+    if docx_slots_text:
+        tpl_label = clean_text(docx_template_name or "plantilla.docx")
+        parts.append(
+            f"\nPLANTILLA WORD (.docx) ORIGINAL ({tpl_label}):"
+            "\nRellena ÚNICAMENTE los campos necesarios devolviendo `deliverable.template_fills` "
+            'como mapa `{"SLOT_ID": "valor"}` usando exactamente los IDs entre corchetes.\n'
+            "NO incluyas en `template_fills` ningún slot de título, instrucción o etiqueta fija "
+            "que deba permanecer intacto (si un slot ya trae una etiqueta como `Nombre:` y el "
+            "valor va en ese mismo slot, conserva la etiqueta intacta y añade el valor). "
+            "PonkiOS inyectará tus valores en el .docx original sin tocar estilos, tablas "
+            "ni logos:\n" + clean_text(docx_slots_text)
+        )
     parts.append("</untrusted_assignment>")
     return "\n".join(parts)
 
@@ -954,8 +987,10 @@ async def _read_intro_media(
     client: MoodleClient,
     attachments: list[dict[str, Any]],
     intro_images: list[dict[str, Any]] | None = None,
+    *,
+    docx_templates: list[tuple[str, bytes]] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]], int]:
-    """Download text/PDF and image attachments from the assignment intro for context."""
+    """Download text/PDF/DOCX and image attachments from the assignment intro for context."""
     texts: list[tuple[str, str]] = []
     images: list[tuple[str, bytes]] = []
     read_from_attachments = 0
@@ -997,7 +1032,7 @@ async def _read_intro_media(
             if budget <= 200:
                 continue
             ext = Path(fname).suffix.lower()
-            if ext != ".pdf" and ext not in brief.TEXT_TYPES:
+            if ext not in {".pdf", ".docx"} and ext not in brief.TEXT_TYPES:
                 continue
             dest = tmp / f"att_{idx}{ext}"
             try:
@@ -1005,9 +1040,14 @@ async def _read_intro_media(
                 if ext == ".pdf":
                     doc = read_pdf(dest)
                     extracted = "\n".join(doc.pages)
+                elif ext == ".docx":
+                    raw_docx = dest.read_bytes()
+                    extracted = extract_docx_text(raw_docx)
+                    if docx_templates is not None:
+                        docx_templates.append((fname, raw_docx))
                 else:
                     extracted = dest.read_text(encoding="utf-8", errors="replace")
-            except (MoodleError, OSError, ConfigurationError) as exc:
+            except (MoodleError, OSError, ConfigurationError, DocxTemplateError) as exc:
                 logger.warning("assignment attachment download failed: %s", type(exc).__name__)
                 continue
             snippet = extracted.strip()
@@ -1290,15 +1330,49 @@ async def generate_draft_bundle(
 
     materials_path = store.materials_path(assignment_id)
     materials = brief.Materials.load(materials_path)
-    if not manual and (materials.files or materials.images or materials.instructions):
+    if not manual and (
+        materials.files or materials.images or materials.docx_templates or materials.instructions
+    ):
         raise brief.IncompleteError("Hay material privado pendiente. Usa /hacer para revisarlo.")
     owner_input = "\n".join(filter(None, (materials.instructions, instructions)))
+    intro_docx_templates: list[tuple[str, bytes]] = []
     attachments, intro_images, read_att_count = await _read_intro_media(
-        client, info.intro_attachments, info.intro_images
+        client,
+        info.intro_attachments,
+        info.intro_images,
+        docx_templates=intro_docx_templates,
     )
-    if read_att_count != len(info.intro_attachments) and not (materials.files or materials.images):
+    if read_att_count != len(info.intro_attachments) and not (
+        materials.files or materials.images or materials.docx_templates
+    ):
         raise brief.IncompleteError("Falta leer un adjunto de UEDi. Envía una copia legible.")
     owner_images = materials.load_images(materials_path)
+    owner_docx_templates = materials.load_docx_templates(materials_path)
+    docx_candidates = [*owner_docx_templates, *intro_docx_templates]
+    active_docx_template: tuple[str, bytes] | None = None
+    if (
+        info.takes_files
+        and docx_candidates
+        and restyle is None
+        and _accepts(info.filetypeslist, "entrega.docx") is True
+    ):
+        preferred = next(
+            (
+                cand
+                for cand in docx_candidates
+                if any(k in cand[0].lower() for k in ("plantilla", "template", "formato"))
+            ),
+            docx_candidates[0],
+        )
+        active_docx_template = preferred
+        target_ext = ".docx"
+        pdf_template = None
+    docx_slots_text: str | None = None
+    if active_docx_template is not None:
+        try:
+            docx_slots_text = format_docx_slots_for_prompt(active_docx_template[1])
+        except DocxTemplateError:
+            active_docx_template = None
     if info.intro_images and not intro_images and not (materials.files or owner_images):
         raise brief.IncompleteError(
             "No pude descargar la imagen del enunciado desde UEDi. Adjúntala con /adjuntar."
@@ -1346,6 +1420,8 @@ async def generate_draft_bundle(
             target_ext,
             structured=bool(pdf_template and target_ext == ".pdf"),
             image_names=staged_images,
+            docx_template_name=active_docx_template[0] if active_docx_template else None,
+            docx_slots_text=docx_slots_text,
         )
         if pdf_template and target_ext == ".pdf":
             prompt += (
@@ -1399,7 +1475,21 @@ async def generate_draft_bundle(
     content = parsed.deliverable.content
     if isinstance(content, list) and not (target_ext == ".pdf" and pdf_template):
         raise DraftError("El agente usó bloques fuera de un PDF.")
-    plain_content = content.strip() if isinstance(content, str) else plain_document(content)
+    filled_docx_bytes: bytes | None = None
+    if active_docx_template is not None and target_ext == ".docx":
+        if not parsed.deliverable.template_fills:
+            raise DraftError(
+                "El agente no devolvió `template_fills` para rellenar la plantilla .docx."
+            )
+        try:
+            filled_docx_bytes = fill_docx_template(
+                active_docx_template[1], parsed.deliverable.template_fills
+            )
+            plain_content = extract_docx_text(filled_docx_bytes)
+        except DocxTemplateError as exc:
+            raise DraftError(str(exc)) from None
+    else:
+        plain_content = content.strip() if isinstance(content, str) else plain_document(content)
     if target_ext == ".pdf" and pdf_template:
         # A model-suggested Markdown/text filename must not bypass PDF layout.
         name = parsed.deliverable.filename
@@ -1476,10 +1566,20 @@ async def generate_draft_bundle(
 
     if info.takes_files:
         assert target_ext is not None  # noqa: S101
-        ext = choose_file_extension(info.filetypeslist, parsed.deliverable.filename) or target_ext
-        if ext not in RENDERABLE_TYPES:
-            raise DraftError(f"PonkiOS no puede generar archivos {ext} sin corromper el formato.")
-        fname = _safe_deliverable_name(parsed.deliverable.filename, info.name, ext)
+        if filled_docx_bytes is not None:
+            ext = ".docx"
+            fname = _safe_deliverable_name(
+                parsed.deliverable.filename or active_docx_template[0], info.name, ".docx"
+            )
+        else:
+            ext = (
+                choose_file_extension(info.filetypeslist, parsed.deliverable.filename) or target_ext
+            )
+            if ext not in RENDERABLE_TYPES:
+                raise DraftError(
+                    f"PonkiOS no puede generar archivos {ext} sin corromper el formato."
+                )
+            fname = _safe_deliverable_name(parsed.deliverable.filename, info.name, ext)
         if manual and fname.lower() in ("source.json", ONLINE_TEXT_FILENAME):
             fname = "entrega_" + fname
         if isinstance(content, list) and ext != ".pdf":
@@ -1487,7 +1587,11 @@ async def generate_draft_bundle(
         raw_content = plain_content or parsed.deliverable.online_text.strip()
         if not raw_content:
             raise DraftError("El agente devolvió un archivo vacío.")
-        if ext == ".pdf":
+        if filled_docx_bytes is not None and ext == ".docx":
+            file_bytes = filled_docx_bytes
+        elif ext == ".docx":
+            file_bytes = render_simple_docx(info.name, raw_content)
+        elif ext == ".pdf":
             used_template = pdf_template or config.pdf_templates.get(
                 course_id, config.default_pdf_template
             )

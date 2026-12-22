@@ -15,8 +15,8 @@ from ponki_worker.telegram import TelegramError, TelegramSender
 COMMANDS = {"/consigna", "/adjuntar", "/materiales", "/limpiar_materiales"}
 HELP = (
     "Escribe /consigna ID texto o envía un documento o imagen con /adjuntar ID en el pie. "
-    "Admito imágenes (PNG, JPG, WEBP, GIF), PDF con texto, TXT, Markdown, CSV y código fuente. "
-    "Máximo 4 MiB por archivo."
+    "Admito Word (.docx), imágenes (PNG, JPG, WEBP, GIF), PDF con texto, TXT, Markdown, CSV y "
+    "código fuente. Máximo 4 MiB por archivo."
 )
 
 
@@ -37,6 +37,7 @@ async def manage(
     path = store.materials_path(aid)
     try:
         image_data: bytes | None = None
+        docx_data: bytes | None = None
         body = ""
         name = ""
         if document is not None:
@@ -50,7 +51,7 @@ async def manage(
                 or len(name) > 120
                 or Path(name).name != name
                 or "\n" in name
-                or suffix not in brief.TEXT_TYPES | {".pdf"} | brief.IMAGE_TYPES
+                or suffix not in brief.TEXT_TYPES | {".pdf", ".docx"} | brief.IMAGE_TYPES
                 or not document.get("file_id")
                 or (
                     size is not None
@@ -65,6 +66,8 @@ async def manage(
                 return HELP
             if suffix in brief.IMAGE_TYPES:
                 image_data = data
+            elif suffix == ".docx":
+                docx_data = data
             else:
                 body = await asyncio.to_thread(brief.extract, data, suffix)
         elif command == "/adjuntar":
@@ -88,6 +91,8 @@ async def manage(
             if document is not None:
                 if image_data is not None:
                     saved.save_image(path, name, image_data)
+                elif docx_data is not None:
+                    saved.save_docx_template(path, name, docx_data)
                 else:
                     saved.files[name] = body
                     saved.save(path)

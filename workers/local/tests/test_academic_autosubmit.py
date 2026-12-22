@@ -46,6 +46,7 @@ from ponki_worker.academic.autosubmit import (
     refresh_assignments,
     render_simple_pdf,
 )
+from ponki_worker.academic.draft_pdf import PDF_TEMPLATES
 from ponki_worker.academic.submit import Journal, writer
 from ponki_worker.academic.sync import Assignment, Grade, Material
 from ponki_worker.agents.base import AgentOutput
@@ -3031,6 +3032,53 @@ def test_tecnico_template_and_graphviz_diagram_rendering(tmp_path, monkeypatch):
     assert _render_graphviz_svg(dot_src) is None
     fallback_pdf = render_draft_pdf("Informe técnico", "Sistemas", blocks, "tecnico")
     assert fallback_pdf.startswith(b"%PDF-")
+
+
+@pytest.mark.parametrize("template", list(PDF_TEMPLATES))
+def test_all_pdf_templates_support_graphviz_dot(template, monkeypatch):
+    import subprocess as sp
+
+    from ponki_worker.academic.document import Prose
+    from ponki_worker.academic.draft_pdf import render_draft_pdf
+
+    dot_src = 'digraph G { rankdir=LR; A [label="NodoA"]; B [label="NodoB"]; A -> B; }'
+    sample_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">'
+        '<text x="10" y="24">NodoA</text></svg>'
+    )
+    if shutil.which("dot") is None:
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.shutil.which", lambda _name: "/bin/dot"
+        )
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.subprocess.run",
+            lambda *a, **kw: sp.CompletedProcess(a[0], 0, sample_svg.encode(), b""),
+        )
+
+    pdf_structured = render_draft_pdf(
+        "Diagrama",
+        "Curso",
+        [Prose(kind="diagram", text=dot_src)],
+        template,
+    )
+    pdf_markdown = render_draft_pdf(
+        "Diagrama",
+        "Curso",
+        f"## Grafo\n\n```dot\n{dot_src}\n```\n",
+        template,
+    )
+    assert pdf_structured.startswith(b"%PDF-")
+    assert pdf_markdown.startswith(b"%PDF-")
+
+    pdftotext = shutil.which("pdftotext")
+    if pdftotext is not None:
+        for pdf in (pdf_structured, pdf_markdown):
+            out = sp.check_output(  # noqa: S603
+                [pdftotext, "-", "-"],
+                input=pdf,
+            ).decode("utf-8", errors="ignore")
+            assert "digraph" not in out
+            assert "NodoA" in out
 
 
 async def test_telegram_ponkios_alias_maps_to_tecnico(draft_chat):

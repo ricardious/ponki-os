@@ -52,8 +52,7 @@ PDF_TEMPLATES: dict[PdfTemplate, PdfStyle] = {
     ),
     "tecnico": PdfStyle(
         "Estilo técnico monocromático sin portada por defecto. Organiza en objetivos, "
-        "evidencia o desarrollo, tablas, diagramas Graphviz DOT (kind='diagram') cuando "
-        "aporten claridad y conclusión.",
+        "evidencia o desarrollo, tablas y conclusión.",
     ),
 }
 

@@ -1473,7 +1473,8 @@ async def test_profile_refresh_keeps_identity_out_of_prompts(draft_chat):
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
 @pytest.mark.parametrize(
-    "template", ["minimalista", "word", "latex", "informe", "universitaria", "academico"]
+    "template",
+    ["minimalista", "word", "latex", "informe", "universitaria", "academico", "tecnico"],
 )
 @pytest.mark.parametrize("cover", [True, False])
 def test_profile_prints_once_on_first_page(tmp_path, template, cover):
@@ -2930,3 +2931,116 @@ async def test_docx_without_template_generates_valid_ooxml_file(tmp_path):
     out_bytes = (store.files_for(rec) / "entrega.docx").read_bytes()
     assert out_bytes.startswith(b"PK")
     assert "Desarrollo completo" in extract_docx_text(out_bytes)
+
+
+def test_tecnico_template_and_graphviz_diagram_rendering(tmp_path, monkeypatch):
+    import subprocess as sp
+
+    from ponki_worker.academic.document import Items, Prose, Table
+    from ponki_worker.academic.draft_pdf import (
+        _blocks,
+        _render_graphviz_svg,
+        _resolve_diagrams,
+        render_draft_pdf,
+    )
+
+    dot_src = 'digraph G { rankdir=LR; A [label="Entrada"]; B [label="Salida"]; A -> B; }'
+    blocks = [
+        Prose(kind="heading", text="1. Objetivo"),
+        Prose(kind="paragraph", text="Informe técnico de verificación monocromática."),
+        Prose(kind="code", text="$ uname -s\nLinux"),
+        Items(kind="list", items=["Punto uno", "Punto dos"]),
+        Table(kind="table", rows=[["Componente", "Estado"], ["Servicio", "Activo"]]),
+        Prose(kind="diagram", text=dot_src),
+        Prose(kind="heading", text="Conclusión"),
+        Prose(kind="paragraph", text="Verificación completada correctamente."),
+    ]
+
+    # Exercise SVG path deterministically even on machines without system graphviz.
+    sample_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">'
+        '<rect x="2" y="2" width="116" height="36" fill="none" stroke="black"/>'
+        '<text x="12" y="24">DiagramOK</text></svg>'
+    )
+    if shutil.which("dot") is None:
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.shutil.which", lambda _name: "/bin/dot"
+        )
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.subprocess.run",
+            lambda *a, **kw: sp.CompletedProcess(a[0], 0, sample_svg.encode(), b""),
+        )
+
+    pdf_bytes = render_draft_pdf(
+        "Informe técnico",
+        "Sistemas",
+        blocks,
+        "tecnico",
+        profile=[
+            "Universidad: Universidad Ejemplo",
+            "Facultad: Facultad Ejemplo",
+            "Carrera: Ingeniería Ejemplo",
+            "Nombre: Estudiante Demo",
+            "Carné: 000000000",
+        ],
+    )
+    assert pdf_bytes.startswith(b"%PDF-")
+
+    pdftotext = shutil.which("pdftotext")
+    if pdftotext is not None:
+        out = sp.check_output(  # noqa: S603
+            [pdftotext, "-", "-"],
+            input=pdf_bytes,
+        ).decode("utf-8", errors="ignore")
+        assert "Universidad Ejemplo" in out
+        assert "Universidad: Universidad Ejemplo" not in out
+        assert "Facultad Ejemplo" in out
+        assert "Ingeniería Ejemplo" in out
+        assert "Informe técnico" in out
+        assert "Nombre: Estudiante Demo" in out
+        assert "Carné: 000000000" in out
+        assert (
+            out.index("Universidad Ejemplo")
+            < out.index("Facultad Ejemplo")
+            < out.index("Ingeniería Ejemplo")
+            < out.index("Informe técnico")
+            < out.index("Nombre: Estudiante Demo")
+            < out.index("Carné: 000000000")
+        )
+        assert "PonkiOS | Sistemas" in out
+        assert "digraph" not in out
+
+    # Markdown ```dot fence converts to diagram_svg.
+    md_blocks = _blocks(f"## Flujo\n\n```dot\n{dot_src}\n```\n", "tecnico")
+    assert any(b.get("kind") == "diagram_svg" for b in md_blocks)
+
+    # Unsafe Graphviz attributes are rejected and fall back to code_block without crashing.
+    unsafe_dots = [
+        'digraph G { A [image="/etc/passwd"]; }',
+        'digraph G { A [shapefile="/etc/hosts"]; }',
+        'digraph G { A [label=<<IMG SRC="/etc/passwd"/>>]; }',
+        'digraph G { A [URL="http://example.com"]; }',
+    ]
+    for bad in unsafe_dots:
+        assert _render_graphviz_svg(bad) is None
+        resolved = _resolve_diagrams([{"kind": "diagram", "value": bad}])
+        assert resolved == [{"kind": "code_block", "value": bad}]
+
+    # Missing dot binary also falls back cleanly to code_block and still compiles valid PDF.
+    monkeypatch.setattr("ponki_worker.academic.draft_pdf.shutil.which", lambda _name: None)
+    assert _render_graphviz_svg(dot_src) is None
+    fallback_pdf = render_draft_pdf("Informe técnico", "Sistemas", blocks, "tecnico")
+    assert fallback_pdf.startswith(b"%PDF-")
+
+
+async def test_telegram_ponkios_alias_maps_to_tecnico(draft_chat):
+    bot, controller, _tg, _moodle, prompts = draft_chat
+    assert "tecnico" in await bot.answer("/plantilla")
+    assert "tecnico" in await bot.answer("/plantilla global ponkios")
+    assert controller.config_store.load().default_pdf_template == "tecnico"
+
+    await bot.answer("/hacer 9 --plantilla ponkios")
+    rec = controller.draft_store.load().drafts["9"]
+    assert rec.pdf_template == "tecnico"
+    assert any("Plantilla PDF tecnico" in p for p in prompts)
+    assert any("Graphviz DOT" in p for p in prompts)

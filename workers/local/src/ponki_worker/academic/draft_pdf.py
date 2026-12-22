@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -21,6 +23,7 @@ PdfTemplate = Literal[
     "universitaria",
     "latex",
     "informe",
+    "tecnico",
 ]
 
 
@@ -47,7 +50,69 @@ PDF_TEMPLATES: dict[PdfTemplate, PdfStyle] = {
     "ejercicios": PdfStyle(
         "Enumera los problemas y separa desarrollo y respuesta.",
     ),
+    "tecnico": PdfStyle(
+        "Estilo técnico monocromático sin portada por defecto. Organiza en objetivos, "
+        "evidencia o desarrollo, tablas, diagramas Graphviz DOT (kind='diagram') cuando "
+        "aporten claridad y conclusión.",
+    ),
 }
+
+_GRAPHVIZ_MAX_BYTES = 20_000
+_GRAPHVIZ_TIMEOUT_S = 8.0
+_GRAPHVIZ_UNSAFE_RE = re.compile(
+    r"(?:\b(?:image|shapefile|fontpath|imagepath|stylesheet|url|href)\s*=|<\s*img\b)",
+    re.IGNORECASE,
+)
+
+
+def _render_graphviz_svg(dot_source: str) -> str | None:
+    """Render untrusted Graphviz DOT source to SVG safely; return None on fallback."""
+    source = dot_source.strip()
+    if not source or len(source.encode("utf-8")) > _GRAPHVIZ_MAX_BYTES:
+        return None
+    if _GRAPHVIZ_UNSAFE_RE.search(source):
+        return None
+    dot = shutil.which("dot")
+    if not dot:
+        return None
+    try:
+        proc = subprocess.run(  # noqa: S603 - dot path resolved via shutil.which, static args, stdin only
+            [
+                dot,
+                "-Tsvg",
+                "-Gfontname=Liberation Sans",
+                "-Nfontname=Liberation Sans",
+                "-Efontname=Liberation Sans",
+            ],
+            input=source.encode("utf-8"),
+            capture_output=True,
+            timeout=_GRAPHVIZ_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    svg = proc.stdout.decode("utf-8", errors="ignore").strip()
+    if "<svg" not in svg or "</svg>" not in svg:
+        return None
+    return svg
+
+
+def _resolve_diagrams(blocks: list[dict]) -> list[dict]:
+    """Convert structured DOT diagram blocks to SVG or fall back to plain code blocks."""
+    resolved: list[dict] = []
+    for block in blocks:
+        if block.get("kind") == "diagram":
+            raw = str(block.get("value") or "")
+            svg = _render_graphviz_svg(raw)
+            if svg:
+                resolved.append({"kind": "diagram_svg", "value": svg})
+            else:
+                resolved.append({"kind": "code_block", "value": raw})
+        else:
+            resolved.append(block)
+    return resolved
 
 
 def pdf_escape(text: str) -> str:
@@ -161,6 +226,11 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
     def convert(node: SyntaxTreeNode) -> dict:
         nonlocal section
         kind = node.type
+        if kind == "fence" and node.info.strip().lower() in {"dot", "graphviz"}:
+            svg = _render_graphviz_svg(node.content)
+            if svg:
+                return {"kind": "diagram_svg", "value": svg}
+            return {"kind": "fence", "value": node.content}
         if kind in {"text", "code_inline", "fence", "code_block"}:
             return {"kind": kind, "value": node.content}
         if kind == "table":
@@ -211,10 +281,12 @@ def render_draft_pdf(
         "style": template,
         "blocks": _blocks(body, template)
         if isinstance(body, str)
-        else typeset(
-            body,
-            numbered=template in {"academico", "laboratorio", "universitaria", "latex"},
-            article=template == "latex",
+        else _resolve_diagrams(
+            typeset(
+                body,
+                numbered=template in {"academico", "laboratorio", "universitaria", "latex"},
+                article=template == "latex",
+            )
         ),
     }
     try:

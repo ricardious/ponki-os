@@ -233,8 +233,16 @@ async def preview(
     )
 
 
+_TEMPLATE_ALIASES: dict[str, PdfTemplate] = {
+    "ponkios": "tecnico",
+}
+
+
 def template_name(value: str | None) -> PdfTemplate | None:
-    return cast(PdfTemplate, value) if value in PDF_TEMPLATES else None
+    if value is None:
+        return None
+    resolved = _TEMPLATE_ALIASES.get(value, value)
+    return cast(PdfTemplate, resolved) if resolved in PDF_TEMPLATES else None
 
 
 def configure_template(
@@ -248,6 +256,7 @@ def configure_template(
             f"Predeterminada: {config.default_pdf_template}. Usa /plantilla global word.\n"
             "minimalista y word son diseños sencillos. Guarda tus datos con /perfil.\n"
             "universitaria e informe incluyen portada. latex tiene estilo de artículo.\n"
+            "tecnico (alias ponkios) es monocromático con tablas limpias y diagramas Graphviz.\n"
             "Para cambiar solo el diseño sin IA: /corregir CÓDIGO --plantilla latex --portada\n"
             "Con respaldo automático recibirás una copia privada. El envío programado no cambia.\n"
             "Usa /plantilla ID_CURSO NOMBRE o /plantilla ID_CURSO default. "
@@ -422,7 +431,7 @@ async def handle_draft(
     if request.action == "plantilla":
         return configure_template(controller, request, snapshot), focus
     templates = ", ".join(PDF_TEMPLATES)
-    if request.template is not None and request.template not in PDF_TEMPLATES:
+    if request.template is not None and template_name(request.template) is None:
         return f"Plantilla inválida. Elige {templates}.", focus
     state = store.load()
     action = request.action

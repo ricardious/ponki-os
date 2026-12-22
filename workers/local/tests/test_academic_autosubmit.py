@@ -2702,3 +2702,38 @@ def brief_mod_load(mat_path: Path) -> list[tuple[str, bytes]]:
     from ponki_worker.academic import brief
 
     return brief.Materials.load(mat_path).load_images(mat_path)
+
+
+async def test_telegram_archivos_sends_moodle_pdf_and_intro_image(draft_chat):
+    bot, _controller, tg, moodle, prompts = draft_chat
+    pdf_bytes = render_simple_pdf("Hoja 1", "Contenido de prueba del PDF.")
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"A" * 32
+    moodle.attachments["hoja1.pdf"] = pdf_bytes
+    moodle.attachments["enunciado.png"] = png_bytes
+    moodle.extra["introattachments"] = [
+        {
+            "filename": "hoja1.pdf",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/hoja1.pdf",
+            "filesize": len(pdf_bytes),
+            "mimetype": "application/pdf",
+        }
+    ]
+    moodle.extra["introfiles"] = [
+        {
+            "filename": "enunciado.png",
+            "fileurl": f"{DEFAULT_SITE}/pluginfile.php/1/f/enunciado.png",
+            "filesize": len(png_bytes),
+            "mimetype": "image/png",
+        }
+    ]
+
+    req_reply = await bot.answer("/requisitos 9")
+    assert "/archivos 9" in req_reply
+
+    tg.push_message("/archivos 9")
+    await bot.poll_once(wait=0)
+    assert "Envié 2 archivo(s)" in tg.sent_texts[-1]
+    sent_names = [name for name, _ in tg.sent_docs]
+    assert "hoja1.pdf" in sent_names
+    assert "enunciado.png" in sent_names
+    assert not prompts

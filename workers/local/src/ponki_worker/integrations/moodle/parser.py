@@ -9,7 +9,7 @@ and deterministic SHA-256 keys immune to Moodle's option randomization.
 import hashlib
 import re
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -318,6 +318,27 @@ def parse_quiz_html(
 
         qtext_el = que.select_one(".qtext")
         stem_blocks = extract_content_blocks(qtext_el, base_url=base_url)
+        pdf_urls: list[str] = []
+        seen_pdfs: set[str] = set()
+        pdf_scope = que.select_one(".formulation") or qtext_el or que
+        for tag, attr in (
+            ("a", "href"),
+            ("iframe", "src"),
+            ("embed", "src"),
+            ("object", "data"),
+        ):
+            for el in pdf_scope.find_all(tag):
+                raw_ref = str(el.get(attr) or "").strip()
+                if not raw_ref or raw_ref.startswith(("#", "javascript:", "data:")):
+                    continue
+                resolved = urljoin(base_url.rstrip("/") + "/", raw_ref) if base_url else raw_ref
+                if urlparse(resolved).path.lower().endswith(".pdf") and resolved not in seen_pdfs:
+                    seen_pdfs.add(resolved)
+                    pdf_urls.append(resolved)
+                    if len(pdf_urls) >= 3:
+                        break
+            if len(pdf_urls) >= 3:
+                break
         # Include ddimageortext background images rendered outside .qtext (in .ddarea/.droparea).
         seen_stem_imgs = {b.value for b in stem_blocks if b.type == "image"}
         for bg_img in que.select(".ddarea img.dropbackground, .droparea img"):
@@ -441,6 +462,7 @@ def parse_quiz_html(
                     "text_inputs": text_meta,
                     "is_essay": "essay" in " ".join(que.get("class") or []).lower(),
                     "is_drag_drop": bool(dragdrop_fields),
+                    "pdf_urls": pdf_urls,
                     "classes": " ".join(que.get("class") or []),
                 },
             )

@@ -1,13 +1,20 @@
 """Single authoritative MoodleService shared by Quiz Runners and MCP Server (ADR-0027)."""
 
+import asyncio
+import logging
+import tempfile
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from ponki_contracts.quizzes import (
+    ContentBlock,
     QuestionType,
     QuizQuestionRecord,
 )
+from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.integrations.moodle.errors import (
     MoodleError,
     MoodleStateMismatchError,
@@ -17,9 +24,13 @@ from ponki_worker.integrations.moodle.quiz import QuizController
 from ponki_worker.integrations.moodle.session import MoodleLabTarget
 from ponki_worker.integrations.moodle.transports.base import MoodleTransport
 from ponki_worker.multimodal.cache import CachedAsset, MediaCache
-from ponki_worker.multimodal.downloader import SafeMediaDownloader
+from ponki_worker.multimodal.downloader import MediaSecurityError, SafeMediaDownloader
 from ponki_worker.multimodal.extractor import MultimodalPipeline, MultimodalStats
 from ponki_worker.multimodal.processor import MediaProcessor
+from ponki_worker.notes.pdf import read_pdf
+
+logger = logging.getLogger(__name__)
+MAX_QUIZ_PDF_CHARS = 6_000
 
 
 @dataclass(slots=True)
@@ -177,6 +188,11 @@ class MoodleService:
         stem_blocks, stem_stats = await self._pipeline.enrich_blocks(
             question.content, screenshot_fn=self.transport.screenshot
         )
+        pdf_urls = [str(u) for u in (question.metadata.get("pdf_urls") or []) if u]
+        if pdf_urls and self._downloader is not None:
+            pdf_blocks = await self._extract_quiz_pdfs(pdf_urls)
+            if pdf_blocks:
+                stem_blocks = [*stem_blocks, *pdf_blocks]
         opts, opt_stats = await self._pipeline.enrich_options(
             question.options, screenshot_fn=self.transport.screenshot
         )
@@ -198,6 +214,40 @@ class MoodleService:
             ),
             combined,
         )
+
+    async def _extract_quiz_pdfs(self, pdf_urls: list[str]) -> list[ContentBlock]:
+        """Download same-site PDF links embedded in a quiz question and extract text locally."""
+        if self._downloader is None:
+            return []
+        blocks: list[ContentBlock] = []
+        remaining = MAX_QUIZ_PDF_CHARS
+        for idx, url in enumerate(pdf_urls[:3]):
+            if remaining <= 200:
+                break
+            try:
+                raw = await self._downloader.download_pdf(url)
+            except (MediaSecurityError, PonkiError, OSError) as exc:
+                logger.debug("Skipped quiz PDF download (%s): %s", idx, exc)
+                continue
+            fname = Path(urlparse(url).path).name or f"documento_{idx + 1}.pdf"
+
+            def _extract(data: bytes) -> str:
+                with tempfile.TemporaryDirectory(prefix="ponki-quiz-pdf-") as tmp_str:
+                    dest = Path(tmp_str) / "doc.pdf"
+                    dest.write_bytes(data)
+                    return "\n".join(read_pdf(dest).pages).strip()
+
+            try:
+                text = await asyncio.to_thread(_extract, raw)
+            except (ConfigurationError, OSError) as exc:
+                logger.debug("Failed to extract quiz PDF text (%s): %s", fname, exc)
+                continue
+            if not text:
+                continue
+            snippet = text[:remaining]
+            blocks.append(ContentBlock(type="text", value=f"[PDF adjunto: {fname}]\n{snippet}"))
+            remaining -= len(snippet)
+        return blocks
 
     def get_image_asset(self, asset_id: str) -> tuple[bytes, CachedAsset] | None:
         return self.media_cache.read_bytes(asset_id)

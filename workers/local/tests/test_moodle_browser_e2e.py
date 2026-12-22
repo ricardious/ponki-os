@@ -30,6 +30,7 @@ from ponki_contracts.quizzes import (
     QuizMultimodalConfig,
     QuizQuestionRecord,
 )
+from ponki_worker.academic.autosubmit import render_simple_pdf
 from ponki_worker.integrations.moodle.browser import (
     PersistentBrowserService,
     playwright_installed,
@@ -48,6 +49,7 @@ SAMPLE_PNG_BLUE = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 SAMPLE_PNG = SAMPLE_PNG_RED
+SAMPLE_PDF = render_simple_pdf("Guia de Examen", "La respuesta secreta del PDF es 42.")
 
 
 def _has_real_browser() -> bool:
@@ -125,10 +127,17 @@ class RealisticMoodleServer:
                 path = parsed.path
                 qs = parse_qs(parsed.query)
 
-                # Authenticated pluginfile images
+                # Authenticated pluginfile images and PDFs
                 if path.startswith("/campus/pluginfile.php/"):
                     if not self._is_logged_in():
                         self._redirect("/campus/login/index.php")
+                        return
+                    if path.endswith(".pdf"):
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/pdf")
+                        self.send_header("Content-Length", str(len(SAMPLE_PDF)))
+                        self.end_headers()
+                        self.wfile.write(SAMPLE_PDF)
                         return
                     moodle.image_requests.append(path)
                     payload_png = SAMPLE_PNG_BLUE if "q3_b" in path else SAMPLE_PNG_RED
@@ -396,7 +405,10 @@ class RealisticMoodleServer:
             <div id="question-1001-5" class="que numerical deferredfeedback notyetanswered">
               <div class="info"><h3 class="no">Pregunta <span class="qno">5</span></h3></div>
               <div class="content"><div class="formulation clearfix">
-                <div class="qtext">Calcula 6 * 7:</div>
+                <div class="qtext">
+                  Calcula 6 * 7 (consulta la
+                  <a href="/campus/pluginfile.php/10/question/guia.pdf">guía PDF</a>):
+                </div>
                 <div class="ablock"><div class="answer">
                   <input type="text" name="q1001:5_answer" id="q5_ans" value="">
                 </div></div>
@@ -712,6 +724,12 @@ async def test_real_playwright_full_moodle_quiz_e2e(tmp_path: Path):
         q9_imgs = provider.seen_images.get("1001:question-1001-9") or {}
         assert len(q9_imgs) == 1
         assert next(iter(q9_imgs.values()))[0].startswith(b"\x89PNG\r\n\x1a\n")
+
+        # Verify PDF attached to Q5 was downloaded with session cookies and extracted for AI
+        q5 = next(q for q in provider.seen_questions if q.question_id == "1001:question-1001-5")
+        q5_text = "\n".join(b.value for b in q5.content if b.type == "text")
+        assert "[PDF adjunto: guia.pdf]" in q5_text
+        assert "La respuesta secreta del PDF es 42." in q5_text
 
         # Verify review grades reconciled
         assert result.evaluation_status is EvaluationStatus.GRADED

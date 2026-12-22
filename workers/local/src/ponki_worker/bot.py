@@ -100,6 +100,7 @@ def format_help(*, html: bool = False) -> str:
             "• /detener ID — interrumpir un proceso o retirarlo de la cola\n"
             "• /hacer ID o nombre — preparar un borrador local con IA\n"
             "• /requisitos ID — ver el enunciado y los formatos\n"
+            "• /archivos ID — recibir los PDFs, adjuntos e imágenes de la tarea en Telegram\n"
             "• /ver CÓDIGO — recibir los archivos\n"
             "• /corregir CÓDIGO cambios — generar una nueva versión\n"
             "• /estilo — configura la redacción o aprende de un texto propio\n"
@@ -882,6 +883,7 @@ class Bot:
                 "revisar",
                 "ver",
                 "requisitos",
+                "archivos",
             ):
                 self._focus_revision += 1
             if not process and html and request.action in ("hacer", "corregir"):

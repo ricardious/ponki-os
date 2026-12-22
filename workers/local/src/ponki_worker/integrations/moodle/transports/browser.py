@@ -439,6 +439,13 @@ class BrowserMoodleTransport:
                 f"{self._site}/mod/quiz/attempt.php?attempt={attempt_id}{cmid_part}&page={page_num}"
             )
             final_url = await self._navigate_checked(attempt_url, wait_seconds=12.0)
+            await self._wait_for_condition(
+                "document.readyState !== 'loading' && ("
+                "Boolean(document.querySelector('.que')) || "
+                "location.href.includes('summary.php') || "
+                "location.href.includes('review.php'))",
+                wait_seconds=10.0,
+            )
             m = re.search(r"attempt=(\d+)", final_url)
             return m.group(1) if m else attempt_id
 
@@ -506,8 +513,72 @@ class BrowserMoodleTransport:
             )
         if action == "none":
             raise MoodleError("E_NO_ATTEMPT", f"could not start or resume quiz {quiz_id}")
+
+        # Timed or password-protected Moodle quizzes open a confirmation modal after clicking
+        # "Attempt quiz now" (#id_submitbutton / .modal button[type=submit] / "Comenzar intento").
+        modal_or_attempt_js = (
+            "Boolean(document.querySelector('.que')) || "
+            "location.href.includes('attempt.php') || "
+            "Boolean(document.querySelector("
+            "'#id_quizpassword, input[name=quizpassword], "
+            ".modal.show #id_submitbutton, .modal.show input[type=submit], "
+            ".modal.show button[type=submit], .modal.show .btn-primary, "
+            ".moodle-dialogue-confirm input[type=button], "
+            ".moodle-dialogue-confirm button.btn-primary'))"
+        )
+        await self._wait_for_condition(modal_or_attempt_js, wait_seconds=10.0)
+
+        modal_action = await self.session.evaluate(
+            f"""(() => {{
+                if (location.href.includes('attempt.php') || document.querySelector('.que')) {{
+                    return 'already_in_attempt';
+                }}
+                const pwdSel = 'input[name=quizpassword], #id_quizpassword';
+                const pwdInput = document.querySelector(pwdSel);
+                if (pwdInput) {{
+                    const val = {pwd_js};
+                    if (!val) return 'need_password';
+                    pwdInput.value = val;
+                    pwdInput.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    pwdInput.dispatchEvent(new Event('change', {{bubbles: true}}));
+                    const form = pwdInput.closest('form');
+                    const subSel = '#id_submitbutton, button[type=submit], input[type=submit]';
+                    const btn = form ? form.querySelector(subSel) : null;
+                    if (btn) btn.click(); else if (form) form.submit();
+                    return 'modal_password_submitted';
+                }}
+                const modalRoot = document.querySelector(
+                    '.modal.show, [data-region="modal"], .moodle-dialogue-confirm'
+                );
+                if (modalRoot) {{
+                    const candidates = [...modalRoot.querySelectorAll(
+                        '#id_submitbutton, input[type=submit], button[type=submit], '
+                        + 'button.btn-primary, input.btn-primary, button[data-action=save]'
+                    )];
+                    const confirmRe = /start|comenzar|iniciar|continuar|continue|attempt|intento/i;
+                    const confirmBtn = candidates.find(el => {{
+                        const label = (el.textContent || el.value || '').trim();
+                        return confirmRe.test(label);
+                    }}) || candidates[0];
+                    if (confirmBtn) {{
+                        confirmBtn.click();
+                        return 'modal_confirmed';
+                    }}
+                }}
+                return 'no_modal';
+            }})()"""
+        )
+        if modal_action == "need_password":
+            raise MoodleQuizPasswordRequiredError(
+                f"El cuestionario {quiz_id} requiere contraseña adicional",
+                quiz_id=quiz_id,
+            )
+
         reached = await self._wait_for_condition(
-            "location.href.includes('attempt.php') || Boolean(document.querySelector('.que'))",
+            "document.readyState !== 'loading' && ("
+            "Boolean(document.querySelector('.que')) || "
+            "location.href.includes('summary.php') || "
+            "location.href.includes('review.php'))",
             wait_seconds=15.0,
         )
         if not reached:
@@ -524,6 +595,17 @@ class BrowserMoodleTransport:
         if data.get("is_login"):
             raise MoodleAuthError("session redirected to Moodle login page")
         questions = parse_extracted_dom(data, base_url=self._site)
+        if not questions and "attempt.php" in url and not data.get("is_summary"):
+            # Guard against late-hydrated DOM right after navigation into attempt.php.
+            appeared = await self._wait_for_condition(
+                "document.readyState !== 'loading' && Boolean(document.querySelector('.que'))",
+                wait_seconds=5.0,
+            )
+            if appeared:
+                raw = await self.session.evaluate(self._extract_js)
+                data = json.loads(raw) if isinstance(raw, str) else (raw or {})
+                url = str(data.get("url") or await self.session.current_url())
+                questions = parse_extracted_dom(data, base_url=self._site)
         nav = data.get("navigation") or {}
         return QuizPageState(
             url=url,
@@ -659,8 +741,12 @@ class BrowserMoodleTransport:
             return await self.read_page()
         before_qid_js = json.dumps(str(before_qid or ""))
         await self._wait_for_condition(
+            f"document.readyState !== 'loading' && ("
             f"location.href !== {json.dumps(before_url)} || "
-            f"((document.querySelector('.que') || {{}}).id || '') !== {before_qid_js}",
+            f"((document.querySelector('.que') || {{}}).id || '') !== {before_qid_js}) && ("
+            f"Boolean(document.querySelector('.que')) || "
+            f"location.href.includes('summary.php') || "
+            f"location.href.includes('review.php'))",
             wait_seconds=12.0,
         )
         return await self.read_page()

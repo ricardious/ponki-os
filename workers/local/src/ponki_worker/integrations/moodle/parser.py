@@ -387,10 +387,71 @@ def parse_extracted_dom(
                         )
                     else:
                         new_content.append(blk)
+                # Append live-only canvas/dynamic images not represented as <img> in raw HTML.
+                for live in stem_imgs[img_cursor:]:
+                    uri = live.get("data_uri") or live.get("src") or ""
+                    if uri:
+                        new_content.append(
+                            ContentBlock(
+                                type="image",
+                                value=uri,
+                                width=live.get("width"),
+                                height=live.get("height"),
+                            )
+                        )
+
+                # Also carry over live option data_uris captured from the browser DOM.
+                raw_opts = q.get("options") or []
+                new_options: list[QuestionOption] = []
+                for oi, opt_rec in enumerate(rec.options):
+                    opt_imgs = (
+                        raw_opts[oi].get("images") or []
+                        if oi < len(raw_opts) and isinstance(raw_opts[oi], dict)
+                        else []
+                    )
+                    if not opt_imgs:
+                        new_options.append(opt_rec)
+                        continue
+                    opt_blocks: list[ContentBlock] = []
+                    o_cursor = 0
+                    for blk in opt_rec.content:
+                        if blk.type == "image" and o_cursor < len(opt_imgs):
+                            live = opt_imgs[o_cursor]
+                            o_cursor += 1
+                            uri = live.get("data_uri") or live.get("src") or blk.value
+                            opt_blocks.append(
+                                blk.model_copy(
+                                    update={
+                                        "value": uri,
+                                        "width": live.get("width") or blk.width,
+                                        "height": live.get("height") or blk.height,
+                                    }
+                                )
+                            )
+                        else:
+                            opt_blocks.append(blk)
+                    for live in opt_imgs[o_cursor:]:
+                        uri = live.get("data_uri") or live.get("src") or ""
+                        if uri:
+                            opt_blocks.append(
+                                ContentBlock(
+                                    type="image",
+                                    value=uri,
+                                    width=live.get("width"),
+                                    height=live.get("height"),
+                                )
+                            )
+                    new_options.append(opt_rec.model_copy(update={"content": opt_blocks}))
+
+                has_images = any(b.type == "image" for b in new_content) or any(
+                    b.type == "image" for o in new_options for b in o.content
+                )
                 out.append(
                     rec.model_copy(
                         update={
                             "content": new_content,
+                            "options": new_options,
+                            "has_images": has_images,
                             "remaining_ms": remaining_ms
                             if remaining_ms is not None
                             else rec.remaining_ms,

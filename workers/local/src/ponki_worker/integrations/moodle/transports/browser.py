@@ -41,6 +41,19 @@ from ponki_worker.integrations.moodle.transports.base import (
 
 logger = logging.getLogger(__name__)
 _SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "extract_question.js"
+_TRANSIENT_NAV_ERRORS = (
+    "execution context was destroyed",
+    "cannot find context with specified id",
+    "most likely because of a navigation",
+    "frame was detached",
+    "navigation interrupted",
+    "interrupted by another navigation",
+)
+
+
+def _is_transient_nav_error(exc: Exception) -> bool:
+    msg = str(exc).casefold()
+    return any(marker in msg for marker in _TRANSIENT_NAV_ERRORS)
 
 
 def load_extract_script() -> str:
@@ -56,11 +69,44 @@ class PlaywrightBrowserSession:
         self._timeout_ms = timeout_ms
         self._page.set_default_timeout(timeout_ms)
 
+    async def _wait_for_settled_dom(self, timeout_ms: int = 8_000) -> None:
+        try:
+            await self._page.wait_for_load_state(
+                "domcontentloaded", timeout=min(self._timeout_ms, timeout_ms)
+            )
+        except Exception as exc:
+            logger.debug("Ignored wait_for_load_state error during navigation settle: %s", exc)
+
     async def evaluate(self, script: str) -> Any:
-        return await self._page.evaluate(script)
+        last_exc: Exception | None = None
+        for attempt in range(6):
+            try:
+                return await self._page.evaluate(script)
+            except Exception as exc:
+                if not _is_transient_nav_error(exc) or attempt == 5:
+                    raise
+                last_exc = exc
+                logger.debug(
+                    "Retrying page.evaluate after transient navigation (%d/5): %s",
+                    attempt + 1,
+                    exc,
+                )
+                await self._wait_for_settled_dom()
+                await asyncio.sleep(min(0.4, 0.08 * (attempt + 1)))
+        if last_exc is not None:
+            raise last_exc
+        return None
 
     async def navigate(self, url: str) -> None:
-        await self._page.goto(url, wait_until="domcontentloaded", timeout=self._timeout_ms)
+        try:
+            await self._page.goto(url, wait_until="domcontentloaded", timeout=self._timeout_ms)
+        except Exception as exc:
+            if not _is_transient_nav_error(exc) and "err_aborted" not in str(exc).casefold():
+                raise
+            logger.debug(
+                "Page navigation interrupted by redirect, waiting for settled DOM: %s", exc
+            )
+            await self._wait_for_settled_dom()
 
     async def current_url(self) -> str:
         return str(self._page.url)
@@ -519,7 +565,13 @@ class BrowserMoodleTransport:
         # clicking "Attempt quiz now" (Bootstrap modal, YUI .moodle-dialogue, or
         # form#mod_quiz_preflight_form with #id_submitbutton).
         modal_or_attempt_js = """(() => {
-            if (location.href.includes('attempt.php') || document.querySelector('.que')) {
+            if (
+                document.readyState !== 'loading' &&
+                !location.href.includes('startattempt.php') &&
+                (Boolean(document.querySelector('.que')) ||
+                 location.href.includes('summary.php') ||
+                 location.href.includes('review.php'))
+            ) {
                 return true;
             }
             const isVis = (el) => {
@@ -804,13 +856,14 @@ class BrowserMoodleTransport:
             return await self.read_page()
         before_qid_js = json.dumps(str(before_qid or ""))
         await self._wait_for_condition(
-            f"document.readyState !== 'loading' && ("
+            f"document.readyState !== 'loading' && "
+            f"!location.href.includes('processattempt.php') && ("
             f"location.href !== {json.dumps(before_url)} || "
             f"((document.querySelector('.que') || {{}}).id || '') !== {before_qid_js}) && ("
             f"Boolean(document.querySelector('.que')) || "
             f"location.href.includes('summary.php') || "
             f"location.href.includes('review.php'))",
-            wait_seconds=12.0,
+            wait_seconds=15.0,
         )
         return await self.read_page()
 
@@ -854,8 +907,10 @@ class BrowserMoodleTransport:
                     }})()"""
                 )
                 await self._wait_for_condition(
-                    "!location.href.includes('summary.php')",
-                    wait_seconds=12.0,
+                    "document.readyState !== 'loading' && "
+                    "!location.href.includes('summary.php') && "
+                    "!location.href.includes('processattempt.php')",
+                    wait_seconds=15.0,
                 )
                 continue
             await self.next_page()

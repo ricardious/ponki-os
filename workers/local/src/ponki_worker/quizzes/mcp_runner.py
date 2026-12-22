@@ -338,7 +338,13 @@ class MCPQuizRunner:
             if not has_more:
                 break
 
-        if not cancelled:
+        if not cancelled and not questions and not aborted_error:
+            aborted_error = (
+                "No se detectaron preguntas en el intento de Moodle (0 preguntas extraídas). "
+                "Revisa el intento directamente en UEDi."
+            )
+
+        if not cancelled and questions:
             await ipc.call("quiz_finish")
 
         if cancelled:

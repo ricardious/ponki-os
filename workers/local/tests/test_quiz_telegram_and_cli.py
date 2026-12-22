@@ -806,3 +806,107 @@ async def test_persistent_session_authenticates_via_my_and_waits_for_silent_sso(
     res2 = await t2.authenticate()
     assert res2 == {"authenticated": True, "relogin": True}
     assert sess_silent.navigated == ["https://lab.example.edu/campus/my/"]
+
+
+async def test_browser_start_attempt_confirms_timed_modal_and_waits_for_questions():
+    from ponki_contracts.quizzes import MoodleAuthMode
+    from ponki_worker.integrations.moodle.session import MoodleLabTarget
+    from ponki_worker.integrations.moodle.transports.browser import BrowserMoodleTransport
+
+    class TimedModalSession:
+        def __init__(self):
+            self.stage = "view"
+            self.modal_confirmed = False
+
+        async def navigate(self, url: str) -> None:
+            self.stage = "view"
+
+        async def evaluate(self, script: str):
+            if "document.readyState" in script and "querySelector('.que')" not in script:
+                return True
+            if "outerHTML" in script:
+                return "<html><body>view quiz</body></html>"
+            if "startattempt.php" in script:
+                self.stage = "modal"
+                return "started"
+            if "modal_confirmed" in script:
+                self.modal_confirmed = True
+                self.stage = "attempt_ready"
+                return "modal_confirmed"
+            if "modal.show" in script:
+                return self.stage in ("modal", "attempt_ready")
+            if "querySelector('.que')" in script:
+                return self.stage == "attempt_ready"
+            return None
+
+        async def current_url(self) -> str:
+            if self.stage == "attempt_ready":
+                return "https://lab.example.edu/campus/mod/quiz/attempt.php?attempt=777&cmid=42"
+            return "https://lab.example.edu/campus/mod/quiz/view.php?id=42"
+
+        async def screenshot(self, selector: str | None = None):
+            return None
+
+        async def cookies(self) -> dict[str, str]:
+            return {}
+
+        async def close(self) -> None:
+            return None
+
+    target = MoodleLabTarget(
+        slug="uedi-web",
+        label="UEDi Web",
+        base_url="https://lab.example.edu/campus",
+        auth_mode=MoodleAuthMode.PERSISTENT_SESSION,
+    )
+    sess = TimedModalSession()
+    transport = BrowserMoodleTransport(target, sess)
+    att_id = await transport.start_or_resume_attempt("42")
+    assert sess.modal_confirmed
+    assert att_id == "777"
+
+
+async def test_direct_runner_fails_without_finishing_when_zero_questions():
+    import asyncio
+
+    from ponki_contracts.quizzes import ExecutionStatus, QuizJobPayload
+    from ponki_worker.quizzes.direct_runner import DirectQuizRunner
+    from ponki_worker.quizzes.timer import QuizTimer
+
+    class EmptyService:
+        def __init__(self):
+            self.finished_called = False
+            self.question_stats: dict[str, object] = {}
+
+        async def quiz_start(self):
+            return {"attempt_id": "555"}
+
+        async def read_question(self):
+            return None
+
+        async def finish_quiz(self):
+            self.finished_called = True
+            return {"finished": True}
+
+    class DummyProvider:
+        name = "dummy"
+        model = "dummy-1"
+
+        async def solve(self, *_args, **_kwargs):
+            raise AssertionError("should not solve when 0 questions")
+
+    svc = EmptyService()
+    payload = QuizJobPayload(target="uedi-web", quiz_id="42", model="dummy-1")
+    runner = DirectQuizRunner(
+        run_id="r1",
+        payload=payload,
+        service=svc,  # type: ignore[arg-type]
+        provider=DummyProvider(),  # type: ignore[arg-type]
+        timer=QuizTimer(payload.execution),
+        cancel_event=asyncio.Event(),
+    )
+    outcome = await runner.run()
+    assert outcome.execution_status is ExecutionStatus.FAILED
+    assert not svc.finished_called
+    assert outcome.error_message
+    assert "0 preguntas" in outcome.error_message

@@ -485,7 +485,10 @@ async def execute_scheduled_quiz(
             detail=f"error al ejecutar cuestionario: {exc}",
         )
 
-    if result.execution_status in (ExecutionStatus.COMPLETED, ExecutionStatus.PARTIALLY_COMPLETED):
+    if (
+        result.execution_status in (ExecutionStatus.COMPLETED, ExecutionStatus.PARTIALLY_COMPLETED)
+        and result.questions_total > 0
+    ):
         final_status: AutoQuizStatus = (
             "completed_manual" if mode == "manual" else "completed_fallback"
         )
@@ -495,7 +498,13 @@ async def execute_scheduled_quiz(
         )
     else:
         final_status = "failed"
-        detail = f"estado final: {result.execution_status.value}"
+        if result.questions_total == 0:
+            detail = (
+                "no se detectaron preguntas en el intento de Moodle (0/0). "
+                "Revisa el cuestionario directamente en UEDi."
+            )
+        else:
+            detail = f"estado final: {result.execution_status.value}"
 
     return updated(
         status=final_status,

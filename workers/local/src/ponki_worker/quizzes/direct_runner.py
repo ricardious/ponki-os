@@ -205,8 +205,14 @@ class DirectQuizRunner:
             if not has_more:
                 break
 
-        # Close attempt cleanly (unless hard-cancelled before starting).
-        if not cancelled:
+        if not cancelled and not questions and not aborted_error:
+            aborted_error = (
+                "No se detectaron preguntas en el intento de Moodle (0 preguntas extraídas). "
+                "Revisa el intento directamente en UEDi."
+            )
+
+        # Close attempt cleanly only if at least one question was read (never submit a 0/0 blank).
+        if not cancelled and questions:
             await self.service.finish_quiz()
 
         if cancelled:

@@ -262,7 +262,9 @@ def review_prompt(
         "consigna suficiente y solución terminada, nunca una guía o una plantilla pendiente. "
         "grounded exige que se use el caso real sin inventar datos, fuentes ni sustituir "
         "archivos que faltan. requirements_met exige cumplir cada requisito, incluso los "
-        "visuales. Un bloque de código no sustituye una figura o diagrama."
+        "visuales y respetar sin alteraciones cualquier plantilla del docente (llenando solo "
+        "los campos pedidos sin modificar ni omitir su estructura o texto base). Un bloque de "
+        "código no sustituye una figura o diagrama."
         + image_note
         + " Si dudas marca false. No reescribas el trabajo.\n"
         + clean_text(data)

@@ -2737,3 +2737,36 @@ async def test_telegram_archivos_sends_moodle_pdf_and_intro_image(draft_chat):
     assert "hoja1.pdf" in sent_names
     assert "enunciado.png" in sent_names
     assert not prompts
+
+
+def test_prompts_enforce_strict_teacher_template_preservation():
+    from ponki_worker.academic import brief
+    from ponki_worker.academic.autosubmit import LiveAssignmentInfo, build_draft_prompt
+
+    info = LiveAssignmentInfo(
+        assignment_id=9,
+        course_id=10,
+        course="Sistemas",
+        name="Práctica 1",
+        intro="Usa la plantilla adjunta y llena solo las respuestas.",
+        due=datetime.now(UTC) + timedelta(hours=2),
+        cutoff=None,
+        drafts=True,
+        takes_files=True,
+        takes_text=False,
+        filetypeslist=".pdf",
+        max_files=1,
+        max_bytes=1024 * 1024,
+        statement="",
+        status="new",
+        modified=0,
+        has_owner_work=False,
+    )
+    gen_prompt = build_draft_prompt(info, [("plantilla.md", "# Sección fija\nRespuesta: ")], ".pdf")
+    assert "PLANTILLA DEL DOCENTE (OBLIGATORIA)" in gen_prompt
+    assert "sin modificar, renombrar ni eliminar nada de la plantilla" in gen_prompt
+
+    rev_prompt = brief.review_prompt(
+        info.name, info.intro, "", [("plantilla.md", "# Sección fija")], "borrador"
+    )
+    assert "respetar sin alteraciones cualquier plantilla del docente" in rev_prompt

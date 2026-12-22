@@ -778,7 +778,7 @@ class Bot:
                 return TelegramReply("No pude leer el estado local de los exámenes.")
             if previous and previous.status in ("rejected", "failed"):
                 return await self.exams.screen(f"iniciarquiz {previous.cmid}", html=html)
-        if command in ("examenes", "iniciarquiz", "recordarquiz"):
+        if command in ("examenes", "iniciarquiz", "recordarquiz", "limpiarquiz"):
             if not self.exams:
                 return TelegramReply("No está configurada la sesión de UEDi en la PC.")
             if html and " confirmar " in text:

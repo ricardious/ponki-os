@@ -450,7 +450,8 @@ class BrowserMoodleTransport:
             return m.group(1) if m else attempt_id
 
         url = f"{self._site}/mod/quiz/view.php?id={quiz_id}"
-        view_url = await self._navigate_checked(url, wait_seconds=8.0)
+        view_url = await self._navigate_checked(url, wait_seconds=10.0)
+        await self._wait_for_condition("document.readyState === 'complete'", wait_seconds=6.0)
         view_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
         view_ch = detect_auth_challenge(view_url, view_html)
         if view_ch:
@@ -514,18 +515,33 @@ class BrowserMoodleTransport:
         if action == "none":
             raise MoodleError("E_NO_ATTEMPT", f"could not start or resume quiz {quiz_id}")
 
-        # Timed or password-protected Moodle quizzes open a confirmation modal after clicking
-        # "Attempt quiz now" (#id_submitbutton / .modal button[type=submit] / "Comenzar intento").
-        modal_or_attempt_js = (
-            "Boolean(document.querySelector('.que')) || "
-            "location.href.includes('attempt.php') || "
-            "Boolean(document.querySelector("
-            "'#id_quizpassword, input[name=quizpassword], "
-            ".modal.show #id_submitbutton, .modal.show input[type=submit], "
-            ".modal.show button[type=submit], .modal.show .btn-primary, "
-            ".moodle-dialogue-confirm input[type=button], "
-            ".moodle-dialogue-confirm button.btn-primary'))"
-        )
+        # Timed or password-protected Moodle quizzes open a confirmation/preflight dialog after
+        # clicking "Attempt quiz now" (Bootstrap modal, YUI .moodle-dialogue, or
+        # form#mod_quiz_preflight_form with #id_submitbutton).
+        modal_or_attempt_js = """(() => {
+            if (location.href.includes('attempt.php') || document.querySelector('.que')) {
+                return true;
+            }
+            const isVis = (el) => {
+                if (!el) return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+            };
+            const preflight = document.querySelector(
+                '#mod_quiz_preflight_form, #id_quizpassword, input[name=quizpassword], '
+                + '#id_submitbutton, input[name=submitbutton]'
+            );
+            if (isVis(preflight)) return true;
+            const dialogs = [...document.querySelectorAll(
+                '.modal.show, [role="dialog"], [data-region="modal"], '
+                + '.moodle-dialogue-wrap, .moodle-dialogue, .moodle-dialogue-confirm'
+            )];
+            return dialogs.some(d => isVis(d) && d.querySelector(
+                '#id_submitbutton, input[name=submitbutton], input[type=submit], '
+                + 'button[type=submit], button.btn-primary, input.btn-primary, '
+                + 'button[data-action=save], input[type=button]'
+            ));
+        })()"""
         await self._wait_for_condition(modal_or_attempt_js, wait_seconds=10.0)
 
         modal_action = await self.session.evaluate(
@@ -533,29 +549,58 @@ class BrowserMoodleTransport:
                 if (location.href.includes('attempt.php') || document.querySelector('.que')) {{
                     return 'already_in_attempt';
                 }}
+                const isVis = (el) => {{
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                }};
                 const pwdSel = 'input[name=quizpassword], #id_quizpassword';
                 const pwdInput = document.querySelector(pwdSel);
-                if (pwdInput) {{
+                if (pwdInput && isVis(pwdInput)) {{
                     const val = {pwd_js};
                     if (!val) return 'need_password';
                     pwdInput.value = val;
                     pwdInput.dispatchEvent(new Event('input', {{bubbles: true}}));
                     pwdInput.dispatchEvent(new Event('change', {{bubbles: true}}));
                     const form = pwdInput.closest('form');
-                    const subSel = '#id_submitbutton, button[type=submit], input[type=submit]';
+                    const subSel = (
+                        '#id_submitbutton, input[name=submitbutton], '
+                        + 'button[type=submit], input[type=submit]'
+                    );
                     const btn = form ? form.querySelector(subSel) : null;
                     if (btn) btn.click(); else if (form) form.submit();
                     return 'modal_password_submitted';
                 }}
-                const modalRoot = document.querySelector(
-                    '.modal.show, [data-region="modal"], .moodle-dialogue-confirm'
+                const preflight = document.querySelector('#mod_quiz_preflight_form');
+                if (preflight && isVis(preflight)) {{
+                    const pBtn = preflight.querySelector(
+                        '#id_submitbutton, input[name=submitbutton], '
+                        + 'input[type=submit], button[type=submit]'
+                    );
+                    if (pBtn) {{ pBtn.click(); return 'preflight_confirmed'; }}
+                    preflight.submit();
+                    return 'preflight_submitted';
+                }}
+                const directSubmit = [...document.querySelectorAll(
+                    '#id_submitbutton, input[name=submitbutton]'
+                )].find(isVis);
+                if (directSubmit) {{
+                    directSubmit.click();
+                    return 'submitbutton_confirmed';
+                }}
+                const modalRoots = [...document.querySelectorAll(
+                    '.modal.show, [role="dialog"], [data-region="modal"], '
+                    + '.moodle-dialogue-wrap, .moodle-dialogue, .moodle-dialogue-confirm'
+                )].filter(isVis);
+                const confirmRe = (
+                    /start|comenzar|iniciar|continuar|continue|attempt|intento|aceptar|ok/i
                 );
-                if (modalRoot) {{
+                for (const modalRoot of modalRoots) {{
                     const candidates = [...modalRoot.querySelectorAll(
-                        '#id_submitbutton, input[type=submit], button[type=submit], '
-                        + 'button.btn-primary, input.btn-primary, button[data-action=save]'
-                    )];
-                    const confirmRe = /start|comenzar|iniciar|continuar|continue|attempt|intento/i;
+                        '#id_submitbutton, input[name=submitbutton], input[type=submit], '
+                        + 'button[type=submit], button.btn-primary, input.btn-primary, '
+                        + 'button[data-action=save], input[type=button]'
+                    )].filter(isVis);
                     const confirmBtn = candidates.find(el => {{
                         const label = (el.textContent || el.value || '').trim();
                         return confirmRe.test(label);
@@ -581,9 +626,27 @@ class BrowserMoodleTransport:
             "location.href.includes('review.php'))",
             wait_seconds=15.0,
         )
-        if not reached:
-            raise MoodleError("E_NO_ATTEMPT", "quiz attempt page did not load")
         cur_url = await self.session.current_url()
+        if not reached:
+            cur_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+            post_ch = detect_auth_challenge(cur_url, cur_html)
+            if post_ch:
+                if post_ch.error_code == "E_QUIZ_PASSWORD_REQUIRED":
+                    raise MoodleQuizPasswordRequiredError(post_ch.reason, quiz_id=quiz_id)
+                if post_ch.error_code == "E_MANUAL_AUTH_REQUIRED":
+                    raise MoodleManualAuthRequiredError(
+                        post_ch.reason, challenge_url=post_ch.challenge_url
+                    )
+                if post_ch.error_code == "E_ACCESS_DENIED":
+                    raise MoodleAccessDeniedError(post_ch.reason)
+                if post_ch.error_code == "E_QUIZ_CLOSED":
+                    raise MoodleQuizUnavailableError(post_ch.reason)
+            safe_path = urlparse(cur_url).path or "/"
+            raise MoodleError(
+                "E_NO_ATTEMPT",
+                f"quiz attempt page did not load "
+                f"(action={action}, modal={modal_action}, path={safe_path})",
+            )
         self._assert_same_site(cur_url)
         m = re.search(r"attempt=(\d+)", cur_url)
         return m.group(1) if m else f"quiz-{quiz_id}"

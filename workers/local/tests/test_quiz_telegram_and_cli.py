@@ -809,6 +809,8 @@ async def test_persistent_session_authenticates_via_my_and_waits_for_silent_sso(
 
 
 async def test_browser_start_attempt_confirms_timed_modal_and_waits_for_questions():
+    import pytest
+
     from ponki_contracts.quizzes import MoodleAuthMode
     from ponki_worker.integrations.moodle.session import MoodleLabTarget
     from ponki_worker.integrations.moodle.transports.browser import BrowserMoodleTransport
@@ -864,6 +866,33 @@ async def test_browser_start_attempt_confirms_timed_modal_and_waits_for_question
     att_id = await transport.start_or_resume_attempt("42")
     assert sess.modal_confirmed
     assert att_id == "777"
+
+    # Diagnostic detail when attempt page never loads
+    class StuckSession(TimedModalSession):
+        async def evaluate(self, script: str):
+            if "document.readyState" in script and "querySelector('.que')" not in script:
+                return True
+            if "outerHTML" in script:
+                return "<html><body>view quiz</body></html>"
+            if "startattempt.php" in script:
+                return "started"
+            if "modal_confirmed" in script:
+                return "no_modal"
+            return False
+
+    from ponki_worker.integrations.moodle.errors import MoodleError
+
+    stuck_transport = BrowserMoodleTransport(target, StuckSession())
+    monkeypatch_wait = stuck_transport._wait_for_condition
+
+    async def fast_wait(js: str, *, wait_seconds: float = 10.0) -> bool:
+        return await monkeypatch_wait(js, wait_seconds=0.02)
+
+    stuck_transport._wait_for_condition = fast_wait  # type: ignore[method-assign]
+    with pytest.raises(
+        MoodleError, match=r"action=started, modal=no_modal, path=/campus/mod/quiz/view\.php"
+    ):
+        await stuck_transport.start_or_resume_attempt("42")
 
 
 async def test_direct_runner_fails_without_finishing_when_zero_questions():

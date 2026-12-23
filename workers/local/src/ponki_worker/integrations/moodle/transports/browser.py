@@ -41,6 +41,19 @@ from ponki_worker.integrations.moodle.transports.base import (
 
 logger = logging.getLogger(__name__)
 _SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "extract_question.js"
+_TRANSIENT_NAV_ERRORS = (
+    "execution context was destroyed",
+    "cannot find context with specified id",
+    "most likely because of a navigation",
+    "frame was detached",
+    "navigation interrupted",
+    "interrupted by another navigation",
+)
+
+
+def _is_transient_nav_error(exc: Exception) -> bool:
+    msg = str(exc).casefold()
+    return any(marker in msg for marker in _TRANSIENT_NAV_ERRORS)
 
 
 def load_extract_script() -> str:
@@ -56,11 +69,44 @@ class PlaywrightBrowserSession:
         self._timeout_ms = timeout_ms
         self._page.set_default_timeout(timeout_ms)
 
+    async def _wait_for_settled_dom(self, timeout_ms: int = 8_000) -> None:
+        try:
+            await self._page.wait_for_load_state(
+                "domcontentloaded", timeout=min(self._timeout_ms, timeout_ms)
+            )
+        except Exception as exc:
+            logger.debug("Ignored wait_for_load_state error during navigation settle: %s", exc)
+
     async def evaluate(self, script: str) -> Any:
-        return await self._page.evaluate(script)
+        last_exc: Exception | None = None
+        for attempt in range(6):
+            try:
+                return await self._page.evaluate(script)
+            except Exception as exc:
+                if not _is_transient_nav_error(exc) or attempt == 5:
+                    raise
+                last_exc = exc
+                logger.debug(
+                    "Retrying page.evaluate after transient navigation (%d/5): %s",
+                    attempt + 1,
+                    exc,
+                )
+                await self._wait_for_settled_dom()
+                await asyncio.sleep(min(0.4, 0.08 * (attempt + 1)))
+        if last_exc is not None:
+            raise last_exc
+        return None
 
     async def navigate(self, url: str) -> None:
-        await self._page.goto(url, wait_until="domcontentloaded", timeout=self._timeout_ms)
+        try:
+            await self._page.goto(url, wait_until="domcontentloaded", timeout=self._timeout_ms)
+        except Exception as exc:
+            if not _is_transient_nav_error(exc) and "err_aborted" not in str(exc).casefold():
+                raise
+            logger.debug(
+                "Page navigation interrupted by redirect, waiting for settled DOM: %s", exc
+            )
+            await self._wait_for_settled_dom()
 
     async def current_url(self) -> str:
         return str(self._page.url)
@@ -519,7 +565,13 @@ class BrowserMoodleTransport:
         # clicking "Attempt quiz now" (Bootstrap modal, YUI .moodle-dialogue, or
         # form#mod_quiz_preflight_form with #id_submitbutton).
         modal_or_attempt_js = """(() => {
-            if (location.href.includes('attempt.php') || document.querySelector('.que')) {
+            if (
+                document.readyState !== 'loading' &&
+                !location.href.includes('startattempt.php') &&
+                (Boolean(document.querySelector('.que')) ||
+                 location.href.includes('summary.php') ||
+                 location.href.includes('review.php'))
+            ) {
                 return true;
             }
             const isVis = (el) => {
@@ -728,33 +780,127 @@ class BrowserMoodleTransport:
             return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
 
         if question.question_type in (QuestionType.TEXT, QuestionType.NUMERIC):
-            val_js = json.dumps(text or "")
+            val_js = json.dumps(text or "", ensure_ascii=False)
             js = f"""(() => {{
                 const q = document.getElementById({qid_js}) || document.querySelector('.que');
                 if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
                 const sel = '.answer input[type=text], .answer input[type=number], '
-                    + '.answer textarea, input[type=text]';
+                    + '.answer textarea, input[type=text], textarea';
                 const el = [...q.querySelectorAll(sel)]
                     .filter(x => !String(x.name || '').includes('sesskey'))[0];
-                if (!el) return JSON.stringify({{ok: false, reason: 'no_input'}});
-                el.focus();
-                el.value = {val_js};
-                el.dispatchEvent(new Event('input', {{bubbles: true}}));
-                el.dispatchEvent(new Event('change', {{bubbles: true}}));
-                el.dispatchEvent(new Event('blur', {{bubbles: true}}));
-                return JSON.stringify({{ok: el.value === {val_js}}});
+                const val = {val_js};
+                let ok = false;
+                if (el) {{
+                    el.value = val;
+                    el.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    el.dispatchEvent(new Event('change', {{bubbles: true}}));
+                    el.dispatchEvent(new Event('blur', {{bubbles: true}}));
+                    ok = el.value === val;
+                }}
+                // Sync Moodle Atto rich-text editor if present so form submit keeps the essay.
+                const atto = q.querySelector('.editor_atto_content[contenteditable="true"]');
+                if (atto) {{
+                    atto.textContent = val;
+                    atto.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    atto.dispatchEvent(new Event('blur', {{bubbles: true}}));
+                    if (el) el.value = val;
+                    ok = true;
+                }}
+                // Sync Moodle TinyMCE editor if present.
+                if (el && el.id && window.tinymce && window.tinymce.get) {{
+                    const ed = window.tinymce.get(el.id);
+                    if (ed) {{
+                        ed.setContent(val);
+                        if (ed.save) ed.save();
+                        ok = true;
+                    }}
+                }} else {{
+                    const ifrSel = 'iframe.tox-edit-area__iframe, iframe.mceIframe';
+                    const iframe = q.querySelector(ifrSel);
+                    if (iframe && iframe.contentDocument && iframe.contentDocument.body) {{
+                        iframe.contentDocument.body.textContent = val;
+                        if (el) el.value = val;
+                        ok = true;
+                    }}
+                }}
+                if (!el && !ok) return JSON.stringify({{ok: false, reason: 'no_input'}});
+                return JSON.stringify({{ok}});
             }})()"""
             raw = await self.session.evaluate(js)
             return json.loads(raw) if isinstance(raw, str) else (raw or {"ok": False})
 
         if question.question_type in (QuestionType.SELECT, QuestionType.MATCHING):
             fields_js = json.dumps(fields, ensure_ascii=False)
+            meta_selects_js = json.dumps(question.metadata.get("selects") or [], ensure_ascii=False)
             js = f"""(() => {{
                 const q = document.getElementById({qid_js}) || document.querySelector('.que');
                 if (!q) return JSON.stringify({{ok: false, reason: 'no_question'}});
+                const want = {fields_js};
+                const metaSelects = {meta_selects_js};
+                const placeInputs = [...q.querySelectorAll(
+                    'input.placeinput, input[type=hidden][class*=place]'
+                )].filter(x => x.name);
+                if (placeInputs.length > 0) {{
+                    const dragNodes = [...q.querySelectorAll('.draghome')];
+                    const choiceMap = [];
+                    dragNodes.forEach((node, di) => {{
+                        const cls = node.className || '';
+                        const mc = cls.match(/\\bchoice(\\d+)\\b/);
+                        const value = mc ? mc[1] : String(di + 1);
+                        let label = (node.textContent || '').replace(/\\s+/g, ' ').trim();
+                        if (!label) {{
+                            const img = node.querySelector('img');
+                            label = img ? (img.alt || '').trim() : '';
+                        }}
+                        choiceMap.push({{value, label, labelLow: label.toLowerCase()}});
+                    }});
+                    let applied = 0;
+                    placeInputs.forEach((inp, idx) => {{
+                        const cls = inp.className || '';
+                        const mp = cls.match(/\\bplace(\\d+)\\b/);
+                        const placeNum = mp ? mp[1] : String(idx + 1);
+                        const meta = metaSelects[idx] || {{}};
+                        const desired = (
+                            want[inp.name]
+                            ?? want[meta.prompt || '']
+                            ?? want[`Zona ${{placeNum}}`]
+                            ?? want[`place${{placeNum}}`]
+                            ?? want[String(idx)]
+                            ?? want[`field_${{idx}}`]
+                        );
+                        if (desired === undefined) return;
+                        const desiredStr = String(desired).trim();
+                        const desiredLow = desiredStr.toLowerCase();
+                        const metaOpts = meta.options || [];
+                        const fromMeta = metaOpts.find(
+                            o => String(o.value) === desiredStr
+                                || String(o.label || '').trim().toLowerCase() === desiredLow
+                        );
+                        const fromDom = choiceMap.find(
+                            c => c.value === desiredStr || c.labelLow === desiredLow
+                        );
+                        const chosenVal = fromMeta
+                            ? String(fromMeta.value)
+                            : (fromDom ? fromDom.value : null);
+                        if (!chosenVal) return;
+                        inp.value = chosenVal;
+                        inp.dispatchEvent(new Event('input', {{bubbles: true}}));
+                        inp.dispatchEvent(new Event('change', {{bubbles: true}}));
+                        const dropEl = q.querySelector(
+                            `.drop.place${{placeNum}}, .place${{placeNum}}.drop`
+                        );
+                        if (dropEl) {{
+                            dropEl.textContent = fromMeta
+                                ? String(fromMeta.label || chosenVal)
+                                : (fromDom ? fromDom.label : desiredStr);
+                        }}
+                        applied++;
+                    }});
+                    return JSON.stringify({{ok: applied > 0, applied, mode: 'dragdrop'}});
+                }}
+
                 const selects = [...q.querySelectorAll('.answer select, select')]
                     .filter(s => !s.closest('.othernav, #quiznav, nav'));
-                const want = {fields_js};
                 let applied = 0;
                 selects.forEach((s, idx) => {{
                     const row = s.closest('tr, .d-flex, li, p');
@@ -804,13 +950,14 @@ class BrowserMoodleTransport:
             return await self.read_page()
         before_qid_js = json.dumps(str(before_qid or ""))
         await self._wait_for_condition(
-            f"document.readyState !== 'loading' && ("
+            f"document.readyState !== 'loading' && "
+            f"!location.href.includes('processattempt.php') && ("
             f"location.href !== {json.dumps(before_url)} || "
             f"((document.querySelector('.que') || {{}}).id || '') !== {before_qid_js}) && ("
             f"Boolean(document.querySelector('.que')) || "
             f"location.href.includes('summary.php') || "
             f"location.href.includes('review.php'))",
-            wait_seconds=12.0,
+            wait_seconds=15.0,
         )
         return await self.read_page()
 
@@ -854,8 +1001,10 @@ class BrowserMoodleTransport:
                     }})()"""
                 )
                 await self._wait_for_condition(
-                    "!location.href.includes('summary.php')",
-                    wait_seconds=12.0,
+                    "document.readyState !== 'loading' && "
+                    "!location.href.includes('summary.php') && "
+                    "!location.href.includes('processattempt.php')",
+                    wait_seconds=15.0,
                 )
                 continue
             await self.next_page()

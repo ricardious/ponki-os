@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 
+from ponki_worker.academic.docx_template import DocxTemplateError, extract_docx_text
 from ponki_worker.academic.session import write_private
 from ponki_worker.agents.base import clean_text
 from ponki_worker.errors import ConfigurationError, PonkiError
@@ -63,10 +64,15 @@ class Materials(BaseModel):
     instructions: str = ""
     files: dict[str, str] = {}
     images: dict[str, str] = {}
+    docx_templates: dict[str, str] = {}
 
     @staticmethod
     def images_dir(path: Path) -> Path:
         return path.with_name(f"{path.stem}-images")
+
+    @staticmethod
+    def templates_dir(path: Path) -> Path:
+        return path.with_name(f"{path.stem}-templates")
 
     @classmethod
     def load(cls, path: Path) -> "Materials":
@@ -84,7 +90,56 @@ class Materials(BaseModel):
             )
         if len(self.images) > 5:
             raise IncompleteError("Máximo 5 imágenes adicionales por tarea.")
+        if len(self.docx_templates) > 3:
+            raise IncompleteError("Máximo 3 plantillas .docx adicionales por tarea.")
         write_private(path, self.model_dump_json())
+
+    def save_docx_template(self, path: Path, name: str, data: bytes) -> None:
+        safe = Path(name).name
+        if (
+            not safe
+            or safe != name
+            or Path(safe).suffix.lower() != ".docx"
+            or not 0 < len(data) <= MAX_BYTES
+        ):
+            raise IncompleteError("Archivo .docx inválido o demasiado grande (máximo 4 MiB).")
+        if safe not in self.docx_templates and len(self.docx_templates) >= 3:
+            raise IncompleteError("Máximo 3 plantillas .docx adicionales por tarea.")
+        try:
+            extracted = extract_docx_text(data)
+        except DocxTemplateError as exc:
+            raise IncompleteError(str(exc)) from None
+        folder = self.templates_dir(path)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(folder, 0o700)
+        dest = folder / safe
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        self.docx_templates[safe] = hashlib.sha256(data).hexdigest()
+        if extracted:
+            self.files[safe] = clean_text(extracted)[:MAX_CHARS]
+        self.save(path)
+
+    def load_docx_templates(self, path: Path) -> list[tuple[str, bytes]]:
+        folder = self.templates_dir(path)
+        if not self.docx_templates or not folder.is_dir():
+            return []
+        loaded: list[tuple[str, bytes]] = []
+        for name in list(self.docx_templates)[:3]:
+            safe = Path(name).name
+            if safe != name or Path(safe).suffix.lower() != ".docx":
+                continue
+            file_path = folder / safe
+            if not file_path.is_file() or file_path.is_symlink():
+                continue
+            try:
+                raw = file_path.read_bytes()
+            except OSError:
+                continue
+            if 0 < len(raw) <= MAX_BYTES:
+                loaded.append((safe, raw))
+        return loaded
 
     def save_image(self, path: Path, name: str, data: bytes) -> None:
         safe = Path(name).name
@@ -131,6 +186,7 @@ class Materials(BaseModel):
     @classmethod
     def clear_images(cls, path: Path) -> None:
         shutil.rmtree(cls.images_dir(path), ignore_errors=True)
+        shutil.rmtree(cls.templates_dir(path), ignore_errors=True)
 
     def digest(self) -> str:
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
@@ -147,6 +203,11 @@ def extract(data: bytes, suffix: str) -> str:
                 raise IncompleteError(
                     "No pude extraer el PDF. Envía un PDF con texto o un TXT."
                 ) from None
+    elif suffix == ".docx":
+        try:
+            body = extract_docx_text(data)
+        except DocxTemplateError as exc:
+            raise IncompleteError(str(exc)) from None
     else:
         try:
             body = data.decode("utf-8-sig")
@@ -183,7 +244,9 @@ def require_brief(
         raise IncompleteError("Falta el código o archivo de referencia.")
     candidates = [intro, instructions]
     candidates.extend(
-        text for name, text in files if Path(name).suffix.lower() in {".txt", ".md", ".pdf"}
+        text
+        for name, text in files
+        if Path(name).suffix.lower() in {".txt", ".md", ".pdf", ".docx"}
     )
     for candidate in candidates:
         text = " ".join(candidate.casefold().split()).strip(" .")
@@ -262,7 +325,9 @@ def review_prompt(
         "consigna suficiente y solución terminada, nunca una guía o una plantilla pendiente. "
         "grounded exige que se use el caso real sin inventar datos, fuentes ni sustituir "
         "archivos que faltan. requirements_met exige cumplir cada requisito, incluso los "
-        "visuales. Un bloque de código no sustituye una figura o diagrama."
+        "visuales y respetar sin alteraciones cualquier plantilla del docente (llenando solo "
+        "los campos pedidos sin modificar ni omitir su estructura o texto base). Un bloque de "
+        "código no sustituye una figura o diagrama."
         + image_note
         + " Si dudas marca false. No reescribas el trabajo.\n"
         + clean_text(data)

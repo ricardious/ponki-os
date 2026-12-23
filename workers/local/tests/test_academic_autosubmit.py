@@ -46,6 +46,7 @@ from ponki_worker.academic.autosubmit import (
     refresh_assignments,
     render_simple_pdf,
 )
+from ponki_worker.academic.draft_pdf import PDF_TEMPLATES
 from ponki_worker.academic.submit import Journal, writer
 from ponki_worker.academic.sync import Assignment, Grade, Material
 from ponki_worker.agents.base import AgentOutput
@@ -1176,7 +1177,7 @@ async def test_chat_draft_uses_selected_provider_and_tracks_quota(
 
 async def test_chat_rejects_unsupported_files_without_charging(draft_chat):
     bot, controller, _tg, moodle, prompts = draft_chat
-    moodle.file_configs["filetypeslist"] = ".docx"
+    moodle.file_configs["filetypeslist"] = ".xlsx"
     assert "no puede generar" in await bot.answer("/requisitos 9")
     assert "no puede generar" in await bot.answer("/hacer 9")
     assert not prompts
@@ -1473,7 +1474,8 @@ async def test_profile_refresh_keeps_identity_out_of_prompts(draft_chat):
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="poppler is not installed")
 @pytest.mark.parametrize(
-    "template", ["minimalista", "word", "latex", "informe", "universitaria", "academico"]
+    "template",
+    ["minimalista", "word", "latex", "informe", "universitaria", "academico", "tecnico"],
 )
 @pytest.mark.parametrize("cover", [True, False])
 def test_profile_prints_once_on_first_page(tmp_path, template, cover):
@@ -2702,3 +2704,405 @@ def brief_mod_load(mat_path: Path) -> list[tuple[str, bytes]]:
     from ponki_worker.academic import brief
 
     return brief.Materials.load(mat_path).load_images(mat_path)
+
+
+async def test_telegram_archivos_sends_moodle_pdf_and_intro_image(draft_chat):
+    bot, _controller, tg, moodle, prompts = draft_chat
+    pdf_bytes = render_simple_pdf("Hoja 1", "Contenido de prueba del PDF.")
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"A" * 32
+    moodle.attachments["hoja1.pdf"] = pdf_bytes
+    moodle.attachments["enunciado.png"] = png_bytes
+    moodle.extra["introattachments"] = [
+        {
+            "filename": "hoja1.pdf",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/hoja1.pdf",
+            "filesize": len(pdf_bytes),
+            "mimetype": "application/pdf",
+        }
+    ]
+    moodle.extra["introfiles"] = [
+        {
+            "filename": "enunciado.png",
+            "fileurl": f"{DEFAULT_SITE}/pluginfile.php/1/f/enunciado.png",
+            "filesize": len(png_bytes),
+            "mimetype": "image/png",
+        }
+    ]
+
+    req_reply = await bot.answer("/requisitos 9")
+    assert "/archivos 9" in req_reply
+
+    tg.push_message("/archivos 9")
+    await bot.poll_once(wait=0)
+    assert "Envié 2 archivo(s)" in tg.sent_texts[-1]
+    sent_names = [name for name, _ in tg.sent_docs]
+    assert "hoja1.pdf" in sent_names
+    assert "enunciado.png" in sent_names
+    assert not prompts
+
+
+def test_prompts_enforce_strict_teacher_template_preservation():
+    from ponki_worker.academic import brief
+    from ponki_worker.academic.autosubmit import LiveAssignmentInfo, build_draft_prompt
+
+    info = LiveAssignmentInfo(
+        assignment_id=9,
+        course_id=10,
+        course="Sistemas",
+        name="Práctica 1",
+        intro="Usa la plantilla adjunta y llena solo las respuestas.",
+        due=datetime.now(UTC) + timedelta(hours=2),
+        cutoff=None,
+        drafts=True,
+        takes_files=True,
+        takes_text=False,
+        filetypeslist=".pdf",
+        max_files=1,
+        max_bytes=1024 * 1024,
+        statement="",
+        status="new",
+        modified=0,
+        has_owner_work=False,
+    )
+    gen_prompt = build_draft_prompt(info, [("plantilla.md", "# Sección fija\nRespuesta: ")], ".pdf")
+    assert "PLANTILLA DEL DOCENTE (OBLIGATORIA)" in gen_prompt
+    assert "sin modificar, renombrar ni eliminar nada de la plantilla" in gen_prompt
+
+    rev_prompt = brief.review_prompt(
+        info.name, info.intro, "", [("plantilla.md", "# Sección fija")], "borrador"
+    )
+    assert "respetar sin alteraciones cualquier plantilla del docente" in rev_prompt
+
+
+def _build_rich_docx_template() -> bytes:
+    import io
+    import zipfile
+
+    doc_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b"<w:body>"
+        b"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>UNIVERSIDAD FIJA</w:t></w:r></w:p>"
+        b"<w:p><w:r><w:t>1. Explique el concepto:</w:t></w:r></w:p>"
+        b'<w:p><w:pPr><w:jc w:val="both"/></w:pPr>'
+        b'<w:r><w:rPr><w:color w:val="1F4E79"/></w:rPr><w:t></w:t></w:r></w:p>'
+        b"<w:tbl>"
+        b"<w:tr>"
+        b'<w:tc><w:tcPr><w:shd w:fill="EEEEEE"/></w:tcPr>'
+        b"<w:p><w:r><w:t>Tema:</w:t></w:r></w:p></w:tc>"
+        b"<w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>"
+        b"</w:tr>"
+        b"<w:tr>"
+        b"<w:tc><w:p><w:r><w:t>Resumen:</w:t></w:r></w:p></w:tc>"
+        b"<w:tc><w:p><w:r><w:t></w:t></w:r></w:p></w:tc>"
+        b"</w:tr>"
+        b"</w:tbl>"
+        b"</w:body></w:document>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/header1.xml", b"<hdr>Encabezado oficial</hdr>")
+        zf.writestr("word/media/logo.png", b"\x89PNG\r\n\x1a\nLOGO_BYTES")
+    return buf.getvalue()
+
+
+async def test_docx_template_filled_in_place_preserving_styles_and_media(tmp_path):
+    import io
+    import zipfile
+
+    from ponki_worker.academic.docx_template import extract_docx_text
+    from ponki_worker.academic.moodle import MoodleClient
+
+    template_bytes = _build_rich_docx_template()
+    moodle = FakeMoodle()
+    moodle.file_configs["filetypeslist"] = ".docx"
+    moodle.attachments["plantilla_practica.docx"] = template_bytes
+    moodle.extra["intro"] = "Llena la plantilla adjunta sin modificar su formato."
+    moodle.extra["introattachments"] = [
+        {
+            "filename": "plantilla_practica.docx",
+            "fileurl": f"{DEFAULT_SITE}/webservice/pluginfile.php/1/f/plantilla_practica.docx",
+            "filesize": len(template_bytes),
+        }
+    ]
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+    prompts_seen: list[str] = []
+
+    async def agent(prompt, _timeout):
+        prompts_seen.append(prompt)
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(
+            summary=json.dumps(
+                {
+                    "deliverable": {
+                        "filename": "plantilla_practica.docx",
+                        "template_fills": {
+                            "P2": "La paginación divide la memoria en marcos fijos.",
+                            "T0R0C1": "Memoria Virtual",
+                            "T0R1C1": "Evita fragmentación externa.",
+                        },
+                        "online_text": "",
+                    },
+                    "learning": {
+                        "summary": "Se completó la plantilla oficial.",
+                        "explanation": "Se llenaron los campos P2, T0R0C1 y T0R1C1.",
+                        "key_concepts": ["Paginación", "Marcos"],
+                        "self_check": [
+                            {"question": "¿Qué es paginación?", "answer": "Marcos fijos."}
+                        ],
+                    },
+                },
+                ensure_ascii=False,
+            )
+        )
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="manual",
+            run_agent=agent,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "draft_ready"
+    assert rec.deliverable_files == ["plantilla_practica.docx"]
+    assert "[T0R0C0] Tema:" in prompts_seen[0]
+    assert "[P2] (vacío)" in prompts_seen[0]
+
+    out_path = store.files_for(rec) / "plantilla_practica.docx"
+    out_bytes = out_path.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(out_bytes), "r") as zf:
+        # Untouched header & university logo preserved byte-for-byte
+        assert zf.read("word/media/logo.png") == b"\x89PNG\r\n\x1a\nLOGO_BYTES"
+        assert zf.read("word/header1.xml") == b"<hdr>Encabezado oficial</hdr>"
+        xml_str = zf.read("word/document.xml").decode("utf-8")
+        # Original styles & shading preserved
+        assert "1F4E79" in xml_str
+        assert "EEEEEE" in xml_str
+
+    final_text = extract_docx_text(out_bytes)
+    assert "UNIVERSIDAD FIJA" in final_text
+    assert "1. Explique el concepto:" in final_text
+    assert "La paginación divide la memoria en marcos fijos." in final_text
+    assert "Tema:" in final_text
+    assert "Memoria Virtual" in final_text
+    assert "Evita fragmentación externa." in final_text
+
+
+async def test_docx_without_template_generates_valid_ooxml_file(tmp_path):
+    from ponki_worker.academic.docx_template import extract_docx_text
+    from ponki_worker.academic.moodle import MoodleClient
+
+    moodle = FakeMoodle()
+    moodle.file_configs["filetypeslist"] = ".docx"
+    store = AutoDraftStore(tmp_path / "drafts")
+    config = AutoSubmitConfig(enabled=True, upload_moodle_draft=False, save_to_obsidian=False)
+
+    async def agent(prompt, _timeout):
+        if prompt.startswith("Revisión independiente"):
+            return _approved_review()
+        return AgentOutput(summary=_agent_json(filename="entrega.docx"))
+
+    async with MoodleClient(
+        DEFAULT_SITE, SecretStr(TOKEN), transport=httpx.MockTransport(moodle.handle), pause=0
+    ) as client:
+        rec = await generate_draft_bundle(
+            client,
+            store,
+            config,
+            course_id=10,
+            assignment_id=9,
+            trigger_reason="manual",
+            run_agent=agent,
+            now=moodle.due - timedelta(minutes=30),
+        )
+
+    assert rec.status == "draft_ready"
+    assert rec.deliverable_files == ["entrega.docx"]
+    out_bytes = (store.files_for(rec) / "entrega.docx").read_bytes()
+    assert out_bytes.startswith(b"PK")
+    assert "Desarrollo completo" in extract_docx_text(out_bytes)
+
+
+def test_tecnico_template_and_graphviz_diagram_rendering(tmp_path, monkeypatch):
+    import subprocess as sp
+
+    from ponki_worker.academic.document import Items, Prose, Table
+    from ponki_worker.academic.draft_pdf import (
+        _blocks,
+        _render_graphviz_svg,
+        _resolve_diagrams,
+        render_draft_pdf,
+    )
+
+    dot_src = 'digraph G { rankdir=LR; A [label="Entrada"]; B [label="Salida"]; A -> B; }'
+    blocks = [
+        Prose(kind="heading", text="1. Objetivo"),
+        Prose(kind="paragraph", text="Informe técnico de verificación monocromática."),
+        Prose(kind="code", text="$ uname -s\nLinux"),
+        Items(kind="list", items=["Punto uno", "Punto dos"]),
+        Table(kind="table", rows=[["Componente", "Estado"], ["Servicio", "Activo"]]),
+        Prose(kind="diagram", text=dot_src),
+        Prose(kind="heading", text="Conclusión"),
+        Prose(kind="paragraph", text="Verificación completada correctamente."),
+    ]
+
+    # Exercise SVG path deterministically even on machines without system graphviz.
+    sample_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">'
+        '<rect x="2" y="2" width="116" height="36" fill="none" stroke="black"/>'
+        '<text x="12" y="24">DiagramOK</text></svg>'
+    )
+    real_which = shutil.which
+    real_run = sp.run
+    pdftotext = real_which("pdftotext")
+    if real_which("dot") is None:
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.shutil.which",
+            lambda name: "/bin/dot" if name == "dot" else real_which(name),
+        )
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.subprocess.run",
+            lambda cmd, *a, **kw: (
+                sp.CompletedProcess(cmd, 0, sample_svg.encode(), b"")
+                if cmd and cmd[0] == "/bin/dot"
+                else real_run(cmd, *a, **kw)
+            ),
+        )
+
+    pdf_bytes = render_draft_pdf(
+        "Informe técnico",
+        "Sistemas",
+        blocks,
+        "tecnico",
+        profile=[
+            "Universidad: Universidad Ejemplo",
+            "Facultad: Facultad Ejemplo",
+            "Carrera: Ingeniería Ejemplo",
+            "Nombre: Estudiante Demo",
+            "Carné: 000000000",
+        ],
+    )
+    assert pdf_bytes.startswith(b"%PDF-")
+
+    if pdftotext is not None:
+        out = sp.check_output(  # noqa: S603
+            [pdftotext, "-", "-"],
+            input=pdf_bytes,
+        ).decode("utf-8", errors="ignore")
+        assert "Universidad Ejemplo" in out
+        assert "Universidad: Universidad Ejemplo" not in out
+        assert "Facultad Ejemplo" in out
+        assert "Ingeniería Ejemplo" in out
+        assert "Informe técnico" in out
+        assert "Nombre: Estudiante Demo" in out
+        assert "Carné: 000000000" in out
+        assert (
+            out.index("Universidad Ejemplo")
+            < out.index("Facultad Ejemplo")
+            < out.index("Ingeniería Ejemplo")
+            < out.index("Informe técnico")
+            < out.index("Nombre: Estudiante Demo")
+            < out.index("Carné: 000000000")
+        )
+        assert "PonkiOS | Sistemas" in out
+        assert "digraph" not in out
+
+    # Markdown ```dot fence converts to diagram_svg.
+    md_blocks = _blocks(f"## Flujo\n\n```dot\n{dot_src}\n```\n", "tecnico")
+    assert any(b.get("kind") == "diagram_svg" for b in md_blocks)
+
+    # Unsafe Graphviz attributes are rejected and fall back to code_block without crashing.
+    unsafe_dots = [
+        'digraph G { A [image="/etc/passwd"]; }',
+        'digraph G { A [shapefile="/etc/hosts"]; }',
+        'digraph G { A [label=<<IMG SRC="/etc/passwd"/>>]; }',
+        'digraph G { A [URL="http://example.com"]; }',
+    ]
+    for bad in unsafe_dots:
+        assert _render_graphviz_svg(bad) is None
+        resolved = _resolve_diagrams([{"kind": "diagram", "value": bad}])
+        assert resolved == [{"kind": "code_block", "value": bad}]
+
+    # Missing dot binary also falls back cleanly to code_block and still compiles valid PDF.
+    monkeypatch.setattr("ponki_worker.academic.draft_pdf.shutil.which", lambda _name: None)
+    assert _render_graphviz_svg(dot_src) is None
+    fallback_pdf = render_draft_pdf("Informe técnico", "Sistemas", blocks, "tecnico")
+    assert fallback_pdf.startswith(b"%PDF-")
+
+
+@pytest.mark.parametrize("template", list(PDF_TEMPLATES))
+def test_all_pdf_templates_support_graphviz_dot(template, monkeypatch):
+    import subprocess as sp
+
+    from ponki_worker.academic.document import Prose
+    from ponki_worker.academic.draft_pdf import render_draft_pdf
+
+    dot_src = 'digraph G { rankdir=LR; A [label="NodoA"]; B [label="NodoB"]; A -> B; }'
+    sample_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">'
+        '<text x="10" y="24">NodoA</text></svg>'
+    )
+    real_which = shutil.which
+    real_run = sp.run
+    pdftotext = real_which("pdftotext")
+    if real_which("dot") is None:
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.shutil.which",
+            lambda name: "/bin/dot" if name == "dot" else real_which(name),
+        )
+        monkeypatch.setattr(
+            "ponki_worker.academic.draft_pdf.subprocess.run",
+            lambda cmd, *a, **kw: (
+                sp.CompletedProcess(cmd, 0, sample_svg.encode(), b"")
+                if cmd and cmd[0] == "/bin/dot"
+                else real_run(cmd, *a, **kw)
+            ),
+        )
+
+    pdf_structured = render_draft_pdf(
+        "Diagrama",
+        "Curso",
+        [Prose(kind="diagram", text=dot_src)],
+        template,
+    )
+    pdf_markdown = render_draft_pdf(
+        "Diagrama",
+        "Curso",
+        f"## Grafo\n\n```dot\n{dot_src}\n```\n",
+        template,
+    )
+    assert pdf_structured.startswith(b"%PDF-")
+    assert pdf_markdown.startswith(b"%PDF-")
+
+    if pdftotext is not None:
+        for pdf in (pdf_structured, pdf_markdown):
+            out = sp.check_output(  # noqa: S603
+                [pdftotext, "-", "-"],
+                input=pdf,
+            ).decode("utf-8", errors="ignore")
+            assert "digraph" not in out
+            assert "NodoA" in out
+
+
+async def test_telegram_ponkios_alias_maps_to_tecnico(draft_chat):
+    bot, controller, _tg, _moodle, prompts = draft_chat
+    assert "tecnico" in await bot.answer("/plantilla")
+    assert "tecnico" in await bot.answer("/plantilla global ponkios")
+    assert controller.config_store.load().default_pdf_template == "tecnico"
+
+    await bot.answer("/hacer 9 --plantilla ponkios")
+    rec = controller.draft_store.load().drafts["9"]
+    assert rec.pdf_template == "tecnico"
+    assert any("Plantilla PDF tecnico" in p for p in prompts)
+    assert any("Graphviz DOT" in p for p in prompts)

@@ -1,10 +1,12 @@
 """Owner-requested local drafts. Only explicit Telegram commands can submit a version."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import mimetypes
 import re
+import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +15,7 @@ from uuid import uuid4
 
 from ponki_worker.academic import brief
 from ponki_worker.academic.autosubmit import (
+    _DATA_IMAGE_RE,
     MAX_INTRO_IMAGES,
     RENDERABLE_TYPES,
     AgentRunFn,
@@ -21,6 +24,7 @@ from ponki_worker.academic.autosubmit import (
     AutoSubmitTelegramController,
     DraftError,
     _call_agent,
+    _normalize_moodle_file_url,
     _ocr_image_extracts,
     _read_intro_media,
     _staged_image_names,
@@ -31,6 +35,7 @@ from ponki_worker.academic.autosubmit import (
     render_backup_copy,
 )
 from ponki_worker.academic.draft_pdf import PDF_TEMPLATES, PdfTemplate
+from ponki_worker.academic.moodle import MoodleError
 from ponki_worker.academic.pdf_profile import PdfProfile, edit_profile
 from ponki_worker.academic.submit import read_files, read_text
 from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
@@ -75,7 +80,7 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
         return Request("plantilla", parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
     if command == "/reactivar":
         return Request("reactivar", arg.strip().lower())
-    if command in ("/requisitos", "/ver", "/revisar"):
+    if command in ("/requisitos", "/ver", "/revisar", "/archivos"):
         return Request(command[1:], normalize(arg).removeprefix("#"))
     if command in ("/hacer", "/corregir"):
         # Mobile keyboards often replace two hyphens with a typographic dash.
@@ -118,6 +123,14 @@ def parse_request(text: str, *, focused: bool) -> Request | None:
     )
     if match:
         return Request("hacer", match[1] or "")
+    match = re.fullmatch(
+        r"(?:muestrame|enviame|envia|pasa|pasame|ver|descarga(?:me)?) "
+        r"(?:los |el )?(?:archivos?|pdfs?|adjuntos?|documentos?|imagenes?)"
+        r"(?: (?:de la tarea |de |para )?(.+))?",
+        line,
+    )
+    if match:
+        return Request("archivos", match[1] or "")
     match = re.fullmatch(
         r"(?:revisa |dime )?(?:que archivos (?:necesita|pide|requiere)|"
         r"que hay que entregar|revisa los requisitos)(?: (?:la tarea |de |para )?(.+))?",
@@ -220,8 +233,16 @@ async def preview(
     )
 
 
+_TEMPLATE_ALIASES: dict[str, PdfTemplate] = {
+    "ponkios": "tecnico",
+}
+
+
 def template_name(value: str | None) -> PdfTemplate | None:
-    return cast(PdfTemplate, value) if value in PDF_TEMPLATES else None
+    if value is None:
+        return None
+    resolved = _TEMPLATE_ALIASES.get(value, value)
+    return cast(PdfTemplate, resolved) if resolved in PDF_TEMPLATES else None
 
 
 def configure_template(
@@ -235,6 +256,8 @@ def configure_template(
             f"Predeterminada: {config.default_pdf_template}. Usa /plantilla global word.\n"
             "minimalista y word son diseños sencillos. Guarda tus datos con /perfil.\n"
             "universitaria e informe incluyen portada. latex tiene estilo de artículo.\n"
+            "tecnico (alias ponkios) es monocromático con tablas y encabezado institucional.\n"
+            "Todas las plantillas PDF soportan diagramas Graphviz DOT.\n"
             "Para cambiar solo el diseño sin IA: /corregir CÓDIGO --plantilla latex --portada\n"
             "Con respaldo automático recibirás una copia privada. El envío programado no cambia.\n"
             "Usa /plantilla ID_CURSO NOMBRE o /plantilla ID_CURSO default. "
@@ -409,7 +432,7 @@ async def handle_draft(
     if request.action == "plantilla":
         return configure_template(controller, request, snapshot), focus
     templates = ", ".join(PDF_TEMPLATES)
-    if request.template is not None and request.template not in PDF_TEMPLATES:
+    if request.template is not None and template_name(request.template) is None:
         return f"Plantilla inválida. Elige {templates}.", focus
     state = store.load()
     action = request.action
@@ -579,6 +602,8 @@ async def handle_draft(
                 lines.append("Adjunto · " + plain(str(item.get("filename", "")))[:120])
             for item in info.intro_images[:5]:
                 lines.append("Imagen · " + plain(str(item.get("filename", "")))[:120])
+            if info.intro_attachments or info.intro_images:
+                lines.append(f"Para ver los archivos aquí usa /archivos {assignment_id}.")
             if info.problems:
                 lines.append("Bloqueo detectado · " + "; ".join(info.problems)[:800])
             elif (
@@ -589,6 +614,66 @@ async def handle_draft(
             else:
                 lines.append(f"Para generar el borrador usa /hacer {assignment_id}. Consume cuota.")
             return fmt.esc("\n".join(lines)), assignment_id
+        if action == "archivos":
+            info = await inspect_live_assignment(
+                client, course_id, assignment_id, now=controller.now()
+            )
+            items = [*info.intro_attachments[:5], *info.intro_images[:5]]
+            if not items:
+                return "Esta tarea no tiene archivos ni imágenes adjuntas en UEDi.", assignment_id
+            if sender is None:
+                names = [plain(str(i.get("filename") or "archivo"))[:120] for i in items]
+                return fmt.esc(f"{info.name}\n" + "\n".join(f"• {n}" for n in names)), assignment_id
+            sent_names: list[str] = []
+            failed_names: list[str] = []
+            max_tg_bytes = 10 * 1024 * 1024
+            with tempfile.TemporaryDirectory(prefix="ponki-tg-files-") as tmp_str:
+                tmp = Path(tmp_str)
+                for idx, item in enumerate(items[:8]):
+                    fname = plain(str(item.get("filename") or f"archivo_{idx + 1}"))[:120]
+                    raw: bytes | None = None
+                    data_uri = str(item.get("data_uri") or "")
+                    if data_uri:
+                        m = _DATA_IMAGE_RE.match(data_uri)
+                        if m:
+                            try:
+                                raw = base64.b64decode(m.group(2), validate=True)
+                            except ValueError:
+                                raw = None
+                    else:
+                        url = _normalize_moodle_file_url(str(item.get("fileurl") or ""))
+                        size = int(item.get("filesize") or 0)
+                        if url and size <= max_tg_bytes:
+                            dest = tmp / f"file_{idx}"
+                            try:
+                                await client.download(url, dest, expected_size=0)
+                                raw = dest.read_bytes()
+                            except (MoodleError, OSError, ConfigurationError):
+                                raw = None
+                    if not raw or len(raw) > max_tg_bytes:
+                        failed_names.append(fname)
+                        continue
+                    mime = (
+                        str(item.get("mimetype") or "").split(";", 1)[0].strip()
+                        or mimetypes.guess_type(fname)[0]
+                        or "application/octet-stream"
+                    )
+                    await sender.send_document(
+                        fname,
+                        raw,
+                        caption=f"{info.name[:140]} · {fname}",
+                        mime_type=mime,
+                    )
+                    sent_names.append(fname)
+            if not sent_names:
+                return (
+                    "No pude descargar los archivos de UEDi (pueden superar 10 MiB o requerir "
+                    "sesión web)."
+                ), assignment_id
+            summary = f"Envié {len(sent_names)} archivo(s) de {fmt.b(info.name)}."
+            if failed_names:
+                summary += "\nNo pude enviar: " + fmt.esc(", ".join(failed_names))
+            return summary, assignment_id
         if previous and previous.status == "draft_ready" and action == "hacer":
             if (
                 request.changes or request.template or request.cover is not None

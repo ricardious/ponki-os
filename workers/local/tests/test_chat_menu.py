@@ -212,6 +212,31 @@ async def test_local_exam_freezes_chat_and_never_uses_openai_key(chat, monkeypat
     )
     assert result.text == "sample"
     assert not result.parse_error
+
+    # Verify ChatProvider forwards question images to AgentRunner.run_local
+    captured_imgs: list[object] = []
+
+    async def run_with_imgs(self, prompt, **kwargs):
+        captured_imgs.append((prompt, kwargs.get("images")))
+        return AgentOutput(summary='{"selected":[0]}')
+
+    monkeypatch.setattr(AgentRunner, "run_local", run_with_imgs)
+    img_bytes = b"\x89PNG\r\n\x1a\n123456"
+    img_res = await ai.override.solve(
+        QuizQuestionRecord(
+            question_id="q-img",
+            question_key="imgkey12",
+            question_index=1,
+            question_type="single_choice",
+            has_images=True,
+        ),
+        images={"asset_1": (img_bytes, "image/png")},
+    )
+    assert img_res.selected == [0]
+    assert captured_imgs
+    assert "/workspace/image_0.png" in captured_imgs[0][0]
+    assert captured_imgs[0][1] == [("asset_1.png", img_bytes)]
+
     assert resolve_exam_ai(chat.paths, LocalQuizDefaults()).provider == "codex"
     independent = resolve_exam_ai(chat.paths, LocalQuizDefaults(follow_chat=False))
     assert independent.override is None

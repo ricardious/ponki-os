@@ -10,7 +10,7 @@ Text = Annotated[str, StringConstraints(min_length=1, max_length=50000, pattern=
 
 class Prose(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["heading", "paragraph", "code", "equation", "quote"]
+    kind: Literal["heading", "paragraph", "code", "equation", "quote", "diagram"]
     text: Text
 
 
@@ -75,6 +75,8 @@ def typeset(blocks: Document, *, numbered: bool, article: bool) -> list[dict]:
             )
         elif block.kind == "code":
             output.append({"kind": "code_block", "value": block.text})
+        elif block.kind == "diagram":
+            output.append({"kind": "diagram", "value": block.text})
         else:
             text = block.text
             if (

@@ -194,3 +194,53 @@ class SafeMediaDownloader:
                         size_bytes=len(raw),
                     )
             raise MediaSecurityError("too many redirects while fetching media")
+
+    async def download_pdf(self, url: str, *, max_bytes: int = 4 * 1024 * 1024) -> bytes:
+        """Download an authenticated PDF URL with the same SSRF, redirect, and byte limits."""
+        limit = min(self.max_bytes, max_bytes)
+        async with self._sem:
+            current = validate_media_url(
+                url,
+                allowed_hosts=self.allowed_hosts,
+                allow_http_hosts=self.allow_http_hosts,
+            )
+            client = self._get_client()
+            for _ in range(MAX_REDIRECTS + 1):
+                async with client.stream(
+                    "GET", current, cookies=self._cookies, headers=self._headers
+                ) as response:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        location = response.headers.get("location")
+                        if not location:
+                            raise MediaSecurityError("redirect missing location header")
+                        next_url = urljoin(current, location)
+                        current = validate_media_url(
+                            next_url,
+                            allowed_hosts=self.allowed_hosts,
+                            allow_http_hosts=self.allow_http_hosts,
+                        )
+                        continue
+                    if response.status_code >= 400:
+                        raise MediaSecurityError(f"PDF fetch returned HTTP {response.status_code}")
+                    content_type = (
+                        response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    )
+                    if content_type and content_type not in (
+                        "application/pdf",
+                        "application/x-pdf",
+                        "application/octet-stream",
+                    ):
+                        raise MediaSecurityError(f"disallowed PDF MIME type: {content_type!r}")
+                    declared_len = response.headers.get("content-length")
+                    if declared_len and declared_len.isdigit() and int(declared_len) > limit:
+                        raise MediaSecurityError("PDF exceeds max_bytes limit")
+                    buf = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > limit:
+                            raise MediaSecurityError("PDF stream exceeded max_bytes limit")
+                    raw = bytes(buf)
+                    if not raw.startswith(b"%PDF-"):
+                        raise MediaSecurityError("response is not a valid PDF document")
+                    return raw
+            raise MediaSecurityError("too many redirects while fetching PDF")

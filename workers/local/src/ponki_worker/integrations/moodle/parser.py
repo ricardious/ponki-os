@@ -9,7 +9,7 @@ and deterministic SHA-256 keys immune to Moodle's option randomization.
 import hashlib
 import re
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -166,18 +166,93 @@ def extract_content_blocks(node: Tag | None, *, base_url: str = "") -> list[Cont
     return blocks
 
 
+def _extract_drag_drop_fields(que_tag: Tag) -> list[dict[str, Any]]:
+    """Extract Moodle ddwtos / ddimageortext drop zones (input.placeinput) and draggable choices."""
+    place_inputs = [
+        inp
+        for inp in que_tag.select("input.placeinput, input[type=hidden][class*=place]")
+        if inp.get("name")
+    ]
+    if not place_inputs:
+        return []
+    drag_nodes = que_tag.select(".draghome")
+    if not drag_nodes:
+        return []
+
+    choices_by_group: dict[str, list[dict[str, str]]] = {}
+    all_choices: list[dict[str, str]] = []
+    seen_choices: set[tuple[str, str]] = set()
+    for idx, node in enumerate(drag_nodes, start=1):
+        cls = " ".join(node.get("class") or [])
+        m_choice = re.search(r"\bchoice(\d+)\b", cls)
+        value = m_choice.group(1) if m_choice else str(idx)
+        m_group = re.search(r"\bgroup(\d+)\b", cls)
+        group = m_group.group(1) if m_group else "1"
+        label = _norm(node.get_text(" "))
+        if not label:
+            img = node.find("img")
+            label = _norm(str(img.get("alt") or "")) if img else f"Opción {value}"
+        key = (group, value)
+        if key in seen_choices:
+            continue
+        seen_choices.add(key)
+        entry = {"value": value, "label": label}
+        choices_by_group.setdefault(group, []).append(entry)
+        all_choices.append(entry)
+
+    if not all_choices:
+        return []
+
+    fields: list[dict[str, Any]] = []
+    for idx, inp in enumerate(place_inputs):
+        inp_cls = " ".join(inp.get("class") or [])
+        m_place = re.search(r"\bplace(\d+)\b", inp_cls)
+        place_num = m_place.group(1) if m_place else str(idx + 1)
+        m_group = re.search(r"\bgroup(\d+)\b", inp_cls)
+        group = m_group.group(1) if m_group else ""
+        if not group:
+            drop_el = que_tag.select_one(f".drop.place{place_num}, .place{place_num}.drop")
+            if drop_el is not None:
+                mg = re.search(r"\bgroup(\d+)\b", " ".join(drop_el.get("class") or []))
+                if mg:
+                    group = mg.group(1)
+        opts = choices_by_group.get(group) if group and group in choices_by_group else all_choices
+        fields.append(
+            {
+                "index": idx,
+                "name": str(inp.get("name") or f"place_{place_num}"),
+                "place": place_num,
+                "prompt": f"Zona {place_num}",
+                "kind": "dragdrop",
+                "options": opts,
+            }
+        )
+    return fields
+
+
 def _classify_question(
     que_tag: Tag,
     choice_inputs: list[Tag],
     text_inputs: list[Tag],
     selects: list[Tag],
+    dragdrop_fields: list[dict[str, Any]] | None = None,
 ) -> QuestionType:
     classes = " ".join(que_tag.get("class") or []).lower()
-    if any(k in classes for k in ("ddwtos", "ddimageortext", "ddmarker", "gapselect", "essay")):
-        if "gapselect" in classes and selects:
+    if any(k in classes for k in ("ddwtos", "ddimageortext", "ddmarker")):
+        if dragdrop_fields:
+            return QuestionType.MATCHING
+        return QuestionType.UNSUPPORTED
+    if "gapselect" in classes:
+        if selects:
             return QuestionType.SELECT
         return QuestionType.UNSUPPORTED
+    if "essay" in classes:
+        if text_inputs or que_tag.select("[contenteditable=true], .editor_atto_content"):
+            return QuestionType.TEXT
+        return QuestionType.UNSUPPORTED
     if que_tag.select(".draghome, .drag, .dropzone, .droppreview"):
+        if dragdrop_fields:
+            return QuestionType.MATCHING
         return QuestionType.UNSUPPORTED
     if "truefalse" in classes:
         return QuestionType.TRUE_FALSE
@@ -243,6 +318,41 @@ def parse_quiz_html(
 
         qtext_el = que.select_one(".qtext")
         stem_blocks = extract_content_blocks(qtext_el, base_url=base_url)
+        pdf_urls: list[str] = []
+        seen_pdfs: set[str] = set()
+        pdf_scope = que.select_one(".formulation") or qtext_el or que
+        for tag, attr in (
+            ("a", "href"),
+            ("iframe", "src"),
+            ("embed", "src"),
+            ("object", "data"),
+        ):
+            for el in pdf_scope.find_all(tag):
+                raw_ref = str(el.get(attr) or "").strip()
+                if not raw_ref or raw_ref.startswith(("#", "javascript:", "data:")):
+                    continue
+                resolved = urljoin(base_url.rstrip("/") + "/", raw_ref) if base_url else raw_ref
+                if urlparse(resolved).path.lower().endswith(".pdf") and resolved not in seen_pdfs:
+                    seen_pdfs.add(resolved)
+                    pdf_urls.append(resolved)
+                    if len(pdf_urls) >= 3:
+                        break
+            if len(pdf_urls) >= 3:
+                break
+        # Include ddimageortext background images rendered outside .qtext (in .ddarea/.droparea).
+        seen_stem_imgs = {b.value for b in stem_blocks if b.type == "image"}
+        for bg_img in que.select(".ddarea img.dropbackground, .droparea img"):
+            src = str(bg_img.get("src") or "").strip()
+            if not src:
+                continue
+            resolved = (
+                src
+                if src.startswith("data:")
+                else (urljoin(base_url.rstrip("/") + "/", src) if base_url else src)
+            )
+            if resolved not in seen_stem_imgs:
+                seen_stem_imgs.add(resolved)
+                stem_blocks.append(ContentBlock(type="image", value=resolved))
 
         answer_el = que.select_one(".answer") or que.select_one(".ablock") or que
         choice_inputs = [
@@ -261,8 +371,9 @@ def parse_quiz_html(
             for sel in answer_el.select("select")
             if sel.find_parent(class_="othernav") is None and sel.find_parent("nav") is None
         ]
+        dragdrop_fields = _extract_drag_drop_fields(que)
 
-        qtype = _classify_question(que, choice_inputs, text_inputs, selects)
+        qtype = _classify_question(que, choice_inputs, text_inputs, selects, dragdrop_fields)
 
         options: list[QuestionOption] = []
         option_meta: list[dict[str, Any]] = []
@@ -311,6 +422,9 @@ def parse_quiz_html(
                 }
             )
 
+        if dragdrop_fields and not select_meta:
+            select_meta = dragdrop_fields
+
         text_meta = [
             {
                 "index": ti,
@@ -346,6 +460,9 @@ def parse_quiz_html(
                     "option_inputs": option_meta,
                     "selects": select_meta,
                     "text_inputs": text_meta,
+                    "is_essay": "essay" in " ".join(que.get("class") or []).lower(),
+                    "is_drag_drop": bool(dragdrop_fields),
+                    "pdf_urls": pdf_urls,
                     "classes": " ".join(que.get("class") or []),
                 },
             )
@@ -387,10 +504,71 @@ def parse_extracted_dom(
                         )
                     else:
                         new_content.append(blk)
+                # Append live-only canvas/dynamic images not represented as <img> in raw HTML.
+                for live in stem_imgs[img_cursor:]:
+                    uri = live.get("data_uri") or live.get("src") or ""
+                    if uri:
+                        new_content.append(
+                            ContentBlock(
+                                type="image",
+                                value=uri,
+                                width=live.get("width"),
+                                height=live.get("height"),
+                            )
+                        )
+
+                # Also carry over live option data_uris captured from the browser DOM.
+                raw_opts = q.get("options") or []
+                new_options: list[QuestionOption] = []
+                for oi, opt_rec in enumerate(rec.options):
+                    opt_imgs = (
+                        raw_opts[oi].get("images") or []
+                        if oi < len(raw_opts) and isinstance(raw_opts[oi], dict)
+                        else []
+                    )
+                    if not opt_imgs:
+                        new_options.append(opt_rec)
+                        continue
+                    opt_blocks: list[ContentBlock] = []
+                    o_cursor = 0
+                    for blk in opt_rec.content:
+                        if blk.type == "image" and o_cursor < len(opt_imgs):
+                            live = opt_imgs[o_cursor]
+                            o_cursor += 1
+                            uri = live.get("data_uri") or live.get("src") or blk.value
+                            opt_blocks.append(
+                                blk.model_copy(
+                                    update={
+                                        "value": uri,
+                                        "width": live.get("width") or blk.width,
+                                        "height": live.get("height") or blk.height,
+                                    }
+                                )
+                            )
+                        else:
+                            opt_blocks.append(blk)
+                    for live in opt_imgs[o_cursor:]:
+                        uri = live.get("data_uri") or live.get("src") or ""
+                        if uri:
+                            opt_blocks.append(
+                                ContentBlock(
+                                    type="image",
+                                    value=uri,
+                                    width=live.get("width"),
+                                    height=live.get("height"),
+                                )
+                            )
+                    new_options.append(opt_rec.model_copy(update={"content": opt_blocks}))
+
+                has_images = any(b.type == "image" for b in new_content) or any(
+                    b.type == "image" for o in new_options for b in o.content
+                )
                 out.append(
                     rec.model_copy(
                         update={
                             "content": new_content,
+                            "options": new_options,
+                            "has_images": has_images,
                             "remaining_ms": remaining_ms
                             if remaining_ms is not None
                             else rec.remaining_ms,

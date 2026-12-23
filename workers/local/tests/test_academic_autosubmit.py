@@ -2963,13 +2963,21 @@ def test_tecnico_template_and_graphviz_diagram_rendering(tmp_path, monkeypatch):
         '<rect x="2" y="2" width="116" height="36" fill="none" stroke="black"/>'
         '<text x="12" y="24">DiagramOK</text></svg>'
     )
-    if shutil.which("dot") is None:
+    real_which = shutil.which
+    real_run = sp.run
+    pdftotext = real_which("pdftotext")
+    if real_which("dot") is None:
         monkeypatch.setattr(
-            "ponki_worker.academic.draft_pdf.shutil.which", lambda _name: "/bin/dot"
+            "ponki_worker.academic.draft_pdf.shutil.which",
+            lambda name: "/bin/dot" if name == "dot" else real_which(name),
         )
         monkeypatch.setattr(
             "ponki_worker.academic.draft_pdf.subprocess.run",
-            lambda *a, **kw: sp.CompletedProcess(a[0], 0, sample_svg.encode(), b""),
+            lambda cmd, *a, **kw: (
+                sp.CompletedProcess(cmd, 0, sample_svg.encode(), b"")
+                if cmd and cmd[0] == "/bin/dot"
+                else real_run(cmd, *a, **kw)
+            ),
         )
 
     pdf_bytes = render_draft_pdf(
@@ -2987,7 +2995,6 @@ def test_tecnico_template_and_graphviz_diagram_rendering(tmp_path, monkeypatch):
     )
     assert pdf_bytes.startswith(b"%PDF-")
 
-    pdftotext = shutil.which("pdftotext")
     if pdftotext is not None:
         out = sp.check_output(  # noqa: S603
             [pdftotext, "-", "-"],
@@ -3046,13 +3053,21 @@ def test_all_pdf_templates_support_graphviz_dot(template, monkeypatch):
         '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">'
         '<text x="10" y="24">NodoA</text></svg>'
     )
-    if shutil.which("dot") is None:
+    real_which = shutil.which
+    real_run = sp.run
+    pdftotext = real_which("pdftotext")
+    if real_which("dot") is None:
         monkeypatch.setattr(
-            "ponki_worker.academic.draft_pdf.shutil.which", lambda _name: "/bin/dot"
+            "ponki_worker.academic.draft_pdf.shutil.which",
+            lambda name: "/bin/dot" if name == "dot" else real_which(name),
         )
         monkeypatch.setattr(
             "ponki_worker.academic.draft_pdf.subprocess.run",
-            lambda *a, **kw: sp.CompletedProcess(a[0], 0, sample_svg.encode(), b""),
+            lambda cmd, *a, **kw: (
+                sp.CompletedProcess(cmd, 0, sample_svg.encode(), b"")
+                if cmd and cmd[0] == "/bin/dot"
+                else real_run(cmd, *a, **kw)
+            ),
         )
 
     pdf_structured = render_draft_pdf(
@@ -3070,7 +3085,6 @@ def test_all_pdf_templates_support_graphviz_dot(template, monkeypatch):
     assert pdf_structured.startswith(b"%PDF-")
     assert pdf_markdown.startswith(b"%PDF-")
 
-    pdftotext = shutil.which("pdftotext")
     if pdftotext is not None:
         for pdf in (pdf_structured, pdf_markdown):
             out = sp.check_output(  # noqa: S603

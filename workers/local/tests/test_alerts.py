@@ -74,6 +74,7 @@ class FakeServices:
         self.submitted: set[int] = set()
         self.telegram_answer: dict = {"ok": True, "result": {}}
         self.moodle_down = False
+        self.briefs: dict[int, str] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.telegram.org":
@@ -84,6 +85,18 @@ class FakeServices:
         if self.moodle_down:
             raise httpx.ConnectError("down")
         form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        if form["wsfunction"] == "mod_assign_get_assignments":
+            tasks = [
+                {
+                    "id": number,
+                    "name": f"Tarea {number}",
+                    "intro": self.briefs.get(
+                        number, "Resuelva los ejercicios del capítulo dos. " * 3
+                    ),
+                }
+                for number in range(1, 6)
+            ]
+            return httpx.Response(200, json={"courses": [{"id": 7, "assignments": tasks}]})
         assert form["wsfunction"] == "mod_assign_get_submission_status"
         status = "submitted" if int(form["assignid"]) in self.submitted else "new"
         return httpx.Response(200, json={"lastattempt": {"submission": {"status": status}}})
@@ -346,6 +359,23 @@ def test_alerts_once_and_only_while_pending(run, services):
     assert run.store.path.stat().st_mode & 0o077 == 0
     run("alerts")
     assert len(services.sent) == 1
+
+
+def test_alerts_announce_own_work_once_and_retry_a_failed_send(run, services):
+    services.briefs[5] = "Entregue el enlace al repositorio y un PDF con 3 capturas del sistema."
+    services.telegram_answer = {"ok": False, "description": "down"}
+    assert run("alerts").exit_code == 1
+    services.sent.clear()
+    services.telegram_answer = {"ok": True, "result": {}}
+    run("alerts")
+    first = services.sent[0]["text"]
+    assert "Esto lo tienes que hacer tú" in first
+    assert "En cinco días" in first
+    assert "un repositorio, capturas de pantalla" in first
+    assert "Tarea hoy" not in first
+    services.sent.clear()
+    run("alerts")
+    assert services.sent == []
 
 
 def test_alerts_without_moodle_still_remind(run, services):

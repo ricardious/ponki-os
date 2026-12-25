@@ -20,6 +20,7 @@ from ponki_contracts.quizzes import (
     TimeoutScope,
     UnsupportedMultimodalPolicy,
 )
+from ponki_worker.integrations.moodle.brakes import HELD, reason_to_hold
 from ponki_worker.integrations.moodle.errors import MoodleError
 from ponki_worker.integrations.moodle.service import MoodleService
 from ponki_worker.providers.base import (
@@ -40,6 +41,7 @@ class ModeRunOutcome:
     results: list[QuizQuestionResultIn] = field(default_factory=list)
     error_message: str | None = None
     agent_version: str | None = None
+    left_open: bool = False  # not submitted: the owner has questions to answer
 
 
 class DirectQuizRunner:
@@ -58,6 +60,7 @@ class DirectQuizRunner:
         | None = None,
         on_progress: ProgressCallback | None = None,
         max_questions: int = 500,
+        leave_held_open: bool = False,
     ) -> None:
         self.run_id = run_id
         self.payload = payload
@@ -68,6 +71,7 @@ class DirectQuizRunner:
         self.on_question_done = on_question_done
         self.on_progress = on_progress
         self.max_questions = max_questions
+        self.leave_held_open = leave_held_open
         try:
             sig = inspect.signature(provider.solve)
             self._accepts_prompt_override = "prompt_override" in sig.parameters or any(
@@ -212,14 +216,15 @@ class DirectQuizRunner:
             )
 
         # Close attempt cleanly only if at least one question was read (never submit a 0/0 blank).
-        if not cancelled and questions:
+        left_open = self.leave_held_open and any(r.error_code == HELD for r in results)
+        if not cancelled and questions and not left_open:
             await self.service.finish_quiz()
 
         if cancelled:
             exec_status = ExecutionStatus.CANCELLED
         elif aborted_error:
             exec_status = ExecutionStatus.FAILED
-        elif partial:
+        elif partial or left_open:
             exec_status = ExecutionStatus.PARTIALLY_COMPLETED
         else:
             exec_status = ExecutionStatus.COMPLETED
@@ -231,6 +236,7 @@ class DirectQuizRunner:
             results=results,
             error_message=aborted_error,
             agent_version=agent_version,
+            left_open=left_open,
         )
 
     async def _handle_one(
@@ -278,6 +284,24 @@ class DirectQuizRunner:
                     status=QuestionStatus.UNSUPPORTED,
                     error_code="E_UNSUPPORTED_QUESTION",
                     error_message="question type is not supported",
+                ),
+                None,
+            )
+
+        # Before any model sees it.
+        if reason := reason_to_hold(question):
+            return (
+                QuizQuestionResultIn(
+                    **base_kwargs,
+                    prompt_build_ms=0.0,
+                    serialization_ms=0.0,
+                    inference_ms=0.0,
+                    validation_ms=0.0,
+                    submission_ms=0.0,
+                    total_ms=round((time.monotonic() - q_start) * 1000.0, 3),
+                    status=QuestionStatus.SKIPPED,
+                    error_code=HELD,
+                    error_message=reason,
                 ),
                 None,
             )

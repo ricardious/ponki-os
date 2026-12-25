@@ -47,7 +47,7 @@ Código, variables, archivos y commits en inglés. Documentación y comunicació
 
 ## Estado actual y por dónde empezar
 
-Las Fases 1 a 4 están implementadas y en uso diario. La Fase 5 está en curso. Para retomar el trabajo sin contexto previo, lee en este orden:
+Las Fases 1 a 7 están implementadas y la versión 2 está en preparación (ver el roadmap). Para retomar el trabajo sin contexto previo, lee en este orden:
 
 1. `docs/PROGRESS.md`: lo verificado y la sección **Pendientes** (validaciones, siguiente desarrollo y tareas del propietario).
 2. `docs/ROADMAP.md`: fases y casillas verificadas.
@@ -62,9 +62,10 @@ Mapa del código:
   - `academic/`: UEDi, alertas y entregas;
   - `agents/`: Codex y OpenCode aislados;
   - `notes/`: notas para Obsidian;
-  - `classes/`: Drive, transcripciones, clase en vivo y fechas;
+  - `classes/`: Drive, calendario, entrada a Meet, clase en vivo, frases y fechas;
+  - `study.py`: repaso y simulacros; `untrusted.py` y `hidden_text.py`: texto no confiable;
   - `bot.py`, `telegram.py` y `approvals.py`.
-- `apps/meet-captions`: extensión del navegador.
+- La extensión del navegador está en su propio repositorio, [ponki-meet](https://github.com/ricardious/ponki-meet).
 
 Preferencias del propietario que siguen vigentes:
 
@@ -72,4 +73,4 @@ Preferencias del propietario que siguen vigentes:
 - No revoques tokens; eso lo hace el propietario.
 - El repositorio es público: ni datos académicos personales, ni nombres, ni notas, ni totales en documentos, commits o PRs.
 - Las llamadas a modelos usan la suscripción del propietario: avisa antes de hacerlas.
-- Para actualizar la PC, detén `ponki-worker` y `ponki-telegram-bot` y comprueba que no haya una sincronización en curso (SETUP.md, «Actualizar»).
+- Para actualizar la PC usa `./install.sh --update`, que detiene los servicios y espera los trabajos en curso (SETUP.md, «Actualizar»).

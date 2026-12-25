@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from ponki_api.dependencies.auth import Admin, WorkerSelf
+from ponki_api.dependencies.auth import Admin, AdminRoot, WorkerSelf
 from ponki_api.dependencies.core import AppSettings, Repos
 from ponki_api.routes._docs import AUTHED, errors
 from ponki_api.services import workers as service
@@ -26,7 +26,7 @@ router = APIRouter(tags=["workers"])
     responses=errors(*AUTHED, 413),
 )
 async def register_worker(
-    body: WorkerRegisterRequest, admin: Admin, settings: AppSettings, repos: Repos
+    body: WorkerRegisterRequest, admin: AdminRoot, settings: AppSettings, repos: Repos
 ) -> WorkerRegisterResponse:
     return await service.register_worker(
         repos, user_id=admin.user_id, request=body, pepper=settings.pepper_bytes

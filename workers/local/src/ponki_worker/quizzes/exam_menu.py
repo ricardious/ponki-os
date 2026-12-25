@@ -135,6 +135,7 @@ class ExamMenu:
                     if item:
                         status += {
                             "rejected": " · Rechazo anterior",
+                            "held": " · Falta tu parte",
                             "failed": " · Fallo anterior",
                         }.get(item.status, f" · {item.status}")
                     detail = (
@@ -257,6 +258,10 @@ class ExamMenu:
                             defaults,
                         )
                         detail += "\nIA: " + fmt.esc(ai.label)
+                        if info.warnings:
+                            detail += "\n⚠️ Léelo en UEDi antes: " + fmt.esc(
+                                "; ".join(info.warnings)
+                            )
                         if "exam_timeout_ms" in execution.model_fields_set:
                             detail += "\nTope local: " + duration(execution.exam_timeout_ms // 1000)
                         if retry:
@@ -313,6 +318,7 @@ class ExamMenu:
                                     timeclose=close,
                                     timelimit_seconds=seconds,
                                     fallback_at=start,
+                                    submits_itself=info.submits_itself,
                                     created_at=now,
                                     updated_at=now,
                                 )

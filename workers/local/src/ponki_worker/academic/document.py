@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+NUMBERED = re.compile(r"\d+(?:\.\d+)*[.)]?\s")  # "2 Title", "2. Title", "2.1 Title"
+
 Text = Annotated[str, StringConstraints(min_length=1, max_length=50000, pattern=r"\S")]
 
 
@@ -58,6 +60,10 @@ def typeset(blocks: Document, *, numbered: bool, article: bool) -> list[dict]:
     def literal(value: str) -> dict:
         return {"kind": "text", "value": value}
 
+    # Never mix our numbers with the ones the author already wrote.
+    numbered = numbered and not any(
+        isinstance(b, Prose) and b.kind == "heading" and NUMBERED.match(b.text) for b in blocks
+    )
     output = []
     section = 0
     for block in blocks:
@@ -85,8 +91,7 @@ def typeset(blocks: Document, *, numbered: bool, article: bool) -> list[dict]:
                 and not (article and text.casefold() == "resumen")
             ):
                 section += 1
-                if not re.match(r"^\d+[.)]?\s", text):
-                    text = f"{section}. {text}"
+                text = f"{section}. {text}"
             output.append(
                 {
                     "kind": "blockquote" if block.kind == "quote" else block.kind,

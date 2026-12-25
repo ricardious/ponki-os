@@ -46,7 +46,7 @@ Si ya usaste el asistente, puedes saltar a las opciones de [clases en vivo](#7-c
 ### 1. Programas
 
 ```bash
-sudo dnf install git ffmpeg rclone poppler-utils bubblewrap passt
+sudo dnf install git ffmpeg rclone poppler-utils bubblewrap passt graphviz tesseract tesseract-langpack-spa
 curl -LsSf https://astral.sh/uv/install.sh | sh   # uv
 ```
 
@@ -185,6 +185,7 @@ systemctl --user enable --now ponki-telegram-bot.service
 systemctl --user enable --now ponki-dashboard-bridge.service
 systemctl --user enable --now ponki-academic-sync.timer
 systemctl --user enable --now ponki-academic-alerts.timer
+systemctl --user enable --now ponki-classes-watch.timer   # si configuraste Drive
 loginctl enable-linger "$USER"                         # que sigan sin sesión gráfica abierta
 ```
 
@@ -195,6 +196,7 @@ loginctl enable-linger "$USER"                         # que sigan sin sesión g
 | `ponki-dashboard-bridge` | Puente local en `127.0.0.1:8766` para cursos, tareas, notas y `p:practica` en `https://ponki-dashboard.pages.dev` |
 | `ponki-academic-sync.timer` | Sincroniza UEDi cada 6 h y avisa cambios |
 | `ponki-academic-alerts.timer` | Recordatorios 24 h/3 h, resumen diario, plan semanal y aviso nocturno de prácticas (20:00), cada 30 min |
+| `ponki-classes-watch.timer` | Busca clases nuevas en Drive cada hora y avisa con botones, sin IA ([ADR-0033](decisions/0033-automatic-class-recordings.md)) |
 | `ponki-academic-autosubmit.timer` *(opcional)* | Borradores y respaldo de tareas cada 5 min. Activa también el temporizador de cuestionarios (ADR-0028; inactivo mientras `enabled: false`) |
 
 Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
@@ -208,9 +210,20 @@ Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
 
 ## 7. Clases en vivo (opcional)
 
-1. En Brave o Chrome abre `brave://extensions` (o `chrome://extensions`), activa el modo de desarrollador y pulsa **Cargar descomprimida**. Elige la carpeta `apps/meet-captions`.
+1. Ejecuta `./install.sh --meet`. Clona la extensión [Ponki Meet](https://github.com/ricardious/ponki-meet) en `~/ponki-meet`. En Brave o Chrome abre `brave://extensions` (o `chrome://extensions`), activa el modo de desarrollador, pulsa **Cargar descomprimida** y elige `~/ponki-meet/extension`.
 2. Ejecuta `uv run ponki classes token` y pega el token en las opciones de la extensión.
 3. En cada clase ejecuta `uv run ponki classes live --title "CURSO"` y activa CC en Meet (ADR-0019).
+
+**Que la PC entre sola ([ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).** Si tenías la extensión anterior, de `apps/meet-captions`, quítala y carga la nueva con su token. Pide un permiso para bloquear el micrófono y la cámara. Después conecta tu calendario y activa el temporizador. En Google Calendar abre **Configuración**, elige el calendario de tus clases y copia **Dirección secreta en formato iCal**. Es una contraseña: pégala solo en la terminal de la PC, que no la muestra.
+
+```bash
+uv run ponki classes calendar            # añade --account 1 si usas varias cuentas en el navegador
+systemctl --user enable --now ponki-classes-attend.timer
+```
+
+El comando muestra las clases reconocidas y los eventos ignorados. Comprueba la lista antes de activar el temporizador. `--set` cambia la dirección y `--forget` la borra; si se filtra, restablécela en Google Calendar. Para una clase que no esté en el calendario, envía al bot `/horario 123 lun mie 07:10-08:50 https://meet.google.com/abc-defg-hij`.
+
+El bot te avisa antes, por si no quieres entrar ese día. Entra con micrófono y cámara bloqueados por el navegador durante toda la clase, activa los subtítulos, te reenvía los enlaces y avisos que escriban en el chat, y sale al terminar. Apareces como conectado, pero no responde asistencia ni preguntas. La PC debe tener la sesión abierta y el navegador con tu cuenta de la universidad. Pruébalo primero con una reunión tuya: `uv run ponki classes attend --test ENLACE` entra 5 minutos y muestra todo en la terminal, sin IA ni Telegram.
 
 ### Menú y cursos en Telegram
 
@@ -227,7 +240,7 @@ El archivo afecta a las consultas académicas, las alertas de curso, el plan, el
 
 ### Consultar clases de Meet por Telegram
 
-En el chat privado, envía `/clases` y copia el ID corto de la clase. El historial incluye las capturas en vivo ya terminadas y las transcripciones de Drive descargadas con `ponki classes fetch` en la PC del bot. No descarga grabaciones ni recupera mensajes antiguos de Telegram.
+En el chat privado, envía `/clases` y copia el ID corto de la clase. El historial incluye las capturas en vivo ya terminadas y las transcripciones de Drive. Con `ponki-classes-watch.timer` activo, las clases nuevas de tus cursos llegan solas con botones para el resumen, los apuntes y las fechas. Se lee solo el texto, sin descargar el video. Las grabaciones sin transcripción de Google también se avisan.
 
 | Mensaje | Resultado |
 |---|---|
@@ -236,6 +249,9 @@ En el chat privado, envía `/clases` y copia el ID corto de la clase. El histori
 | `/clase ID` | Muestra el resumen final. Si falta, lo genera con IA y lo guarda para próximas consultas. |
 | `/transcripcion ID` | Envía un archivo de texto con minutos e interlocutores al chat privado. |
 | `/apuntes ID` | Genera borradores enlazados en Obsidian, en `Universidad/<curso>/`. Si el curso es ambiguo, elige uno con `/apuntes ID ID_CURSO`. |
+| `/fechas ID` | Busca con IA las fechas anunciadas y las muestra con su cita. Se agregan a tus avisos solo si lo confirmas. |
+| `/frases` | Frases con las que cada catedrático deja algo. Se aprenden al terminar cada clase y se usan en los avisos en vivo. `/frases quitar N` borra una. |
+| `/apuntes auto si` o `no` | Genera los apuntes de cada clase nueva sin pedirlos. Viene activado y usa tu cuota. |
 | `/estudiar ID` | Activa preguntas sobre la transcripción. Usa `/salir` para volver al chat normal. |
 
 También puedes preguntar «¿Qué explicó el profesor en la última clase de Sistemas Operativos?». El bot toma la clase guardada más reciente que coincide con el nombre o la abreviatura. Durante el estudio mantiene el turno anterior en memoria. `/olvidar` borra ese contexto y el del chat general.
@@ -296,6 +312,12 @@ uv run ponki quiz export <RUN_ID> --format zip --output evidencia.zip
 ```
 
 **Activar el control desde Telegram.** Si el bot dice que los controles están desactivados, ejecuta `./install.sh --telegram-admin` en la PC del bot. La instalación guiada también lo ofrece. Usa el token admin de PonkiOS (`pka_…`) en el prompt oculto de la terminal. Si ya exportaste `PONKI_ADMIN_TOKEN`, se usará ese valor. El registro del worker por sí solo no guarda esta credencial. Nunca la envíes por chat.
+
+Con `admin.token` también puedes entrar al dashboard sin copiar tokens: `/entrar` en Telegram desde cualquier equipo, o `uv run ponki dashboard open` en la PC, que además conecta el puente local. `/cerrarsesiones` cierra el dashboard en todos los equipos ([ADR-0029](decisions/0029-dashboard-login-codes.md)).
+
+**Tareas que solo tú puedes hacer.** Si una consigna pide repositorio, capturas, video o un proyecto funcionando, el bot lo avisa al verla y lo recuerda desde 3 días antes. `/alertas` muestra la lista, `/alertar ID` añade una y `/silenciar ID` deja solo los avisos normales. `/partes ID` es la lista de lo que lleva la entrega: marca lo que ya tienes con los botones, o añade algo con `/partes ID descripción`. Los avisos nombran solo lo que falta. Las consignas en foto o PDF escaneado se leen con OCR si `tesseract` está instalado.
+
+**Estudiar para exámenes ([ADR-0031](decisions/0031-exam-study.md), sin IA).** `/repaso` te da las preguntas que tocan hoy, `/simulacro [curso] [N]` un examen de prueba y `/dominio` tu avance por tema. Las preguntas salen de tus notas «Preguntas», de los cuestionarios calificados y de tus borradores.
 
 El comando crea `admin.token` con permisos `0600` sin reemplazar archivos existentes. Esto también habilita las aprobaciones de resultados de agentes (ADR-0016). Cuando terminen los procesos del bot, acepta el reinicio o ejecuta `systemctl --user restart ponki-telegram-bot.service`. Si lo ejecutas a mano, vuelve a iniciar `ponki bot serve`.
 
@@ -368,7 +390,7 @@ La cola vive en memoria en la PC del bot. Al reiniciar, los procesos pendientes 
 
 Si UEDi marca la actividad como grupal, `/requisitos ID` lo indica y puedes pedir `/hacer ID` en el chat privado. PonkiOS prepara el borrador localmente y te lo envía por Telegram con un nombre de archivo neutro. No necesitas cambiar tu perfil.
 
-El PDF omite tu nombre y carné, incluso con portada y después de usar `/corregir CÓDIGO --datos`. Conserva los campos configurados de universidad, facultad, carrera, docente y sección. Se pide al agente que omita los datos de los estudiantes. Revisa el contenido antes de compartirlo, especialmente si el enunciado o los adjuntos incluyen nombres.
+El PDF omite tu nombre y carné, incluso con portada y después de usar `/corregir CÓDIGO --datos`. Conserva los campos configurados de universidad, facultad, escuela, carrera, docente y sección. Se pide al agente que omita los datos de los estudiantes. Revisa el contenido antes de compartirlo, especialmente si el enunciado o los adjuntos incluyen nombres.
 
 Puedes usar `/ver`, `/corregir`, `/revisar` y `/repasar` con el código del borrador. La entrega corresponde al equipo en UEDi. PonkiOS no guarda un borrador en Moodle ni permite `/entregar` o el respaldo automático para el grupo. Las demás restricciones de la actividad siguen vigentes.
 
@@ -436,6 +458,7 @@ En el chat privado del bot, envía cada línea por separado con los valores que 
 /perfil carne Tu carné
 /perfil universidad Tu universidad
 /perfil facultad Tu facultad
+/perfil escuela Tu escuela
 /perfil carrera Tu carrera
 /perfil 45 docente Nombre del docente
 /perfil 45 seccion A
@@ -550,10 +573,22 @@ Comprueba `uv run ponki agent status` y vuelve a abrir `/model` en Telegram. El 
 
 ## Actualizar
 
-Desde la raíz del repositorio, comprueba primero que no haya una sincronización en curso. En Linux con systemd, espera a que `systemctl --user is-active ponki-academic-sync.service` indique `inactive`.
-
 ```bash
 ./install.sh --update
+```
+
+Si hay una sincronización o un cuestionario en curso, no hace nada y te pide esperar. Antes de cambiar algo guarda una copia en `~/.local/state/ponki/backups/` (conserva tres). Si la versión nueva falla, vuelve sola a la anterior y enciende los servicios ([ADR-0032](decisions/0032-safe-updates-and-failure-notices.md)). Si notas el problema más tarde:
+
+```bash
+./install.sh --rollback
+```
+
+**De v1 a v2, una sola vez.** Trae primero el instalador nuevo para tener ya la vuelta atrás. La v1 no entiende el progreso guardado por la v2: si vuelves y un comando dice que un archivo es ilegible, restaura la copia con `ponki backup restore`.
+
+```bash
+git fetch origin main && git checkout origin/main -- install.sh
+./install.sh --update
+systemctl --user enable --now ponki-classes-watch.timer   # nuevo en la v2, si usas Drive
 ```
 
 Desde v1.5.1, `--update` detecta Playwright en el entorno de PonkiOS y conserva el soporte para cuestionarios con navegador. Si falta, la actualización normal omite Chromium. Para añadirlo o recuperarlo usa `./install.sh --update --with-browser`.

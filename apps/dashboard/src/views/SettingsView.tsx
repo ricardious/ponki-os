@@ -85,7 +85,7 @@ export function SettingsView({
             onClick={onSignOut}
             className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
           >
-            Desconectar y borrar tokens de esta pestaña
+            Cerrar sesión y borrar los tokens de este navegador
           </button>
         </div>
       </section>
@@ -129,7 +129,7 @@ export function SettingsView({
           </div>
           <div>
             <label htmlFor="bridge-token" className="block text-xs font-medium text-slate-300">
-              Token local (`uv run ponki dashboard token`)
+              Token local (automático con `ponki dashboard open`)
             </label>
             <input
               id="bridge-token"

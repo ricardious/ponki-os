@@ -42,6 +42,7 @@ from ponki_worker.academic.session import write_private
 from ponki_worker.academic.sync import Course, Snapshot, SnapshotStore, plain
 from ponki_worker.agents.base import AgentPaths
 from ponki_worker.errors import ConfigurationError, PonkiError
+from ponki_worker.integrations.moodle.brakes import HELD, quiz_warnings
 from ponki_worker.integrations.moodle.session import (
     LocalQuizDefaults,
     LocalQuizDefaultsStore,
@@ -50,6 +51,7 @@ from ponki_worker.integrations.moodle.session import (
 )
 from ponki_worker.quizzes.local_ai import LocalExamPayload, resolve_exam_ai
 from ponki_worker.quizzes.runner import QuizRunner
+from ponki_worker.quizzes.storage import LocalQuizStore
 from ponki_worker.quizzes.timing import BUFFER, duration, start_time, warning
 from ponki_worker.telegram import Fmt, TelegramSender, clean_course_name
 
@@ -62,6 +64,7 @@ AutoQuizStatus = Literal[
     "completed_manual",
     "completed_fallback",
     "cancelled",
+    "held",  # left open on purpose: some questions are for the owner
     "aborted_owner_activity",
     "rejected",
     "failed",
@@ -73,7 +76,8 @@ AutoQuizStatus = Literal[
 
 
 class AutoQuizRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     cmid: int
     quiz_instance_id: int
@@ -95,10 +99,13 @@ class AutoQuizRecord(BaseModel):
     detail: str | None = None
     notified_scheduled: bool = False
     notified_final: bool = False
+    # Moodle itself submits open attempts when the time ends, so leaving one open loses nothing.
+    submits_itself: bool = False
 
 
 class AutoQuizState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     first_seen: dict[str, AwareDatetime] = Field(default_factory=dict)
     quizzes: dict[str, AutoQuizRecord] = Field(default_factory=dict)
@@ -169,6 +176,8 @@ class LiveQuizInfo:
     user_attempts_count: int
     has_owner_attempt: bool
     problems: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # stop unattended runs, advise manual ones
+    submits_itself: bool = False
 
 
 def resolve_quiz_target(
@@ -283,6 +292,8 @@ async def inspect_live_quiz(
         user_attempts_count=len(attempts),
         has_owner_attempt=has_owner_attempt,
         problems=problems,
+        warnings=quiz_warnings(raw_quiz),
+        submits_itself=raw_quiz.get("overduehandling") == "autosubmit",
     )
 
 
@@ -380,6 +391,16 @@ def exam_budget(defaults: LocalQuizDefaults, close: datetime, seconds: int, now:
     return exam_timeout_ms
 
 
+def _held_questions(data_dir: Path, run_id: str) -> str:
+    """ "pregunta 2 (tiene texto dirigido a una IA)" for each question the runner refused."""
+    results = LocalQuizStore(data_dir).load_results(run_id)
+    return "; ".join(
+        f"pregunta {r.question_index + 1} ({r.error_message})"
+        for r in results
+        if r.error_code == HELD
+    )
+
+
 async def execute_scheduled_quiz(
     *,
     client: MoodleClient,
@@ -473,7 +494,9 @@ async def execute_scheduled_quiz(
 
     async def _default_run(job_payload: QuizJobPayload) -> QuizJobResult:
         runner = QuizRunner(config_dir=config_dir, data_dir=quiz_store.path.parent.parent)
-        return await runner.execute(job_payload, provider_override=ai.override)
+        return await runner.execute(
+            job_payload, provider_override=ai.override, leave_held_open=record.submits_itself
+        )
 
     executor = run_quiz or _default_run
     try:
@@ -496,6 +519,12 @@ async def execute_scheduled_quiz(
             f"{result.questions_answered}/{result.questions_total} preguntas respondidas "
             f"({result.execution_status.value})"
         )
+        held = _held_questions(quiz_store.path.parent.parent, str(result.quiz_run_id or run_uuid))
+        if held and record.submits_itself:
+            final_status = "held"
+            detail += f". Contesta tú: {held}. El intento sigue abierto"
+        elif held:
+            detail += f". Quedaron en blanco: {held}. Ya se envió el intento"
     else:
         final_status = "failed"
         if result.questions_total == 0:
@@ -564,6 +593,15 @@ def format_quiz_result_message(
         tail = (
             f"Esta noche contesta tú mismo las mismas preguntas en la web "
             f"({fmt.code('p:practica')}) o aquí con {fmt.code('/practicar')}."
+        )
+    elif record.status == "held":
+        title = "Cuestionario a medias: falta tu parte"
+        icon = "✋"
+        tail = (
+            f"Entra en UEDi, contéstalas y envía el intento antes de las "
+            f"{fmt.b(_when_local(record.timeclose))}"
+            + (" o de que acabe su límite de tiempo" if record.timelimit_seconds else "")
+            + ". Si no llegas, UEDi entrega solo lo ya contestado."
         )
     elif record.status in ("rejected", "failed"):
         title = (
@@ -726,6 +764,8 @@ class AutoQuizCoordinator:
                 if not fresh:
                     continue
                 info = await inspect_live_quiz(client, user_id, *fresh, target=target, now=now)
+                rec = rec.model_copy(update={"submits_itself": info.submits_itself})
+                info.problems += info.warnings  # nobody is watching a fallback
                 if info.problems:
                     done = rec.model_copy(
                         update={
@@ -755,7 +795,7 @@ class AutoQuizCoordinator:
                 state.quizzes[key] = done
                 self.quiz_store.save(state)
                 mutated = True
-                if done.status == "completed_fallback":
+                if done.status in ("completed_fallback", "held"):
                     summary.executed_fallback.append(done)
                 elif done.status == "aborted_owner_activity":
                     summary.aborted.append(done)
@@ -794,6 +834,8 @@ class AutoQuizCoordinator:
                 info.timeopen, close_dt, info.timelimit_seconds, config.quiz_fallback_minutes
             )
             short_code = _quiz_code(course.id, info.cmid, close_dt)
+            warned = not info.problems and bool(info.warnings)
+            info.problems += info.warnings
 
             if info.problems:
                 status: AutoQuizStatus = (
@@ -822,6 +864,10 @@ class AutoQuizCoordinator:
                     summary.aborted.append(rec)
                 else:
                     summary.rejected.append(rec)
+                if warned:  # the owner still has time to answer it
+                    await self._notify(
+                        format_quiz_result_message(rec, mode="fallback"), sender=sender
+                    )
                 continue
 
             rec = AutoQuizRecord(
@@ -837,6 +883,7 @@ class AutoQuizCoordinator:
                 timelimit_seconds=info.timelimit_seconds,
                 fallback_at=fallback_at,
                 status="scheduled",
+                submits_itself=info.submits_itself,
                 created_at=now,
                 updated_at=now,
                 notified_scheduled=True,
@@ -1001,7 +1048,7 @@ class AutoQuizTelegramController:
                     config_dir=self.config_dir,
                     quiz_store=self.quiz_store,
                     config=config,
-                    record=rec,
+                    record=rec.model_copy(update={"submits_itself": info.submits_itself}),
                     mode="manual",
                     run_quiz=self.run_quiz,
                     site_url=site_url,

@@ -56,6 +56,16 @@ _LOWER_WORDS = frozenset(
 _HTML_TAG = re.compile(r"<(/?)(b|i|code|pre|blockquote)>")
 _FENCED_BLOCK = re.compile(r"```[A-Za-z0-9_+-]*\n?(.*?)```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
+# Whatever Telegram would turn into a tappable link. A model that read a hostile text could be
+# talked into linking to a phishing page, or to one that carries the owner's data in its URL.
+_MD_LINK = re.compile(r"\[([^\]\n]{1,300})\]\(\s*([^)\s]+)[^)\n]*\)")
+_LINK = re.compile(
+    r"(?:\b[a-z][a-z0-9+.-]{1,20}://|\bwww\.)[^\s<>«»\x00]+"
+    r"|\b(?:[\w-]+\.)+[a-z]{2,24}/[^\s<>«»\x00]+"
+    r"|\b(?:[\w-]+\.)+(?:com|org|net|edu|gob|gt|io|me|app|dev|co|info|xyz|ly|site|top|link|click"
+    r"|online|shop|live|ru|cn|es|mx)\b",
+    re.IGNORECASE,
+)
 _HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 _BULLET = re.compile(r"^([ \t]*)[-*]\s+", re.MULTILINE)
 _BOLD_STAR = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
@@ -153,8 +163,17 @@ def format_ai_reply(text: str, *, html: bool = False) -> str:
         body = match.group(1)
         return stash(f"<code>{body}</code>" if html else body)
 
+    def replace_link(match: re.Match[str]) -> str:
+        link = match.group(0).rstrip(".,;:!?)*_")
+        if html_escape("&") in match.group(0)[len(link) - 4 :]:  # do not cut an entity
+            link = match.group(0)
+        return stash(f"<code>{link}</code>") + match.group(0)[len(link) :]
+
     work = _FENCED_BLOCK.sub(replace_fenced, source)
     work = _INLINE_CODE.sub(replace_inline, work)
+    if html:
+        work = _MD_LINK.sub(r"\1 (\2)", work)
+        work = _LINK.sub(replace_link, work)
     work = _HEADING.sub(lambda m: f"<b>{m.group(1)}</b>" if html else m.group(1), work)
     work = _BULLET.sub(r"\1• ", work)
     work = _BOLD_STAR.sub(lambda m: f"<b>{m.group(1)}</b>" if html else m.group(1), work)
@@ -394,6 +413,14 @@ class TelegramSender:
         if not isinstance(body, dict) or body.get("ok") is not True:
             detail = body.get("description") if isinstance(body, dict) else None
             raise TelegramError(f"Telegram refused sendDocument: {detail or 'unknown'}")
+
+    async def set_commands(self, commands: dict[str, str]) -> None:
+        """Suggestions shown when typing "/", only in the owner's chat."""
+        payload = {
+            "commands": [{"command": k, "description": v} for k, v in commands.items()],
+            "scope": {"type": "chat", "chat_id": self._config.chat_id},
+        }
+        await self._call("setMyCommands", payload)
 
     async def typing(self) -> None:
         await self._call("sendChatAction", {"chat_id": self._config.chat_id, "action": "typing"})

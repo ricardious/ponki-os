@@ -5,9 +5,11 @@
 # Usage:
 #   ./install.sh                # Guided interactive setup (skips already configured steps)
 #   ./install.sh --update       # Safe one-command update for an already installed machine
+#   ./install.sh --rollback     # Go back to the version used before the last update
 #   ./install.sh --check        # Read-only check of tools, venv, config and services
 #   ./install.sh --agy          # Configure the optional Antigravity CLI on Linux
 #   ./install.sh --atlas        # Set up only the Ponki Atlas vault
+#   ./install.sh --meet         # Get or update the Ponki Meet browser extension
 #   ./install.sh --with-browser # Also install Playwright + Chromium for browser quizzes
 #   ./install.sh --api-url URL  # Custom HTTPS API URL (default: $PONKI_API_URL or ponki-api)
 set -euo pipefail
@@ -15,6 +17,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_DIR="${PONKI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/ponki}"
 ATLAS_REPO="https://github.com/ricardious/ponki-atlas.git"
+MEET_REPO="https://github.com/ricardious/ponki-meet.git"
 NOTES_CONFIG="$CONFIG_DIR/notes.json"
 DEFAULT_API_URL="https://ponki-api.vercel.app"
 API_URL="${PONKI_API_URL:-$DEFAULT_API_URL}"
@@ -33,11 +36,13 @@ PonkiOS — Instalador y actualizador multiplataforma (Linux y macOS)
 Uso:
   ./install.sh                  Instalación guiada paso a paso
   ./install.sh --update         Actualización segura (conserva Playwright si ya está instalado)
+  ./install.sh --rollback       Vuelve a la versión anterior a la última actualización
   ./install.sh --update-agents [agy|codex|opencode]  Actualiza las CLI instaladas en Linux
   ./install.sh --check          Comprueba requisitos y estado sin modificar nada
   ./install.sh --telegram-admin Activa cuestionarios y aprobaciones en Telegram
   ./install.sh --agy            Configura Antigravity con Google en Linux
   ./install.sh --atlas          Prepara solo la bóveda de Obsidian en ~/ponki-atlas
+  ./install.sh --meet           Descarga o actualiza la extensión de Meet en ~/ponki-meet
   ./install.sh --with-browser   Incluye extra de Playwright + Chromium para cuestionarios
   ./install.sh --api-url URL    URL HTTPS de tu API PonkiOS (por defecto: https://ponki-api.vercel.app)
   ./install.sh -h, --help       Muestra esta ayuda
@@ -51,7 +56,7 @@ EOF
 ARG_COUNT=$#
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --atlas|--agy|--telegram-admin)
+    --atlas|--meet|--agy|--telegram-admin|--rollback)
       if [[ "$ARG_COUNT" -ne 1 ]]; then
         echo "Usa ./install.sh $1 por separado." >&2
         exit 1
@@ -192,6 +197,12 @@ pkg_name_for() {
     pdftotext:brew)      echo "poppler" ;;
     bwrap:*)             echo "bubblewrap" ;;
     pasta:*)             echo "passt" ;;
+    dot:*)               echo "graphviz" ;;
+    tesseract:dnf)       echo "tesseract tesseract-langpack-spa" ;;
+    tesseract:apt-get)   echo "tesseract-ocr tesseract-ocr-spa" ;;
+    tesseract:pacman)    echo "tesseract tesseract-data-spa tesseract-data-eng" ;;
+    tesseract:zypper)    echo "tesseract-ocr tesseract-ocr-traineddata-spanish" ;;
+    tesseract:brew)      echo "tesseract tesseract-lang" ;;
     *)                   echo "$bin" ;;
   esac
 }
@@ -239,7 +250,7 @@ install_system_packages() {
 check_tools() {
   local os_name="$1"
   local mgr="$2"
-  local bins=(git ffmpeg rclone pdftotext)
+  local bins=(git ffmpeg rclone pdftotext dot tesseract)
   if [[ "$os_name" == "linux" ]]; then
     bins+=(bwrap pasta)
   fi
@@ -254,7 +265,10 @@ check_tools() {
     else
       warn "falta $bin (paquete: $pkg)"
       missing_cmds+=("$bin")
-      missing_pkgs+=("$pkg")
+      # One tool may need several packages (tesseract and its Spanish data).
+      local names=()
+      read -r -a names <<< "$pkg"
+      missing_pkgs+=("${names[@]}")
     fi
   done
 
@@ -329,68 +343,211 @@ sync_environment() {
   fi
 }
 
+# ---------------------------------------------------------------- update and rollback (ADR-0032)
+
+SERVICES=(ponki-telegram-bot.service ponki-worker.service ponki-dashboard-bridge.service)
+ONESHOTS=(ponki-academic-sync.service ponki-academic-alerts.service
+          ponki-academic-autosubmit.service ponki-academic-quizzes.service
+          ponki-classes-watch.service ponki-classes-attend.service)
+PAUSED=()        # units that were running and must run again whatever happens
+SERVICES_DOWN=0
+
+# `is-active` calls a oneshot that is running "activating" and reports failure, so ask for the list.
+units_in_state() {
+  local states="$1"
+  shift
+  systemctl --user list-units --plain --no-legend --state="$states" "$@" 2>/dev/null |
+    awk '{print $1}' || true
+}
+
+resume_units() {
+  SERVICES_DOWN=0
+  [[ ${#PAUSED[@]} -gt 0 ]] || return 0
+  systemctl --user reset-failed "${PAUSED[@]}" 2>/dev/null || true
+  systemctl --user start "${PAUSED[@]}"
+}
+
+# Leaving by Ctrl-C or an unexpected error must not leave the PC without PonkiOS.
+on_update_exit() {
+  if [[ "$SERVICES_DOWN" -eq 1 ]]; then
+    warn "Vuelvo a encender lo que estaba activo."
+    resume_units || err "No pude encender: ${PAUSED[*]}"
+  fi
+}
+
+pause_units() {
+  local busy
+  mapfile -t PAUSED < <(units_in_state active,activating,reloading "${SERVICES[@]}" 'ponki-academic-*.timer')
+  # Timers go first: otherwise one could start a job between the check and the change of version.
+  local timers=() services=() unit
+  for unit in "${PAUSED[@]}"; do
+    if [[ "$unit" == *.timer ]]; then timers+=("$unit"); else services+=("$unit"); fi
+  done
+  # A quiz service stops with its timer, so look for running jobs before touching the timers.
+  for _ in 1 2; do
+    busy="$(units_in_state active,activating,reloading "${ONESHOTS[@]}" | xargs)"
+    if [[ -n "$busy" ]]; then
+      err "Hay trabajo en curso: $busy. Espera a que termine y reintenta."
+      return 1
+    fi
+    [[ ${#timers[@]} -gt 0 ]] || break
+    SERVICES_DOWN=1
+    systemctl --user stop "${timers[@]}" || return 1
+    timers=()
+  done
+  if [[ ${#services[@]} -gt 0 ]]; then
+    step "Deteniendo servicios activos: ${services[*]}"
+    SERVICES_DOWN=1
+    systemctl --user stop "${services[@]}" || return 1
+  fi
+}
+
+# Every step is chained on purpose: `set -e` does not apply inside a function used as a condition.
+apply_version() {
+  local environment="${UV_PROJECT_ENVIRONMENT:-$REPO_ROOT/.venv}"
+  step "Sincronizando dependencias Python (uv sync --locked --all-packages)"
+  sync_environment || return 1
+  if [[ -x "$environment/bin/ponki" ]]; then
+    "$environment/bin/ponki" --help >/dev/null || { err "ponki no arranca"; return 1; }
+  fi
+  [[ "$USE_SYSTEMD" -eq 1 ]] || return 0
+  step "Actualizando unidades systemd de usuario"
+  install_units || return 1
+  if [[ ${#PAUSED[@]} -eq 0 ]]; then
+    warn "Ningún servicio estaba activo antes; puedes iniciarlos con systemctl --user enable --now ..."
+    return 0
+  fi
+  step "Reiniciando servicios: ${PAUSED[*]}"
+  resume_units || return 1
+  local unit settle="${PONKI_UPDATE_SETTLE_SECONDS:-10}"
+  sleep "$settle"
+  for unit in "${PAUSED[@]}"; do
+    if ! systemctl --user is-active --quiet "$unit"; then
+      err "$unit no se mantiene encendido. Registro: journalctl --user -u $unit -n 50"
+      return 1
+    fi
+  done
+}
+
+backup_before() {
+  local environment="${UV_PROJECT_ENVIRONMENT:-$REPO_ROOT/.venv}"
+  local folder="${XDG_STATE_HOME:-$HOME/.local/state}/ponki/backups"
+  local archive="$folder/before-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+  [[ -x "$environment/bin/ponki" ]] || return 0
+  if (umask 077; mkdir -p "$folder") &&
+      "$environment/bin/ponki" backup create -o "$archive" >/dev/null 2>&1; then
+    ok "Copia de tus datos: $archive"
+    # Keep the three newest. The names are ours and carry no spaces.
+    find "$folder" -maxdepth 1 -name 'before-update-*.tar.gz' | sort -r | tail -n +4 | xargs -r rm -f --
+  else
+    warn "No pude copiar los datos locales antes de actualizar; el código sí puede volver atrás."
+  fi
+}
+
+# Go back to a commit without discarding local edits: --keep refuses instead of overwriting them.
+return_to() {
+  local commit="$1"
+  git reset --quiet --keep "$commit" && apply_version
+}
+
 run_update() {
-  step "PonkiOS — Actualización segura"
+  local target="${1:-}"
+  if [[ -n "$target" ]]; then
+    step "PonkiOS — Vuelta a la versión anterior (${target:0:8})"
+  else
+    step "PonkiOS — Actualización segura"
+  fi
   cd "$REPO_ROOT"
   ensure_uv_on_path
   if ! has_cmd uv; then
     err "uv no está instalado. Ejecuta primero ./install.sh"
     exit 1
   fi
-
-  local use_systemd=0
+  USE_SYSTEMD=0
   if has_systemd_user; then
-    use_systemd=1
+    USE_SYSTEMD=1
   fi
-
-  if [[ "$use_systemd" -eq 1 ]] && systemctl --user is-active --quiet ponki-academic-sync.service 2>/dev/null; then
-    err "ponki-academic-sync.service está en ejecución. Espera a que termine y reintenta."
-    exit 1
-  fi
-
-  local services=(ponki-telegram-bot.service ponki-worker.service ponki-dashboard-bridge.service)
-  local was_active=()
-  if [[ "$use_systemd" -eq 1 ]]; then
-    for svc in "${services[@]}"; do
-      if systemctl --user is-active --quiet "$svc" 2>/dev/null; then
-        was_active+=("$svc")
-      fi
-    done
-    if [[ ${#was_active[@]} -gt 0 ]]; then
-      step "Deteniendo servicios activos: ${was_active[*]}"
-      systemctl --user stop "${was_active[@]}"
-    fi
-  fi
-
-  step "Actualizando código (git pull --ff-only)"
-  git pull --ff-only
-
   # Detect the project extra before uv sync removes unrequested packages.
   local environment="${UV_PROJECT_ENVIRONMENT:-$REPO_ROOT/.venv}"
   if [[ "$WITH_BROWSER" -eq 0 && -x "$environment/bin/playwright" ]]; then
     WITH_BROWSER=1
     ok "Playwright detectado. Se conservará el soporte de cuestionarios con navegador."
   fi
-  step "Sincronizando dependencias Python (uv sync --locked --all-packages)"
-  sync_environment
 
-  if [[ "$use_systemd" -eq 1 ]]; then
-    step "Actualizando unidades systemd de usuario"
-    install_units
-    systemctl --user reset-failed \
-      ponki-worker.service ponki-telegram-bot.service ponki-dashboard-bridge.service \
-      ponki-academic-sync.service ponki-academic-alerts.service 2>/dev/null || true
-    if [[ ${#was_active[@]} -gt 0 ]]; then
-      step "Reiniciando servicios: ${was_active[*]}"
-      systemctl --user start "${was_active[@]}"
-    else
-      warn "Ningún servicio estaba activo antes; puedes iniciarlos con systemctl --user enable --now ..."
+  trap on_update_exit EXIT
+  if [[ "$USE_SYSTEMD" -eq 1 ]]; then
+    pause_units || exit 1
+  fi
+
+  local before after note
+  before="$(git rev-parse HEAD 2>/dev/null || true)"
+  note="$(git rev-parse --git-path ponki-previous-version 2>/dev/null || true)"
+  backup_before
+
+  if [[ -n "$target" ]]; then
+    if ! return_to "$target"; then
+      err "No pude volver a ${target:0:8}. Restauro ${before:0:8}."
+      return_to "$before" || err "Tampoco pude restaurar ${before:0:8}. Revisa los mensajes de arriba."
+      exit 1
     fi
+    SERVICES_DOWN=0
+    ok "Vuelves a usar ${target:0:8}. La próxima actualización traerá otra vez la versión nueva."
+    return
+  fi
+
+  step "Actualizando código (git pull --ff-only)"
+  if ! git pull --ff-only; then
+    err "No pude traer la versión nueva. Sigues con la que tenías."
+    exit 1
+  fi
+  after="$(git rev-parse HEAD 2>/dev/null || true)"
+
+  if ! apply_version; then
+    if [[ -z "$before" || "$before" == "$after" ]]; then
+      err "La instalación falló y no hay una versión anterior a la que volver."
+      exit 1
+    fi
+    err "La versión nueva (${after:0:8}) falló. Vuelvo a la anterior (${before:0:8})."
+    [[ "$USE_SYSTEMD" -eq 0 || ${#PAUSED[@]} -eq 0 ]] || systemctl --user stop "${PAUSED[@]}" || true
+    SERVICES_DOWN=1
+    if return_to "$before"; then
+      err "Actualización cancelada. PonkiOS funciona con la versión anterior."
+    else
+      err "Tampoco pude dejar lista la versión anterior. Revisa los mensajes de arriba."
+    fi
+    exit 1
+  fi
+  SERVICES_DOWN=0
+  if [[ -n "$note" && -n "$before" && "$before" != "$after" ]]; then
+    printf '%s\n' "$before" > "$note"
+  fi
+
+  if [[ -d "$HOME/ponki-meet/.git" ]]; then
+    install_meet || warn "No pude actualizar Ponki Meet; sigue la versión que tenías."
   fi
 
   step "Verificación rápida"
   PONKI_API_URL="$API_URL" uv run --no-sync ponki doctor || warn "ponki doctor reportó avisos (revisa arriba)"
   ok "Actualización terminada."
+  if [[ -n "$note" && -s "$note" ]]; then
+    printf '%s\n' "Si algo va mal: ./install.sh --rollback"
+  fi
+}
+
+run_rollback() {
+  cd "$REPO_ROOT"
+  local note commit=""
+  note="$(git rev-parse --git-path ponki-previous-version)"
+  [[ ! -s "$note" ]] || commit="$(<"$note")"
+  if [[ ! "$commit" =~ ^[0-9a-f]{40,64}$ ]] || ! git merge-base --is-ancestor "$commit" HEAD; then
+    err "No hay una versión anterior guardada en esta PC."
+    exit 1
+  fi
+  if [[ "$commit" == "$(git rev-parse HEAD)" ]]; then
+    ok "Ya usas la versión anterior."
+    return
+  fi
+  run_update "$commit"
 }
 
 configure_telegram_interactive() {
@@ -462,6 +619,37 @@ configure_antigravity() {
   uv run --locked ponki agent status || return 1
   if [[ -f "$CONFIG_DIR/worker.json" ]]; then
     warn "El registro del worker se conserva. Revisa las capacidades para trabajos remotos en docs/SETUP.md."
+  fi
+}
+
+# The browser loads the extension from this folder, so it must stay in place (ADR-0034).
+install_meet() {
+  local folder="$HOME/ponki-meet"
+  local before after
+  if ! has_cmd git; then
+    err "Ponki Meet necesita Git."
+    return 1
+  fi
+  if [[ ! -e "$folder" && ! -L "$folder" ]]; then
+    step "Descargando Ponki Meet en $folder"
+    git clone -- "$MEET_REPO" "$folder" || return 1
+    ok "Abre brave://extensions, activa el modo de desarrollador y carga $folder/extension"
+    printf '%s\n' "Después pega en sus opciones el token de: uv run ponki classes token"
+    return 0
+  fi
+  if [[ -L "$folder" || ! -d "$folder/.git" ||
+        "$(git -C "$folder" config --get remote.origin.url)" != "$MEET_REPO" ]]; then
+    err "La ruta ya está ocupada. Se conserva sin cambios: $folder"
+    return 1
+  fi
+  step "Actualizando Ponki Meet"
+  before="$(git -C "$folder" rev-parse HEAD)"
+  git -C "$folder" pull --ff-only || return 1
+  after="$(git -C "$folder" rev-parse HEAD)"
+  if [[ "$before" == "$after" ]]; then
+    ok "Ponki Meet ya está al día"
+  else
+    ok "Ponki Meet actualizado. Pulsa Recargar en brave://extensions."
   fi
 }
 
@@ -627,7 +815,8 @@ run_install() {
         ponki-telegram-bot.service \
         ponki-dashboard-bridge.service \
         ponki-academic-sync.timer \
-        ponki-academic-alerts.timer
+        ponki-academic-alerts.timer \
+        ponki-classes-watch.timer
       ok "Servicios principales activos"
     fi
 
@@ -663,7 +852,9 @@ case "$MODE" in
   telegram-admin) configure_telegram_admin ;;
   agy)     configure_antigravity ;;
   atlas)   install_atlas ;;
+  meet)    install_meet ;;
   check)   run_check ;;
   update)  run_update ;;
+  rollback) run_rollback ;;
   install) run_install ;;
 esac

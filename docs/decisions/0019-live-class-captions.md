@@ -20,10 +20,10 @@ Meet ya muestra subtítulos en vivo en el navegador del propietario. En la pági
 
 ### Captura: extensión en el navegador del propietario
 
-- `apps/meet-captions` es una extensión MV3 para Brave/Chromium que el propietario carga sin empaquetar.
+- [Ponki Meet](https://github.com/ricardious/ponki-meet), antes en `apps/meet-captions`, es una extensión MV3 para Brave/Chromium que el propietario carga sin empaquetar.
 - Lee los subtítulos que Meet ya muestra; el propietario tiene que activar CC.
 - Cada 3 s envía los bloques que cambiaron al receptor local. Solo tiene permiso de host para `http://127.0.0.1/*`.
-- No toca audio ni video, no pide permisos de micrófono y no entra a reuniones: funciona en la pestaña donde el propietario ya está.
+- No toca audio ni video y no pide permisos de micrófono. Desde [ADR-0034](0034-automatic-notes-and-class-attendance.md) también entra a las clases del horario del propietario.
 - Si Meet cambia su página, la extensión deja de encontrar los subtítulos y hay que actualizar el selector. Se buscan por `role` y `aria-label`, no por clases ofuscadas.
 
 ### Receptor: `ponki classes live`
@@ -49,7 +49,7 @@ Meet ya muestra subtítulos en vivo en el navegador del propietario. En la pági
 - Los nombres de los hablantes solo existen en memoria.
 - El prompt, Telegram y lo que se guarda usan la anonimización de ADR-0018 («Catedrático», «Estudiante N», nombres dichos en voz alta).
 - Al terminar se guarda la transcripción en `data/classes/transcripts/live-AAAAMMDD-HHMM.json` (0600), con el mismo formato que las clases de Drive.
-- No se guarda audio, video ni el chat.
+- No se guarda audio ni video. Del chat, solo los mensajes con enlaces o avisos ([ADR-0034](0034-automatic-notes-and-class-attendance.md)).
 
 ## Alternativas
 

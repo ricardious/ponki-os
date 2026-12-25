@@ -12,15 +12,35 @@ import hmac
 import secrets
 import uuid
 
-from ponki_contracts.auth import ADMIN_TOKEN_PREFIX, WORKER_TOKEN_PREFIX, Role, token_role
+from ponki_contracts.auth import (
+    ADMIN_TOKEN_PREFIX,
+    SESSION_TOKEN_PREFIX,
+    WORKER_TOKEN_PREFIX,
+    Role,
+    token_role,
+)
+from ponki_contracts.sessions import LOGIN_CODE_ALPHABET, LOGIN_CODE_LENGTH
 
 MIN_PEPPER_BYTES = 32
+_PREFIXES = {
+    Role.ADMIN: ADMIN_TOKEN_PREFIX,
+    Role.WORKER: WORKER_TOKEN_PREFIX,
+    Role.SESSION: SESSION_TOKEN_PREFIX,
+}
 
 
 def generate_token(role: Role) -> str:
-    prefix = ADMIN_TOKEN_PREFIX if role is Role.ADMIN else WORKER_TOKEN_PREFIX
     body = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
-    return prefix + body
+    return _PREFIXES[role] + body
+
+
+def generate_login_code() -> str:
+    return "".join(secrets.choice(LOGIN_CODE_ALPHABET) for _ in range(LOGIN_CODE_LENGTH))
+
+
+def hash_login_code(code: str, pepper: bytes) -> str:
+    """Keyed like tokens, in its own domain so a code hash can never match a token hash."""
+    return hash_token(f"login-code:{code}", pepper)
 
 
 def hash_token(token: str, pepper: bytes) -> str:

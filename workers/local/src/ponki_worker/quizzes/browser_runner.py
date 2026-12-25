@@ -38,6 +38,7 @@ class BrowserQuizRunner:
         on_question_done: Callable[[QuizQuestionRecord, QuizQuestionResultIn], Awaitable[None]]
         | None = None,
         on_progress: ProgressCallback | None = None,
+        leave_held_open: bool = False,
     ) -> None:
         self._delegate = DirectQuizRunner(
             run_id=run_id,
@@ -48,6 +49,7 @@ class BrowserQuizRunner:
             cancel_event=cancel_event,
             on_question_done=on_question_done,
             on_progress=on_progress,
+            leave_held_open=leave_held_open,
         )
 
     async def run(self) -> ModeRunOutcome:

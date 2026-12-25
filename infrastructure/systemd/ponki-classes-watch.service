@@ -1,0 +1,10 @@
+[Unit]
+Description=PonkiOS new class recordings on Drive
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/ponki classes watch
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
+TimeoutStartSec=15min
+UMask=0077

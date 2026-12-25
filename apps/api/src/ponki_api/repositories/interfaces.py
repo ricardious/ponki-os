@@ -35,6 +35,7 @@ from ponki_api.repositories.records import (
     QuizTargetRecord,
     QuizUserDefaultsRecord,
     RecoveryReport,
+    SessionIdentity,
     UserRecord,
     WorkerIdentity,
     WorkerRecord,
@@ -112,6 +113,26 @@ class WorkerTokenRepository(Protocol):
     async def revoke(self, token_id: UUID) -> None: ...
 
     async def revoke_all_for_worker(self, worker_id: UUID) -> int: ...
+
+
+class SessionRepository(Protocol):
+    """Dashboard sign-in (ADR-0029). Only keyed hashes of codes and tokens get here."""
+
+    async def create_code(self, *, user_id: UUID, code_hash: str, ttl: timedelta) -> datetime:
+        """Store a login code, voiding earlier unused ones. Returns its expiry."""
+        ...
+
+    async def redeem(self, code_hash: str, *, token_hash: str, ttl: timedelta) -> datetime | None:
+        """Atomically turn an unused, unexpired code into a session; ``None`` otherwise."""
+        ...
+
+    async def resolve(self, token_hash: str) -> SessionIdentity | None: ...
+
+    async def revoke(self, session_id: UUID, *, user_id: UUID) -> int: ...
+
+    async def revoke_all(self, *, user_id: UUID) -> int:
+        """Close every session and void unused codes. Returns how many sessions closed."""
+        ...
 
 
 class JobRepository(Protocol):
@@ -389,6 +410,7 @@ class Repositories(Protocol):
     users: UserRepository
     workers: WorkerRepository
     worker_tokens: WorkerTokenRepository
+    sessions: SessionRepository
     jobs: JobRepository
     job_events: JobEventRepository
     artifacts: ArtifactRepository
@@ -411,6 +433,7 @@ __all__ = [
     "QuizRepository",
     "Repositories",
     "RepositoryFactory",
+    "SessionRepository",
     "UserRepository",
     "WorkerRepository",
     "WorkerTokenRepository",

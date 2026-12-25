@@ -245,9 +245,10 @@ class FakeApi:
         is_worker = token == self.worker_token and self.worker_enabled
         if not (is_admin or is_worker):
             return self._error(ErrorCode.UNAUTHENTICATED, "invalid credentials")
-        if access is routes.Access.ADMIN and not is_admin:
+        admin_only = access in (routes.Access.ADMIN, routes.Access.ADMIN_ROOT)
+        if admin_only and not is_admin:
             return self._error(ErrorCode.FORBIDDEN, "admin only")
-        if access is not routes.Access.ADMIN and not is_worker:
+        if not admin_only and not is_worker:
             return self._error(ErrorCode.FORBIDDEN, "worker only")
         if access is routes.Access.WORKER_SELF and params.get("worker_id") != str(self.worker_id):
             return self._error(ErrorCode.FORBIDDEN, "not this worker")

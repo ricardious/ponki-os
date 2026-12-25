@@ -19,6 +19,7 @@ from ponki_api.repositories.postgres.events import (
 )
 from ponki_api.repositories.postgres.jobs import PostgresJobRepository
 from ponki_api.repositories.postgres.quizzes import PostgresQuizRepository
+from ponki_api.repositories.postgres.sessions import PostgresSessionRepository
 from ponki_api.repositories.postgres.users import PostgresUserRepository
 from ponki_api.repositories.postgres.workers import (
     PostgresWorkerRepository,
@@ -37,6 +38,7 @@ class PostgresRepositories:
         self.users = PostgresUserRepository(conn)
         self.workers = PostgresWorkerRepository(conn)
         self.worker_tokens = PostgresWorkerTokenRepository(conn)
+        self.sessions = PostgresSessionRepository(conn)
         self.jobs = PostgresJobRepository(conn)
         self.job_events = PostgresJobEventRepository(conn)
         self.artifacts = PostgresArtifactRepository(conn)

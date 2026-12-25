@@ -19,6 +19,7 @@ from ponki_contracts.quizzes import (
     QuizQuestionResultIn,
     TimeoutPolicy,
 )
+from ponki_worker.integrations.moodle.brakes import HELD, reason_to_hold
 from ponki_worker.integrations.moodle.errors import MoodleError
 from ponki_worker.integrations.moodle.ipc import MoodleIpcClient, MoodleIpcServer
 from ponki_worker.integrations.moodle.mcp_server import create_moodle_mcp_server
@@ -54,6 +55,7 @@ class MCPQuizRunner:
         | None = None,
         on_progress: ProgressCallback | None = None,
         max_questions: int = 500,
+        leave_held_open: bool = False,
     ) -> None:
         self.run_id = run_id
         self.payload = payload
@@ -64,6 +66,7 @@ class MCPQuizRunner:
         self.on_question_done = on_question_done
         self.on_progress = on_progress
         self.max_questions = max_questions
+        self.leave_held_open = leave_held_open
         try:
             sig = inspect.signature(provider.solve)
             self._accepts_prompt_override = "prompt_override" in sig.parameters or any(
@@ -161,8 +164,10 @@ class MCPQuizRunner:
             compact_prompt = build_question_prompt(question)
             prompt_build_ms = round((time.monotonic() - pb_t0) * 1000.0, 3)
 
-            if question.question_type is QuestionType.UNSUPPORTED:
-                await ipc.call("skip_question")
+            unsupported = question.question_type is QuestionType.UNSUPPORTED
+            held = "" if unsupported else reason_to_hold(question)
+            if unsupported or held:
+                skip_res = await ipc.call("skip_question")
                 res = QuizQuestionResultIn(
                     question_id=question.question_id,
                     question_key=question.question_key,
@@ -180,8 +185,9 @@ class MCPQuizRunner:
                     validation_ms=0.0,
                     submission_ms=0.0,
                     total_ms=round((time.monotonic() - q_start) * 1000.0, 3),
-                    status=QuestionStatus.UNSUPPORTED,
-                    error_code="E_UNSUPPORTED_QUESTION",
+                    status=QuestionStatus.SKIPPED if held else QuestionStatus.UNSUPPORTED,
+                    error_code=HELD if held else "E_UNSUPPORTED_QUESTION",
+                    error_message=held or None,
                     mcp_calls=self.service.mcp_calls - calls_before,
                     image_count=mm_stats.image_count if mm_stats else 0,
                     image_bytes=mm_stats.image_bytes if mm_stats else 0,
@@ -191,6 +197,8 @@ class MCPQuizRunner:
                 results.append(res)
                 if self.on_question_done:
                     await self.on_question_done(question, res)
+                if not (skip_res or {}).get("has_more"):
+                    break
                 continue
 
             budget_s = max(0.05, q_deadline.remaining_seconds())
@@ -344,14 +352,15 @@ class MCPQuizRunner:
                 "Revisa el intento directamente en UEDi."
             )
 
-        if not cancelled and questions:
+        left_open = self.leave_held_open and any(r.error_code == HELD for r in results)
+        if not cancelled and questions and not left_open:
             await ipc.call("quiz_finish")
 
         if cancelled:
             exec_status = ExecutionStatus.CANCELLED
         elif aborted_error:
             exec_status = ExecutionStatus.FAILED
-        elif partial:
+        elif partial or left_open:
             exec_status = ExecutionStatus.PARTIALLY_COMPLETED
         else:
             exec_status = ExecutionStatus.COMPLETED
@@ -362,4 +371,5 @@ class MCPQuizRunner:
             questions=questions,
             results=results,
             error_message=aborted_error,
+            left_open=left_open,
         )

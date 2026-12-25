@@ -14,9 +14,10 @@ REQUEST_ID_HEADER = "X-Request-ID"
 
 ADMIN_TOKEN_PREFIX = "pka_"  # noqa: S105 - public prefix, not a secret
 WORKER_TOKEN_PREFIX = "pkw_"  # noqa: S105 - public prefix, not a secret
+SESSION_TOKEN_PREFIX = "pks_"  # noqa: S105 - public prefix, not a secret
 # Prefix + 43 chars of unpadded base64url (32 random bytes).
 TOKEN_BODY_LENGTH = 43
-_TOKEN_RE = re.compile(r"^(pka_|pkw_)[A-Za-z0-9_\-]{43}$")
+_TOKEN_RE = re.compile(r"^(pka_|pkw_|pks_)[A-Za-z0-9_\-]{43}$")
 
 DEFAULT_WORKER_TOKEN_TTL_DAYS = 90
 MAX_WORKER_TOKEN_TTL_DAYS = 365
@@ -25,6 +26,14 @@ MAX_WORKER_TOKEN_TTL_DAYS = 365
 class Role(StrEnum):
     ADMIN = "admin"
     WORKER = "worker"
+    SESSION = "session"  # dashboard sign-in of the administrator (ADR-0029)
+
+
+_ROLES = {
+    ADMIN_TOKEN_PREFIX: Role.ADMIN,
+    WORKER_TOKEN_PREFIX: Role.WORKER,
+    SESSION_TOKEN_PREFIX: Role.SESSION,
+}
 
 
 def token_role(token: str) -> Role | None:
@@ -34,4 +43,4 @@ def token_role(token: str) -> Role | None:
     """
     if not _TOKEN_RE.fullmatch(token):
         return None
-    return Role.ADMIN if token.startswith(ADMIN_TOKEN_PREFIX) else Role.WORKER
+    return _ROLES[token[:4]]

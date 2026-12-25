@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from ponki_worker.academic.session import write_private
 
-ProfileField = Literal["nombre", "carne", "universidad", "facultad", "carrera"]
+ProfileField = Literal["nombre", "carne", "universidad", "facultad", "escuela", "carrera"]
 CourseField = Literal["docente", "seccion"]
 Value = Annotated[
     str,
@@ -18,6 +18,7 @@ Value = Annotated[
 LABELS = {
     "universidad": "Universidad",
     "facultad": "Facultad",
+    "escuela": "Escuela",
     "carrera": "Carrera",
     "nombre": "Nombre",
     "carne": "Carné",
@@ -27,7 +28,7 @@ LABELS = {
 HELP = (
     "Datos para PDF manuales y automáticos. Usa /perfil nombre Tu nombre.\n"
     "Los PDF grupales omiten nombre y carné.\n"
-    "Campos: nombre, carne, universidad, facultad y carrera.\n"
+    "Campos: nombre, carne, universidad, facultad, escuela y carrera.\n"
     "Por curso: /perfil ID_CURSO docente Nombre o /perfil ID_CURSO seccion A.\n"
     "Consulta con /perfil ID_CURSO. Usa - como valor para quitar un campo. "
     "/perfil borrar elimina todo el perfil local. Los mensajes y PDF anteriores se conservan."

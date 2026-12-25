@@ -126,6 +126,7 @@ class QuizRunner:
         provider_override: AIProvider | None = None,
         target_override: MoodleLabTarget | None = None,
         downloader_transport: Any = None,
+        leave_held_open: bool = False,
     ) -> QuizJobResult:
         run_id = str(payload.quiz_run_id or uuid.uuid4())
         cancel = cancel_event or asyncio.Event()
@@ -277,6 +278,7 @@ class QuizRunner:
                 cancel_event=cancel,
                 on_question_done=on_question_done,
                 on_progress=on_progress,
+                leave_held_open=leave_held_open,
             )
 
             exam_t0 = time.monotonic()
@@ -289,7 +291,7 @@ class QuizRunner:
             raw_score: float | None = None
             max_score: float | None = None
 
-            if outcome.execution_status in (
+            if not outcome.left_open and outcome.execution_status in (
                 ExecutionStatus.COMPLETED,
                 ExecutionStatus.PARTIALLY_COMPLETED,
             ):

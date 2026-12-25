@@ -8,6 +8,7 @@ Type=simple
 WorkingDirectory=@REPO@
 Environment=PONKI_API_URL=@API_URL@
 ExecStart=@REPO@/.venv/bin/ponki dashboard serve --origin https://ponki-dashboard.pages.dev
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
 Restart=always
 RestartSec=15s
 UMask=0077

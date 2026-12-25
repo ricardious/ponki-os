@@ -60,7 +60,8 @@ class PracticeAnswer(BaseModel):
 
 
 class PracticeQuestionFeedback(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     question_id: str
     question_index: int
@@ -77,7 +78,8 @@ class PracticeQuestionFeedback(BaseModel):
 
 
 class PracticeAttempt(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     attempt_id: str
     submitted_at: AwareDatetime
@@ -95,7 +97,8 @@ class PracticeAttempt(BaseModel):
 
 
 class PracticeRunRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     run_id: str
     draft_answers: dict[str, PracticeAnswer] = Field(default_factory=dict)
@@ -104,7 +107,8 @@ class PracticeRunRecord(BaseModel):
 
 
 class TelegramPracticeSession(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     run_id: str
     current_index: int = 0
@@ -112,7 +116,8 @@ class TelegramPracticeSession(BaseModel):
 
 
 class PracticeState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     runs: dict[str, PracticeRunRecord] = Field(default_factory=dict)
     telegram_session: TelegramPracticeSession | None = None

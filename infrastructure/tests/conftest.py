@@ -33,3 +33,8 @@ def boundaries() -> ModuleType:
 @pytest.fixture(scope="session")
 def junit() -> ModuleType:
     return _load("assert_junit")
+
+
+@pytest.fixture(scope="session")
+def schema_check() -> ModuleType:
+    return _load("check_schema_revision")

@@ -25,8 +25,8 @@ from ponki_contracts.errors import ErrorCode
 # Only used to publish the security scheme in OpenAPI; parsing is done by parse_bearer.
 bearer_scheme = HTTPBearer(
     auto_error=False,
-    bearerFormat="opaque (pka_… admin, pkw_… worker)",
-    description="Opaque bearer token. Admin tokens start with pka_, worker tokens with pkw_.",
+    bearerFormat="opaque (pka_… admin, pks_… dashboard session, pkw_… worker)",
+    description="Opaque bearer token. Admin: pka_, dashboard session: pks_, worker: pkw_.",
 )
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)]
 
@@ -37,11 +37,14 @@ async def get_principal(
     token = parse_bearer(request.headers.get("Authorization"))
     if token is None:
         raise unauthenticated()
-    # Only worker tokens need the database; admin tokens are verified against settings.
-    worker_tokens = None
-    if token_role(token) is Role.WORKER:
-        worker_tokens = (await repo_scope.get()).worker_tokens
-    principal = await authenticate(token, settings=settings, worker_tokens=worker_tokens)
+    # Admin tokens are verified against settings; the others need the database.
+    repos = None if token_role(token) is Role.ADMIN else await repo_scope.get()
+    principal = await authenticate(
+        token,
+        settings=settings,
+        worker_tokens=repos.worker_tokens if repos else None,
+        sessions=repos.sessions if repos else None,
+    )
     if principal is None:
         raise unauthenticated()
     return principal
@@ -54,6 +57,15 @@ async def require_admin(principal: CurrentPrincipal) -> AdminPrincipal:
     if not isinstance(principal, AdminPrincipal):
         raise ApiError(ErrorCode.FORBIDDEN, "admin credential required")
     return principal
+
+
+async def require_admin_root(
+    admin: Annotated[AdminPrincipal, Depends(require_admin)],
+) -> AdminPrincipal:
+    """A dashboard session must not mint credentials that would outlive its revocation."""
+    if admin.session_id is not None:
+        raise ApiError(ErrorCode.FORBIDDEN, "administrator token required")
+    return admin
 
 
 async def require_worker(principal: CurrentPrincipal) -> WorkerPrincipal:
@@ -76,6 +88,7 @@ async def require_worker_self(
 
 
 Admin = Annotated[AdminPrincipal, Depends(require_admin)]
+AdminRoot = Annotated[AdminPrincipal, Depends(require_admin_root)]
 Worker = Annotated[WorkerPrincipal, Depends(require_worker)]
 WorkerSelf = Annotated[WorkerPrincipal, Depends(require_worker_self)]
 LeaseHolder = Worker

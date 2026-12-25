@@ -25,7 +25,8 @@ from ponki_contracts import CONTRACTS_VERSION
 DESCRIPTION = """
 PonkiOS control-plane API (Phase 1).
 
-* Auth: `Authorization: Bearer <pka_… | pkw_…>` on every route except `/health`.
+* Auth: `Authorization: Bearer <pka_… | pks_… | pkw_…>` on every route except
+  `/health` and the exchange of a one-use login code.
 * Errors: `{"error": {"code", "message", "request_id", "details"}}`.
 * Every response carries `X-Request-ID`.
 """

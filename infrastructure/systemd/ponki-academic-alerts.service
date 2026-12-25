@@ -5,5 +5,6 @@ Description=PonkiOS academic reminders and daily summary on Telegram
 Type=oneshot
 WorkingDirectory=@REPO@
 ExecStart=@REPO@/.venv/bin/ponki academic alerts
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
 TimeoutStartSec=5min
 UMask=0077

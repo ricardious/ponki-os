@@ -19,6 +19,7 @@ from ponki_contracts.quizzes import (
     QuestionType,
     QuizQuestionRecord,
 )
+from ponki_worker.integrations.moodle.brakes import HIDDEN, hidden_in_question
 from ponki_worker.multimodal.formulas import extract_formulas
 
 ANSWER_TYPES = ("radio", "checkbox", "combobox", "textbox")
@@ -376,6 +377,7 @@ def parse_quiz_html(
         qtype = _classify_question(que, choice_inputs, text_inputs, selects, dragdrop_fields)
 
         options: list[QuestionOption] = []
+        written: list[Tag | None] = [qtext_el]  # what the teacher wrote, without Moodle's own UI
         option_meta: list[dict[str, Any]] = []
         for oi, inp in enumerate(choice_inputs):
             inp_id = str(inp.get("id") or "")
@@ -384,6 +386,7 @@ def parse_quiz_html(
             opt_blocks = extract_content_blocks(
                 container if isinstance(container, Tag) else None, base_url=base_url
             )
+            written.append(container if isinstance(container, Tag) else None)
             if not opt_blocks:
                 val = _norm(str(inp.get("value") or f"option-{oi}"))
                 opt_blocks = [ContentBlock(type="text", value=val)]
@@ -464,6 +467,7 @@ def parse_quiz_html(
                     "is_drag_drop": bool(dragdrop_fields),
                     "pdf_urls": pdf_urls,
                     "classes": " ".join(que.get("class") or []),
+                    HIDDEN: bool(hidden_in_question(written)),
                 },
             )
         )

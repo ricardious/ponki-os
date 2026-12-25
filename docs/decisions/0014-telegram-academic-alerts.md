@@ -84,3 +84,13 @@ Un mensaje de Telegram nunca autoriza nada.
 ## Referencias
 
 [ADR-0011](0011-academic-access-and-data.md), [ADR-0012](0012-assignment-submissions.md), [API de bots de Telegram](https://core.telegram.org/bots/api#sendmessage).
+
+## Ampliación (2026-12-24): tareas que solo puede hacer el propietario
+
+PonkiOS prepara documentos. Si la consigna pide un repositorio, capturas, un video, un proyecto que funcione, presentarla en persona o hacerla a mano, `ponki academic alerts` lo avisa al verla y recuerda 3 días, 2 días, 24, 12, 6, 3 y 1 h antes, hasta que UEDi la muestre entregada.
+
+- Cada consigna se lee una vez, sin IA, y otra vez si cambian el nombre o la descripción. Si falla la lectura, se reintenta en la siguiente ejecución.
+- Una consigna sin texto suficiente, como una imagen, también se avisa: no se da por normal.
+- Se usan patrones de texto. Un falso positivo solo añade avisos (`/silenciar ID`); un falso negativo se corrige con `/alertar ID`. `/alertas` muestra la lista.
+- `/partes ID` muestra lo que lleva la entrega (el documento, lo que pide la consigna y lo que añada el propietario) para marcarlo. Los avisos nombran solo lo que falta. Marcar todo no entrega nada ni detiene los avisos: eso lo decide UEDi.
+- El borrador desatendido no se genera para estas tareas. `/hacer` lo prepara e indica qué falta.

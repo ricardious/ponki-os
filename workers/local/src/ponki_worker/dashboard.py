@@ -475,6 +475,8 @@ class DashboardBridgeServer:
     token: str
     port: int = DEFAULT_BRIDGE_PORT
     allowed_origins: tuple[str, ...] = field(default_factory=lambda: DEFAULT_ORIGINS)
+    # Consumes the one-use secret of ``ponki dashboard open`` (ADR-0029); None: no pairing.
+    pair: Callable[[str], bool] | None = None
     _server: asyncio.Server | None = field(default=None, init=False, repr=False)
 
     def _allowed_hosts(self) -> set[str]:
@@ -515,6 +517,13 @@ class DashboardBridgeServer:
                 raise ConfigurationError(f"invalid answer payload for {qid}") from None
         return parsed
 
+    def _pairs(self, body_bytes: bytes) -> bool:
+        try:
+            secret = json.loads(body_bytes)["secret"]
+        except (ValueError, KeyError, TypeError):
+            return False
+        return isinstance(secret, str) and self.pair is not None and self.pair(secret)
+
     async def handle_request(
         self,
         method: str,
@@ -536,6 +545,12 @@ class DashboardBridgeServer:
         clean_path = path.split("?", 1)[0]
         cors = self._cors_headers(origin)
         action_match = _PRACTICE_ACTION_RE.fullmatch(clean_path)
+
+        if method == "POST" and clean_path == "/local/pair":
+            # The only call without the token: it is what a fresh browser lacks.
+            if not origin or not self._pairs(body_bytes):
+                return 401, cors, b'{"error":"unauthorized"}'
+            return 200, cors, json.dumps({"token": self.token}).encode("utf-8")
 
         if method == "POST":
             if action_match is None:

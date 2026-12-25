@@ -61,6 +61,7 @@ from ponki_contracts.quizzes import (
     QuizWorkerSyncAck,
     QuizWorkerSyncRequest,
 )
+from ponki_contracts.sessions import LoginCodeResponse, SessionRevokeResponse
 from ponki_contracts.workers import (
     HealthResponse,
     StatusResponse,
@@ -221,6 +222,12 @@ class PonkiClient:
 
     async def status(self) -> StatusResponse:
         return await self._call(routes.STATUS, StatusResponse)
+
+    async def create_login_code(self) -> LoginCodeResponse:
+        return await self._call(routes.LOGIN_CODE_CREATE, LoginCodeResponse)
+
+    async def revoke_sessions(self) -> SessionRevokeResponse:
+        return await self._call(routes.SESSION_REVOKE_ALL, SessionRevokeResponse)
 
     async def register_worker(self, request: WorkerRegisterRequest) -> WorkerRegisterResponse:
         return await self._call(routes.WORKER_REGISTER, WorkerRegisterResponse, body=request)

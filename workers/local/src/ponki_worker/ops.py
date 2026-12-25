@@ -33,6 +33,7 @@ _SECRET_FILES = (
     "telegram.json",
     "rclone.conf",
     "live.token",
+    "calendar.json",
     "dashboard.token",
     "academic/session.json",
 )
@@ -40,6 +41,8 @@ _OPTIONAL_BINARIES = (
     ("ffmpeg", "class recordings (ADR-0018)"),
     ("rclone", "Google Drive transcripts (ADR-0018)"),
     ("pdftotext", "PDF study notes (ADR-0013)"),
+    ("dot", "diagrams in PDF drafts"),
+    ("tesseract", "assignment briefs that are images or scans"),
     ("bwrap", "agent sandbox isolation (ADR-0009)"),
     ("pasta", "agent network allowlist proxy (ADR-0009)"),
 )

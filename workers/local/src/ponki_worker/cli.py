@@ -9,16 +9,20 @@ history) and never stored. The worker token lives only in the credentials file w
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unicodedata
+import webbrowser
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -43,6 +47,11 @@ from ponki_contracts.jobs import (
     JobView,
 )
 from ponki_contracts.lifecycle import JobStatus
+from ponki_contracts.sessions import (
+    LOGIN_CODE_TTL_MINUTES,
+    LoginCodeResponse,
+    format_login_code,
+)
 from ponki_contracts.workers import WorkerRegisterRequest
 from ponki_worker import __version__
 from ponki_worker.academic import (
@@ -90,8 +99,10 @@ from ponki_worker.academic.autosubmit import (
     WriterFactory,
     execute_draft_submission,
     format_study_guide_telegram,
+    read_brief,
     refresh_assignments,
 )
+from ponki_worker.academic.handson import HandsOnState, HandsOnStore, Watch, format_found, scan
 from ponki_worker.academic.submit import (
     Journal,
     MoodleWriter,
@@ -105,6 +116,7 @@ from ponki_worker.academic.submit import (
 from ponki_worker.academic.submit import writer as submit_writer
 from ponki_worker.academic.sync import plain
 from ponki_worker.academic.writing import change_style
+from ponki_worker.access import DashboardAccess, PairingStore, dashboard_url, login_link
 from ponki_worker.agents import AgentPaths, agent_problems, build_registry
 from ponki_worker.agents.antigravity import MODEL_ID, AntigravityAdapter
 from ponki_worker.agents.artifacts import verify
@@ -114,9 +126,15 @@ from ponki_worker.agents.opencode import OpenCodeAdapter, OpenCodeSettings
 from ponki_worker.agents.registry import adapters
 from ponki_worker.approvals import ApprovalInbox, Approver, load_admin_token, save_admin_token
 from ponki_worker.bot import Bot, BotStore
+from ponki_worker.classes.attend import supervise, wait_for_start
+from ponki_worker.classes.calendar import Access, AccessStore, store_reading
+from ponki_worker.classes.calendar import download as download_calendar
+from ponki_worker.classes.calendar import read as read_calendar
+from ponki_worker.classes.calendar import refresh as refresh_calendar
 from ponki_worker.classes.drive import Rclone
 from ponki_worker.classes.live import (
     DEFAULT_PORT,
+    MIN_NEW_WORDS,
     LiveClass,
     LiveReporter,
     Receiver,
@@ -128,12 +146,18 @@ from ponki_worker.classes.live import save as save_live
 from ponki_worker.classes.notices import (
     Notice,
     NoticeStore,
+    class_day,
     course_of,
     notices_prompt,
     parse_notices,
+    parse_phrases,
 )
 from ponki_worker.classes.notices import describe as describe_notice
 from ponki_worker.classes.notices import format_detected as format_detected_notices
+from ponki_worker.classes.partial import open_drive
+from ponki_worker.classes.phrases import PhraseStore, pattern
+from ponki_worker.classes.schedule import GRACE, LINK, Schedule, ScheduleStore, Slot
+from ponki_worker.classes.schedule import describe as describe_slot
 from ponki_worker.classes.transcript import (
     ClassStore,
     Transcript,
@@ -143,6 +167,7 @@ from ponki_worker.classes.transcript import (
     title_of,
     to_document,
 )
+from ponki_worker.classes.watch import WatchStore, look, messages
 from ponki_worker.client import PonkiClient
 from ponki_worker.credentials import CredentialStore, WorkerCredentials
 from ponki_worker.dashboard import (
@@ -208,6 +233,7 @@ from ponki_worker.settings import (
     resolve_api_url,
     validate_api_url,
 )
+from ponki_worker.study import summary_line
 from ponki_worker.telegram import TelegramSender, load_config
 from ponki_worker.wake import WakeFile
 
@@ -1106,8 +1132,12 @@ class _Telegram:
     def __init__(self, sender: TelegramSender) -> None:
         self.sender = sender
 
-    def send_now(self, text: str, *, html: bool = False) -> None:
-        asyncio.run(self.sender.send(text, silent=is_quiet(utcnow()), html=html))
+    def send_now(
+        self, text: str, *, html: bool = False, reply_markup: dict[str, Any] | None = None
+    ) -> None:
+        asyncio.run(
+            self.sender.send(text, silent=is_quiet(utcnow()), html=html, reply_markup=reply_markup)
+        )
 
 
 def _telegram(state: CliState) -> _Telegram:
@@ -1134,14 +1164,30 @@ def academic_alerts(
         ),
     ] = False,
 ) -> None:
-    """Telegram reminders 24 h and 3 h before, daily summary, Sunday plan & nightly practice."""
+    """Telegram reminders, daily summary, Sunday plan and nightly practice.
+
+    Work only the owner can do is announced when it appears and reminded from 3 days before.
+    """
     state = _state(ctx)
     paths = state.agent_paths()
     sessions, _ = _academic_stores(state)
     store = AlertStore(paths.data_dir)
     snapshot, alert_state, now = _snapshot(state), store.load(), utcnow()
     notices = _notices(state)
-    due = reminders(snapshot, alert_state, now, notices)
+    hands_on_store = HandsOnStore(paths.data_dir)
+
+    async def look() -> dict[int, Watch]:
+        """Recognise new assignments PonkiOS cannot finish. Without a session: next time."""
+        try:
+            session = sessions.load()
+        except PonkiError:
+            return {}
+        async with MoodleClient(session.site, session.token, transport=state.transport) as c:
+            return await scan(snapshot, hands_on_store.load(), now, partial(read_brief, c))
+
+    fresh = {} if dry_run else _run(look)
+    watched = HandsOnState(watches=hands_on_store.load().watches | fresh).active()
+    due = reminders(snapshot, alert_state, now, notices, watched)
 
     async def check() -> list[bool | None]:
         if not any(item.kind == "assign" for _, item in due):
@@ -1162,10 +1208,19 @@ def academic_alerts(
         (item, ok) for (_, item), ok in zip(due, live, strict=True) if ok is not False
     ]
     as_html = not dry_run
-    messages = [format_reminders(items, now, html=as_html)] if items else []
+    messages = [format_reminders(items, now, hands_on=watched, html=as_html)] if items else []
+    if found := format_found(snapshot, fresh, now, html=as_html):
+        messages.insert(0, found)
     send_summary = summary or summary_due(alert_state, now)
     if send_summary:
-        messages.append(format_summary(snapshot, now, notices=notices, html=as_html))
+        daily = format_summary(snapshot, now, notices=notices, html=as_html)
+        try:
+            study = summary_line(
+                paths.data_dir, _notes_store(state), snapshot, notices, now, html=as_html
+            )
+        except PonkiError:
+            study = ""  # the reminders matter more
+        messages.append(f"{daily}\n\n{study}" if study else daily)
     send_plan = weekly_plan or plan_due(alert_state, now)
     if send_plan:
         messages.append(
@@ -1202,6 +1257,15 @@ def academic_alerts(
     if send_practice:
         alert_state.practice_reminder_day = now.astimezone(LOCAL).date()
     store.save(alert_state, now)
+    if fresh:
+        current = hands_on_store.load()  # the bot may have changed it meanwhile
+        for key, watch in fresh.items():
+            if old := current.watches.get(key):
+                watch = watch.model_copy(
+                    update={"silenced": old.silenced, "own": old.own, "done": old.done}
+                )
+            current.watches[key] = watch
+        hands_on_store.save(current)
     extras = [
         *(("the summary",) if send_summary else ()),
         *(("the weekly plan",) if send_plan else ()),
@@ -2602,8 +2666,8 @@ def _fetch_class(state: CliState, number: int) -> Transcript:
     item = listing[number - 1]
     if (saved := store.load(item.id)) is not None:
         return saved
-    console.print(f"Downloading {title_of(item.name)} ({item.size >> 20} MiB)…", markup=False)
-    console.print("Only the transcript is kept; the video is deleted.", markup=False)
+    console.print(f"Reading the transcript of {title_of(item.name)}…", markup=False)
+    console.print("If that needs the whole video, it is deleted afterwards.", markup=False)
     return fetch(rclone, store, item)
 
 
@@ -2664,6 +2728,50 @@ def classes_fetch(
     console.print(f"{transcript.title}: {minutes} min, {words} words.", markup=False)
 
 
+@classes_app.command("watch")
+def classes_watch(
+    ctx: typer.Context,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the messages; send and record nothing.")
+    ] = False,
+) -> None:
+    """Announce new class recordings on Telegram. Reads only their transcript; uses no AI."""
+    state = _state(ctx)
+    rclone, classes = _class_tools(state)
+    if not rclone.config.exists():
+        console.print("Drive is not configured on this PC; nothing to do.")
+        return
+    watch_store = WatchStore(state.agent_paths().data_dir)
+    try:
+        seen = watch_store.load()
+        found = look(
+            rclone.shared(),
+            _snapshot(state).courses,
+            seen,
+            classes,
+            lambda: open_drive(rclone),
+            utcnow(),
+        )
+        pending = messages(found, auto_notes=classes.auto_notes)
+        if dry_run:
+            for text, _ in pending:
+                console.print(text, markup=False, highlight=False)
+        elif pending:
+            telegram = _telegram(state)
+            for text, markup in pending:
+                telegram.send_now(text, html=True, reply_markup=markup)
+    except PonkiError as exc:
+        raise _abort(_describe(exc)) from None
+    if not dry_run:
+        for item in found.ready:
+            classes.queue_notes(item)
+        watch_store.save(seen)
+    console.print(
+        f"{len(found.ready)} new, {len(found.silent)} without transcript, "
+        f"{len(found.failed)} unreadable."
+    )
+
+
 def _notices(state: CliState) -> list[Notice]:
     try:
         return active_notices(
@@ -2684,9 +2792,14 @@ def _saved_class(state: CliState, ref: str) -> Transcript:
 
 
 async def extract_notices(
-    transcript: Transcript, course: str, ask: Callable[[str], Coroutine[Any, Any, AgentOutput]]
+    transcript: Transcript,
+    course: str,
+    ask: Callable[[str], Coroutine[Any, Any, AgentOutput]],
+    phrases: PhraseStore,
 ) -> tuple[list[Notice], list[str]]:
     output = await ask(notices_prompt(transcript))
+    with suppress(ConfigurationError):  # the dates are already paid for
+        phrases.learn(course, parse_phrases(output.summary, transcript), class_day(transcript))
     return parse_notices(output.summary, transcript, course)
 
 
@@ -2721,7 +2834,9 @@ def classes_dates(
         return await AgentRunner(adapter, paths).run_local(prompt, timeout_seconds=600)
 
     try:
-        found, dropped = _run(lambda: extract_notices(transcript, name, ask))
+        found, dropped = _run(
+            lambda: extract_notices(transcript, name, ask, PhraseStore(paths.data_dir))
+        )
     except (ConfigurationError, HandlerFailedError) as exc:
         raise _abort(str(exc)) from None
     for reason in dropped:
@@ -2801,10 +2916,166 @@ def classes_live(
 ) -> None:
     """Follow a Meet class through its captions: alerts and summaries on Telegram (ADR-0019).
 
-    Needs the apps/meet-captions extension in your browser and CC turned on in Meet.
+    Needs the Ponki Meet extension (./install.sh --meet) in your browser and CC turned on in Meet.
     Stop with Ctrl+C: a final summary is sent and the anonymized transcript is kept.
     """
+    _follow_class(_state(ctx), title, every, idle, port, no_ai=no_ai, dry_run=dry_run)
+
+
+def _open_browser(link: str) -> bool:
+    try:
+        return webbrowser.open(link)
+    except OSError:
+        return False
+
+
+@classes_app.command("calendar")
+def classes_calendar(
+    ctx: typer.Context,
+    new: Annotated[bool, typer.Option("--set", help="Paste another secret address.")] = False,
+    account: Annotated[
+        int, typer.Option(min=0, max=9, help="Your Google account's number in the browser.")
+    ] = 0,
+    forget: Annotated[bool, typer.Option("--forget", help="Stop using the calendar.")] = False,
+) -> None:
+    """Take your classes from Google Calendar's secret iCal address (read-only)."""
     state = _state(ctx)
+    paths = state.agent_paths()
+    accesses, store = AccessStore(paths.config_dir), ScheduleStore(paths.data_dir)
+    try:
+        if forget:
+            accesses.forget()
+            schedule = store.load()
+            schedule.slots = [s for s in schedule.slots if s.on is None]
+            schedule.refreshed = None
+            store.save(schedule)
+            console.print("Calendar removed from this PC.")
+            return
+        access = None if new else accesses.load()
+        fresh = access is None
+        if access is None:
+            address = typer.prompt("Secret iCal address", hide_input=True).strip()
+            access = accesses.check(
+                Access(url=SecretStr(address), account=str(account) if account else "")
+            )
+        now = utcnow()
+        reading = read_calendar(download_calendar(access), access, _snapshot(state).courses, now)
+        if fresh:
+            accesses.save(access)
+        store_reading(store, reading, now)
+    except PonkiError as exc:
+        raise _abort(_describe(exc)) from None
+    console.print(f"{len(reading.slots)} class(es) in the next days:")
+    for slot in reading.slots:
+        console.print(f"  {describe_slot(slot)}", markup=False, highlight=False)
+    if reading.others:
+        console.print("With Meet but not one of your active courses (ignored):")
+        for title in sorted(reading.others):
+            console.print(f"  {title}", markup=False, highlight=False)
+
+
+@classes_app.command("attend")
+def classes_attend(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = DEFAULT_PORT,
+    test: Annotated[
+        str, typer.Option(help="Try it now with a Meet link of yours: no AI, no Telegram.")
+    ] = "",
+    minutes: Annotated[int, typer.Option(min=1, max=60, help="How long the test lasts.")] = 5,
+) -> None:
+    """Enter the class on your schedule now, muted, and follow it (ADR-0034). See /horario."""
+    state = _state(ctx)
+    if test:
+        _try_meeting(state, test, minutes, port)
+        return
+    store = ScheduleStore(state.agent_paths().data_dir)
+    try:
+        if access := AccessStore(state.agent_paths().config_dir).load():
+            courses = _snapshot(state).courses
+            if problem := refresh_calendar(access, store, courses, utcnow()):
+                _telegram(state).send_now(f"⚠️ No pude leer tu calendario de Google: {problem}")
+        slot = store.load().due(utcnow())
+        if slot is None:
+            console.print("No class now.")
+            return
+        day = utcnow().astimezone(LOCAL).date()
+        sender = _telegram(state).sender
+
+        async def tell(text: str, markup: dict[str, Any] | None) -> None:
+            try:
+                await sender.send(text, html=True, reply_markup=markup)
+            except PonkiError as exc:  # the class matters more than the notice
+                err_console.print(f"! {exc}", markup=False, highlight=False)
+
+        if _run(lambda: wait_for_start(slot, day, store, tell, utcnow)):
+
+            async def enter(receiver: Receiver, stop: asyncio.Event) -> None:
+                await supervise(slot, day, store, receiver, tell, stop, _open_browser, utcnow)
+
+            _follow_class(state, slot.course, None, 20, port, join=slot.code, enter=enter)
+        store.mark(slot.number, done=day)
+    except PonkiError as exc:
+        raise _abort(_describe(exc)) from None
+
+
+def _try_meeting(state: CliState, link: str, minutes: int, port: int) -> None:
+    found = LINK.fullmatch(link.strip())
+    if found is None:
+        raise _abort("that is not a Meet link, like https://meet.google.com/abc-defg-hij")
+    now = datetime.now(LOCAL)
+    slot = Slot(
+        number=1,
+        course="Prueba",
+        days=[now.weekday()],
+        start=now.time(),
+        end=(now + timedelta(minutes=minutes) - GRACE).time(),
+        code=found[1],
+        account=found[2] or "",
+    )
+    with tempfile.TemporaryDirectory() as folder:  # your schedule is not touched
+        store = ScheduleStore(Path(folder))
+        store.save(Schedule(slots=[slot]))
+
+        async def tell(text: str, _: dict[str, Any] | None) -> None:
+            console.print(re.sub(r"</?[bi]>", "", text), markup=False, highlight=False)
+
+        async def enter(receiver: Receiver, stop: asyncio.Event) -> None:
+            async def report() -> None:
+                last = None
+                while True:
+                    if receiver.presence != last:
+                        last = receiver.presence
+                        console.print(f"[Meet] {last or 'no answer yet'}", markup=False)
+                    await asyncio.sleep(1)
+
+            reporting = asyncio.create_task(report())
+            try:
+                await supervise(
+                    slot, now.date(), store, receiver, tell, stop, _open_browser, utcnow
+                )
+            finally:
+                reporting.cancel()
+
+        _follow_class(
+            state, "Prueba", None, 20, port,
+            no_ai=True, dry_run=True, keep=False, join=slot.code, enter=enter,
+        )  # fmt: skip
+
+
+def _follow_class(
+    state: CliState,
+    title: str,
+    every: int | None,
+    idle: int,
+    port: int,
+    *,
+    no_ai: bool = False,
+    dry_run: bool = False,
+    keep: bool = True,
+    join: str = "",
+    enter: Callable[[Receiver, asyncio.Event], Coroutine[Any, Any, None]] | None = None,
+) -> None:
+    """``every`` None: no periodic summaries, only the final one."""
     paths = state.agent_paths()
     try:
         token = load_token(paths.config_dir, create=True)
@@ -2826,11 +3097,22 @@ def classes_live(
         else:
             await sender.send(text, silent=is_quiet(utcnow()), html=True)
 
-    live = LiveClass()
+    phrases = PhraseStore(paths.data_dir)
+    try:
+        learned = pattern(phrases.of(title))
+    except ConfigurationError as exc:  # the common words still work
+        err_console.print(f"! {exc}", markup=False, highlight=False)
+        learned = None
+    live = LiveClass(learned=learned)
     reporter = LiveReporter(
-        live, title, send, None if no_ai else ask, every_seconds=every * 60, html=as_html
+        live,
+        title,
+        send,
+        None if no_ai else ask,
+        every_seconds=every * 60 if every else sys.maxsize,
+        html=as_html,
     )
-    receiver = Receiver(live, token, port)
+    receiver = Receiver(live, token, port, join=join)
     started = datetime.now().astimezone()
     summary = None
 
@@ -2850,14 +3132,21 @@ def classes_live(
         def error(message: str) -> None:
             err_console.print(f"! {message}", markup=False, highlight=False)
 
-        await follow(
-            reporter,
-            receiver,
-            idle_seconds=idle * 60,
-            stop=stop,
-            on_tick=tick,
-            on_error=error,
-        )
+        entering = asyncio.create_task(enter(receiver, stop)) if enter else None
+        try:
+            await follow(
+                reporter,
+                receiver,
+                idle_seconds=idle * 60,
+                stop=stop,
+                on_tick=tick,
+                on_error=error,
+            )
+        finally:
+            if entering:
+                entering.cancel()
+                with suppress(asyncio.CancelledError):
+                    await entering
         console.print("Class over: writing the final summary…", markup=False)
         try:
             summary = await reporter.final()
@@ -2867,7 +3156,7 @@ def classes_live(
             return
         try:
             found, _ = await extract_notices(
-                live.transcript(live_id(started), title, started), title, ask
+                live.transcript(live_id(started), title, started), title, ask, phrases
             )
             added = NoticeStore(paths.data_dir).add(found)
         except (PonkiError, HandlerFailedError) as exc:
@@ -2880,7 +3169,7 @@ def classes_live(
         f"Listening on 127.0.0.1:{port}. Turn on CC in Meet; the extension sends the captions.",
         markup=False,
     )
-    if not no_ai:
+    if not no_ai and every:
         console.print(
             f"Every {every} min the new text (anonymized) goes to {adapter.name}, "
             "using your subscription.",
@@ -2888,11 +3177,18 @@ def classes_live(
         )
     console.print("Ctrl+C ends the class.", markup=False)
     _run(main)
+    if not keep:
+        for cue in live.transcript("test", title, started).cues:
+            console.print(f"  {cue.speaker}: {cue.text}", markup=False, highlight=False)
+        console.print(f"Test over: {live.words} words heard; nothing was saved.")
+        return
     classes = ClassStore(paths.data_dir)
     transcript = save_live(classes, live, title, started)
     if transcript:
         if summary:
             classes.save_summary(transcript, summary)
+        if not no_ai and not dry_run and live.words >= MIN_NEW_WORDS:
+            classes.queue_notes(transcript)
         console.print(f"Kept {live.words} words, anonymized: {transcript.drive_id}.", markup=False)
     else:
         console.print("No captions arrived: is the extension set up and CC on?", markup=False)
@@ -2930,7 +3226,23 @@ def _bot(state: CliState) -> Bot:
         practice=QuizPracticeTelegramController(
             QuizPracticeService(paths.data_dir, notes_store=_notes_store(state))
         ),
+        dashboard=_dashboard_access(state, load_admin_token(paths.config_dir)),
     )
+
+
+def _dashboard_access(state: CliState, admin: SecretStr | None) -> DashboardAccess | None:
+    if admin is None:
+        return None
+
+    async def create_code() -> LoginCodeResponse:
+        async with state.client(admin) as client:
+            return await client.create_login_code()
+
+    async def revoke_all() -> int:
+        async with state.client(admin) as client:
+            return (await client.revoke_sessions()).revoked
+
+    return DashboardAccess(create_code, revoke_all, dashboard_url())
 
 
 def _quiz_telegram(state: CliState) -> QuizTelegramController | None:
@@ -3074,6 +3386,36 @@ def dashboard_token(ctx: typer.Context) -> None:
     console.print(token, markup=False, highlight=False)
 
 
+@dashboard_app.command("open")
+def dashboard_open(
+    ctx: typer.Context,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Print a one-use code instead of opening it.")
+    ] = False,
+) -> None:
+    """Open the dashboard already signed in and connected to this PC (ADR-0029)."""
+    state = _state(ctx)
+    config_dir = state.agent_paths().config_dir
+    try:
+        access = _dashboard_access(state, load_admin_token(config_dir) or _admin_token())
+        if access is None:
+            raise ConfigurationError("admin token required")
+        created = _run(access.create_code)
+        if not no_browser:
+            pair = PairingStore(config_dir).create()
+            if webbrowser.open(login_link(access.url, created.code, pair=pair)):
+                console.print("Dashboard abierto en tu navegador.", markup=False)
+                return
+    except (ConfigurationError, OSError) as exc:
+        raise _abort(str(exc)) from None
+    console.print(
+        f"Abre {access.url} y escribe {format_login_code(created.code)} "
+        f"(una vez, {LOGIN_CODE_TTL_MINUTES} minutos).",
+        markup=False,
+        highlight=False,
+    )
+
+
 @dashboard_app.command("serve")
 def dashboard_serve(
     ctx: typer.Context,
@@ -3096,7 +3438,13 @@ def dashboard_serve(
         raise _abort(str(exc)) from None
 
     data = LocalAcademicData(paths.config_dir, paths.data_dir)
-    server = DashboardBridgeServer(data=data, token=token, port=port, allowed_origins=origins)
+    server = DashboardBridgeServer(
+        data=data,
+        token=token,
+        port=port,
+        allowed_origins=origins,
+        pair=PairingStore(paths.config_dir).consume,
+    )
 
     async def main() -> None:
         stop = asyncio.Event()
@@ -3115,7 +3463,7 @@ def dashboard_serve(
             highlight=False,
         )
         console.print(
-            "Token: run 'ponki dashboard token' and paste it in Dashboard -> Ajustes.",
+            "Run 'ponki dashboard open' to sign in and connect this browser.",
             markup=False,
         )
         console.print("Ctrl+C stops the bridge.", markup=False)

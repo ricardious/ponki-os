@@ -1,7 +1,7 @@
 import asyncio
 import json
 import socket
-from datetime import datetime
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -297,3 +297,58 @@ def test_saved_transcript_is_anonymized(tmp_path):
     assert saved.drive_id == "live-20261204-0710"
     assert store.load(saved.drive_id) == saved
     assert "ANA" not in (store.directory / "transcripts" / "live-20261204-0710.json").read_text()
+
+
+def chat(*messages):
+    return Batch.model_validate(
+        {
+            "session": "s" * 16,
+            "blocks": [],
+            "chat": [{"id": f"m{n}", "text": text, "links": links} for n, text, links in messages],
+        }
+    )
+
+
+def test_chat_links_reach_telegram_once_and_without_names():
+    clock = Clock()
+    rep, sent = reporter(clock, None)
+    rep.live.update(batch((0, "ANA PÉREZ", "hola a todos")))
+    form = "https://forms.gle/abc"
+    messages = [
+        (1, "Dice ana pérez en el chat: llenen esto", [form]),
+        (6, "repo", ["https://github.com/ana-pérez/ana pérez"[:28], "https://a.example/ANA"]),
+        (2, "presente", []),
+        (3, "El parcial será el viernes", []),
+        (4, f"repito {form}", [form]),
+        (5, "mal", ["javascript:alert(1)", "https://x.example/a b"]),
+    ]
+    rep.live.update(chat(*messages))
+    rep.live.update(chat(*messages))
+    asyncio.run(rep.chat())
+    asyncio.run(rep.chat())
+    assert len(sent) == 1
+    assert sent[0].count(form) == 1
+    assert "El parcial" in sent[0]
+    assert "Dice Catedrático en el chat: llenen esto" in sent[0]
+    assert "https://a.example/ANA" in sent[0]
+    for hidden in ("ana pérez", "presente", "javascript", "x.example"):
+        assert hidden not in sent[0]
+    saved = rep.live.transcript("live-20261204-0710", "SO2", datetime(2026, 12, 4, tzinfo=UTC))
+    assert [c.speaker for c in saved.cues] == [TEACHER, "Chat", "Chat", "Chat"]
+
+
+def test_chat_is_kept_until_telegram_takes_it():
+    rep, sent = reporter(Clock(), None)
+    rep.live.update(chat((1, "guía", ["https://a.example/<b>"[:18]])))
+    working = rep.send
+
+    async def down(_):
+        raise ConfigurationError("offline")
+
+    rep.send = down
+    with pytest.raises(ConfigurationError):
+        asyncio.run(rep.chat())
+    rep.send = working
+    asyncio.run(rep.chat())
+    assert len(sent) == 1
+    assert rep.live.last_update is None  # the chat alone does not keep a class alive

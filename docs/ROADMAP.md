@@ -1,8 +1,8 @@
 # PonkiOS — Development Roadmap
 
-- Versión publicada: `v1.8.5` · En preparación: **`v2.0.0`**
+- Versión publicada: **`v2.0.0`** (2026-12-24)
 - Fases activas: **Fase 7** (cierre del propietario) y **Versión 2** (abajo)
-- Estado: Fases 1–6 implementadas y desplegadas (API en Vercel con auto-deploy, Neon PostgreSQL 18 en rev. `0005`, Dashboard en Cloudflare Pages con auto-deploy); Fase 7 implementada en herramientas y CI/CD, pendiente de validaciones en uso real y rotaciones de seguridad del propietario antes de etiquetar `v1.0.0`. Detalle en [PROGRESS.md](PROGRESS.md).
+- Estado: Fases 1–6 implementadas y desplegadas (API en Vercel con auto-deploy, Neon PostgreSQL 18 en rev. `0007`, Dashboard en Cloudflare Pages con auto-deploy); Fase 7 implementada en herramientas y CI/CD, pendiente de validaciones en uso real y rotaciones de seguridad del propietario antes de etiquetar `v1.0.0`. Detalle en [PROGRESS.md](PROGRESS.md).
 
 ## Fase 1 — Foundation (`v0.1.0`)
 - [x] Monorepo `uv`, contratos Pydantic compartidos, Ruff, Pytest y límites de dependencias ([CONTRACTS.md](CONTRACTS.md)).
@@ -46,7 +46,7 @@
 
 ## Versión 2 (`v2.0.0`)
 
-Las casillas marcadas están implementadas y pasan pruebas automatizadas en la rama de la v2. No indican uso real.
+Las casillas marcadas están implementadas y pasan pruebas automatizadas. No indican uso real.
 
 - [x] Acceso al dashboard con códigos de un uso y sesiones revocables ([ADR-0029](decisions/0029-dashboard-login-codes.md)).
 - [x] Protección contra texto oculto o dirigido a la IA, también en cuestionarios ([ADR-0030](decisions/0030-untrusted-text-and-prompt-injection.md)).
@@ -57,7 +57,8 @@ Las casillas marcadas están implementadas y pasan pruebas automatizadas en la r
 - [x] Clases nuevas de Drive sin descargar el video y apuntes automáticos ([ADR-0033](decisions/0033-automatic-class-recordings.md), [ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).
 - [x] Horario desde Google Calendar, entrada a Meet y enlaces del chat ([ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).
 - [x] Frases aprendidas de cada catedrático ([ADR-0035](decisions/0035-learned-teacher-phrases.md)).
-- [ ] CI en verde en GitHub, con el job de aislamiento.
+- [x] CI en verde en GitHub, con el job de aislamiento.
 - [ ] Prueba en una reunión real de Meet y con el calendario del propietario.
-- [ ] Migrar Neon a `0007`, registrar `PONKI_SCHEMA_REVISION`, fusionar y desplegar.
-- [ ] Actualizar la PC y etiquetar `v2.0.0`.
+- [x] Migrar Neon a `0007`, registrar `PONKI_SCHEMA_REVISION`, fusionar y desplegar.
+- [x] Publicar el release `v2.0.0`.
+- [ ] Actualizar la PC del propietario.

@@ -2,7 +2,21 @@
 
 **¿Qué vence esta semana y qué necesito repasar?** PonkiOS reúne las tareas de UEDi (Moodle), los recordatorios de Telegram y tus apuntes de Obsidian en un sistema personal de estudio.
 
-[Instalar en mi PC](docs/SETUP.md) · [Abrir el panel](https://ponki-dashboard.pages.dev) · [Resolver problemas](docs/OPERATIONS.md#3-recuperación-ante-fallos) · [Desarrollar en local](docs/DEVELOPMENT.md)
+[Ver cómo funciona](docs/HOW_IT_WORKS.md) · [Instalar en mi PC](docs/SETUP.md) · [Abrir el panel](https://ponki-dashboard.pages.dev) · [Resolver problemas](docs/OPERATIONS.md#3-recuperación-ante-fallos) · [Desarrollar en local](docs/DEVELOPMENT.md)
+
+![Resumen del dashboard de PonkiOS con datos de ejemplo](docs/images/dashboard-overview.png)
+
+*Dashboard con datos inventados. Más capturas y diagramas en [Cómo funciona](docs/HOW_IT_WORKS.md).*
+
+## Repositorios
+
+| Repositorio | Para qué sirve |
+|---|---|
+| **ponki-os** (este) | API, dashboard, worker y bot de Telegram |
+| [ponki-atlas](https://github.com/ricardious/ponki-atlas) | Bóveda de Obsidian donde llegan tus apuntes |
+| [ponki-meet](https://github.com/ricardious/ponki-meet) | Extensión para entrar a tus clases de Google Meet y seguirlas |
+
+## Funciones opcionales
 
 Elige [Ponki Atlas](docs/SETUP.md#obsidian-y-ponki-atlas) durante la instalación o ejecuta `./install.sh --atlas` para preparar la bóveda de Obsidian con el tema, las plantillas y los tres paneles.
 
@@ -71,7 +85,7 @@ Guarda los tokens y las sesiones en tu equipo. No compartas el contenido de `~/.
 |---|---|
 | Configurar el panel o usar la terminal | [Dashboard](apps/dashboard/README.md) · [Worker y CLI](workers/local/README.md) |
 | Proteger mis datos | [Copias y recuperación](docs/OPERATIONS.md) · [Seguridad](SECURITY.md) |
-| Entender la arquitectura | [Especificación](docs/PROJECT_SPEC.md) · [Decisiones técnicas](docs/decisions/README.md) |
+| Entender la arquitectura | [Cómo funciona](docs/HOW_IT_WORKS.md) · [Especificación](docs/PROJECT_SPEC.md) · [Decisiones técnicas](docs/decisions/README.md) |
 | Trabajar con la API | [Contratos](docs/CONTRACTS.md) · [PostgreSQL](docs/DATABASE.md) · [Infraestructura](infrastructure/README.md) |
 | Seguir el proyecto | [Hoja de ruta](docs/ROADMAP.md) · [Progreso](docs/PROGRESS.md) · [Instrucciones para agentes](AGENTS.md) |
 

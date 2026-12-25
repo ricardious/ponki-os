@@ -2,6 +2,10 @@
 
 El [panel web](https://ponki-dashboard.pages.dev) consulta dos fuentes. Puedes comprobar cuál falla según la sección que quieras abrir.
 
+![Resumen del dashboard con datos inventados](../../docs/images/dashboard-overview.png)
+
+Las demás secciones y el flujo de acceso están en [Cómo funciona](../../docs/HOW_IT_WORKS.md#el-dashboard).
+
 | Sección | Conexión | Acceso |
 |---|---|---|
 | Trabajos, aprobaciones y workers | API de PonkiOS | Código de `/entrar` o token de administrador |

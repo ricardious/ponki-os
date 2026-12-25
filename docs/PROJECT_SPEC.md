@@ -89,6 +89,7 @@ Repositorios aparte: [ponki-atlas](https://github.com/ricardious/ponki-atlas) (b
 
 ## 7. Referencias
 
+- [HOW_IT_WORKS.md](HOW_IT_WORKS.md) — flujos con diagramas y capturas.
 - [CONTRACTS.md](CONTRACTS.md) — rutas HTTP, roles y modelos versionados.
 - [DATABASE.md](DATABASE.md) — esquema PostgreSQL, índices, privilegios y transacciones.
 - [ROADMAP.md](ROADMAP.md) y [PROGRESS.md](PROGRESS.md) — estado verificado por fase.

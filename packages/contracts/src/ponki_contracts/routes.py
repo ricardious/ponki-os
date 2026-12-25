@@ -9,13 +9,14 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
-from ponki_contracts import jobs, quizzes, workers
+from ponki_contracts import jobs, quizzes, sessions, workers
 from ponki_contracts.common import API_PREFIX
 
 
 class Access(StrEnum):
     PUBLIC = "public"
-    ADMIN = "admin"
+    ADMIN = "admin"  # administrator token or dashboard session
+    ADMIN_ROOT = "admin_root"  # administrator token only: may mint or revoke credentials
     WORKER_SELF = "worker_self"  # worker token whose worker_id == {worker_id} path param
     WORKER = "worker"  # any valid, enabled worker token
     LEASE_HOLDER = "lease_holder"  # worker token + matching, unexpired lease_token in body
@@ -35,11 +36,46 @@ class Route:
 HEALTH = Route("health", "GET", "/health", Access.PUBLIC, None, workers.HealthResponse)
 STATUS = Route("status", "GET", f"{API_PREFIX}/status", Access.ADMIN, None, workers.StatusResponse)
 
+LOGIN_CODE_CREATE = Route(
+    "login_code_create",
+    "POST",
+    f"{API_PREFIX}/auth/login-codes",
+    Access.ADMIN_ROOT,
+    None,
+    sessions.LoginCodeResponse,
+    201,
+)
+SESSION_CREATE = Route(
+    "session_create",
+    "POST",
+    f"{API_PREFIX}/auth/sessions",
+    Access.PUBLIC,  # the one-use code in the body is the credential
+    sessions.SessionCreateRequest,
+    sessions.SessionCreateResponse,
+    201,
+)
+SESSION_LOGOUT = Route(
+    "session_logout",
+    "POST",
+    f"{API_PREFIX}/auth/logout",
+    Access.ADMIN,
+    None,
+    sessions.SessionRevokeResponse,
+)
+SESSION_REVOKE_ALL = Route(
+    "session_revoke_all",
+    "POST",
+    f"{API_PREFIX}/auth/sessions/revoke-all",
+    Access.ADMIN_ROOT,
+    None,
+    sessions.SessionRevokeResponse,
+)
+
 WORKER_REGISTER = Route(
     "worker_register",
     "POST",
     f"{API_PREFIX}/workers/register",
-    Access.ADMIN,
+    Access.ADMIN_ROOT,
     workers.WorkerRegisterRequest,
     workers.WorkerRegisterResponse,
     201,
@@ -294,6 +330,10 @@ QUIZ_WORKER_SYNC = Route(
 ROUTES: tuple[Route, ...] = (
     HEALTH,
     STATUS,
+    LOGIN_CODE_CREATE,
+    SESSION_CREATE,
+    SESSION_LOGOUT,
+    SESSION_REVOKE_ALL,
     WORKER_REGISTER,
     WORKER_LIST,
     WORKER_HEARTBEAT,

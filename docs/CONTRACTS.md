@@ -11,7 +11,7 @@ Los trabajos `agent_antigravity` usan `AgentRunPayload` y `AgentRunResult` y req
 - Prefijo `/api/v1`; JSON UTF-8; timestamps RFC 3339 **con zona** (naive → 422).
 - Peticiones: `extra="forbid"` (campos desconocidos → 422). Respuestas: `extra="ignore"` (cambios aditivos compatibles).
 - Identificadores UUID. `X-Request-ID` opcional en la petición; el API lo devuelve siempre y lo incluye en errores.
-- Autenticación `Authorization: Bearer <pka_…|pkw_…>` ([ADR-0005](decisions/0005-authentication-and-authorization.md)).
+- Autenticación `Authorization: Bearer <pka_…|pks_…|pkw_…>` ([ADR-0005](decisions/0005-authentication-and-authorization.md), [ADR-0029](decisions/0029-dashboard-login-codes.md)). `admin` acepta `pka_` y `pks_`; `admin_root`, solo `pka_`.
 
 ## 2. Rutas (`ponki_contracts.routes.ROUTES`)
 
@@ -19,7 +19,11 @@ Los trabajos `agent_antigravity` usan `AgentRunPayload` y `AgentRunResult` y req
 |---|---|---|---|---|
 | GET | `/health` | public | — | `HealthResponse` 200 |
 | GET | `/api/v1/status` | admin | — | `StatusResponse` 200 |
-| POST | `/api/v1/workers/register` | admin | `WorkerRegisterRequest` | `WorkerRegisterResponse` 201 |
+| POST | `/api/v1/auth/login-codes` | admin_root | — | `LoginCodeResponse` 201 |
+| POST | `/api/v1/auth/sessions` | public (código de un uso) | `SessionCreateRequest` | `SessionCreateResponse` 201 |
+| POST | `/api/v1/auth/logout` | admin | — | `SessionRevokeResponse` 200 |
+| POST | `/api/v1/auth/sessions/revoke-all` | admin_root | — | `SessionRevokeResponse` 200 |
+| POST | `/api/v1/workers/register` | admin_root | `WorkerRegisterRequest` | `WorkerRegisterResponse` 201 |
 | GET | `/api/v1/workers` | admin | — | `WorkerListResponse` 200 |
 | POST | `/api/v1/workers/{worker_id}/heartbeat` | worker_self | `WorkerHeartbeatRequest` | `WorkerHeartbeatResponse` 200 |
 | POST | `/api/v1/jobs` | admin | `JobCreateRequest` | `JobView` 201 (200 si réplica idempotente) |

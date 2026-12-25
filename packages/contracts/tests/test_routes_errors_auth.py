@@ -11,7 +11,11 @@ def test_route_table_matches_spec():
     expected = {
         ("GET", "/health"): Access.PUBLIC,
         ("GET", "/api/v1/status"): Access.ADMIN,
-        ("POST", "/api/v1/workers/register"): Access.ADMIN,
+        ("POST", "/api/v1/auth/login-codes"): Access.ADMIN_ROOT,
+        ("POST", "/api/v1/auth/sessions"): Access.PUBLIC,
+        ("POST", "/api/v1/auth/logout"): Access.ADMIN,
+        ("POST", "/api/v1/auth/sessions/revoke-all"): Access.ADMIN_ROOT,
+        ("POST", "/api/v1/workers/register"): Access.ADMIN_ROOT,
         ("GET", "/api/v1/workers"): Access.ADMIN,
         ("POST", "/api/v1/workers/{worker_id}/heartbeat"): Access.WORKER_SELF,
         ("POST", "/api/v1/jobs"): Access.ADMIN,
@@ -49,8 +53,8 @@ def test_route_table_matches_spec():
     assert len({r.name for r in ROUTES}) == len(ROUTES)
 
 
-def test_only_health_is_public():
-    assert [r.name for r in ROUTES if r.access is Access.PUBLIC] == ["health"]
+def test_only_health_and_code_exchange_are_public():
+    assert [r.name for r in ROUTES if r.access is Access.PUBLIC] == ["health", "session_create"]
 
 
 def test_every_error_code_has_status():
@@ -72,6 +76,7 @@ def test_every_error_code_has_status():
     [
         ("pka_" + "A" * 43, Role.ADMIN),
         ("pkw_" + "b-_" * 14 + "c", Role.WORKER),
+        ("pks_" + "A" * 43, Role.SESSION),
         ("pkw_" + "A" * 42, None),
         ("pkx_" + "A" * 43, None),
         ("Bearer pka_" + "A" * 43, None),

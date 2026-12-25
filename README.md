@@ -1,12 +1,10 @@
 # PonkiOS
 
+![PonkiOS: tus tareas, clases y exámenes en un solo lugar. Calendario y tareas del dashboard con datos inventados.](docs/images/cover.png)
+
 **¿Qué vence esta semana y qué necesito repasar?** PonkiOS reúne las tareas de UEDi (Moodle), los recordatorios de Telegram y tus apuntes de Obsidian en un sistema personal de estudio.
 
 [Ver cómo funciona](docs/HOW_IT_WORKS.md) · [Instalar en mi PC](docs/SETUP.md) · [Abrir el panel](https://ponki-dashboard.pages.dev) · [Resolver problemas](docs/OPERATIONS.md#3-recuperación-ante-fallos) · [Desarrollar en local](docs/DEVELOPMENT.md)
-
-![Resumen del dashboard de PonkiOS con datos de ejemplo](docs/images/dashboard-overview.png)
-
-*Dashboard con datos inventados. Más capturas y diagramas en [Cómo funciona](docs/HOW_IT_WORKS.md).*
 
 ## Repositorios
 

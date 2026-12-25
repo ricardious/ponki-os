@@ -15,6 +15,7 @@ from ponki_worker.classes.calendar import (
     store_reading,
 )
 from ponki_worker.classes.schedule import ScheduleStore, command
+from ponki_worker.classes.transcript import repair
 from ponki_worker.errors import ConfigurationError
 
 GT = ZoneInfo("America/Guatemala")
@@ -102,6 +103,35 @@ def test_other_formats():
     alarm = "BEGIN:VALARM\r\nSUMMARY:x\r\nEND:VALARM"
     assert days(event(alarm, "RRULE:FREQ=WEEKLY")) == [(14, 7), (21, 7)]
     assert days("BEGIN:VEVENT\r\nbasura\r\nDTSTART:x\r\nEND:VEVENT") == []
+
+
+@pytest.mark.parametrize(
+    ("broken", "right"),
+    [
+        ("SecciÃ³n N", "Sección N"),
+        ("DISEÃ\u2018O", "DISEÑO"),
+        ("DISEÃ\x91O", "DISEÑO"),
+        ("DISE\\O", "DISEÑO"),
+        ("Año, Ñandú y Sección", "Año, Ñandú y Sección"),
+        ("Clase \u2013 «repaso» 😀", "Clase \u2013 «repaso» 😀"),
+        ("a \\ b", "a \\ b"),
+    ],
+)
+def test_broken_accents_are_repaired(broken, right):
+    assert repair(broken) == right
+
+
+@pytest.mark.parametrize("course", ["DISEÑO DE COSAS 1 Sección N", "DISE\\O DE COSAS 1 Sección N"])
+def test_a_class_with_a_broken_title_is_recognised(course):
+    once = {"start": "20261214T071000", "end": "20261214T085000"}
+    courses = [Course(id=9, name=course)]
+    for kind in ("CLASE MAGISTRAL", "LABORATORIO"):
+        for enye in ("\\", "\\\\"):  # as it is, and escaped the way iCal asks
+            title = f"{kind} DISE{enye}O DE COSAS 1 - SecciÃ³n "
+            mine = read(calendar(event(**once, title=title + "N")), ACCESS, courses, NOW)
+            assert [s.course for s in mine.slots] == [course]
+            other = read(calendar(event(**once, title=title + "B")), ACCESS, courses, NOW)
+            assert other.slots == []
 
 
 def test_address_is_private_and_checked(tmp_path):

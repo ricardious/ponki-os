@@ -67,8 +67,32 @@ def is_recording(item: DriveFile) -> bool:
     return item.mime.startswith("video/") and "recording" in item.name.casefold()
 
 
+def _reread(match: re.Match[str]) -> str:
+    raw = bytearray()
+    for char in match[0]:
+        try:
+            raw += char.encode("cp1252")
+        except UnicodeEncodeError:
+            if ord(char) > 0xFF:
+                return match[0]
+            raw.append(ord(char))
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return match[0]  # it was right already
+
+
+def repair(text: str) -> str:
+    """Undo the damage of old systems: «SecciÃ³n» is «Sección» and «DISE\\O» is «DISEÑO».
+
+    The second comes from the Spanish 7-bit alphabet, where Ñ takes the place of the backslash.
+    """
+    text = re.sub(r"[^\x00-\x7f]+", _reread, text)
+    return re.sub(r"(?<=[^\W\d_])\\(?=[^\W\d_])", "Ñ", text)
+
+
 def title_of(name: str) -> str:
-    return _SUFFIX.sub("", _PREFIX.sub("", name)).strip()
+    return _SUFFIX.sub("", _PREFIX.sub("", repair(name))).strip()
 
 
 def recorded_at(item: DriveFile) -> datetime:

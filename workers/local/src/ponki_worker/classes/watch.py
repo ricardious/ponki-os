@@ -22,6 +22,7 @@ from ponki_worker.classes.transcript import (
     fetch_text,
     is_recording,
     recorded_at,
+    repair,
     title_of,
 )
 from ponki_worker.errors import ConfigurationError
@@ -72,9 +73,10 @@ def my_course(title: str, courses: Sequence[Course]) -> Course | None:
     label = _LAB.sub("", title)
     section = _SECTION.search(title)
     for course in courses:
-        if not matches_course(label, NoteCourse(course.id, course.name)):
+        name = repair(course.name)
+        if not matches_course(label, NoteCourse(course.id, name)):
             continue
-        own = _SECTION.search(course.name)
+        own = _SECTION.search(name)
         if not section or not own or section[1].casefold() == own[1].casefold():
             return course
     return None

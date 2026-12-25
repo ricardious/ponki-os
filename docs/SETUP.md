@@ -210,11 +210,11 @@ Para dejar una **PC de escritorio con Fedora** encendida mientras trabajas:
 
 ## 7. Clases en vivo (opcional)
 
-1. Ejecuta `./install.sh --meet`. Clona la extensión [Ponki Meet](https://github.com/ricardious/ponki-meet) en `~/ponki-meet`. En Brave o Chrome abre `brave://extensions` (o `chrome://extensions`), activa el modo de desarrollador, pulsa **Cargar descomprimida** y elige `~/ponki-meet/extension`.
-2. Ejecuta `uv run ponki classes token` y pega el token en las opciones de la extensión.
+1. Pon Brave o Chrome como navegador predeterminado, con tu cuenta de la universidad abierta. Playwright, que se usa en los cuestionarios, abre otro navegador aparte y no necesita la extensión.
+2. Ejecuta `./install.sh --meet`. Clona [Ponki Meet](https://github.com/ricardious/ponki-meet) en `~/ponki-meet` y abre una página que te guía para cargarla, conectarla sin copiar el token y probarla con una reunión tuya. Para abrirla otra vez: `uv run ponki classes setup`.
 3. En cada clase ejecuta `uv run ponki classes live --title "CURSO"` y activa CC en Meet (ADR-0019).
 
-**Que la PC entre sola ([ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).** Si tenías la extensión anterior, de `apps/meet-captions`, quítala y carga la nueva con su token. Pide un permiso para bloquear el micrófono y la cámara. Después conecta tu calendario y activa el temporizador. En Google Calendar abre **Configuración**, elige el calendario de tus clases y copia **Dirección secreta en formato iCal**. Es una contraseña: pégala solo en la terminal de la PC, que no la muestra.
+**Que la PC entre sola ([ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).** Si tenías la extensión anterior, de `apps/meet-captions`, quítala y conecta la nueva. Pide un permiso para bloquear el micrófono y la cámara. Después conecta tu calendario y activa el temporizador. En Google Calendar abre **Configuración**, elige el calendario de tus clases y copia **Dirección secreta en formato iCal**. Es una contraseña: pégala solo en la terminal de la PC, que no la muestra.
 
 ```bash
 uv run ponki classes calendar            # añade --account 1 si usas varias cuentas en el navegador

@@ -105,6 +105,7 @@ Requiere una API con contratos 0.2.0 y la migración 0002. Sesiones en `~/.confi
 |---|---|---|
 | `classes/watch.py`, `classes/partial.py` | Detectan clases nuevas en Drive y leen solo la transcripción | [ADR-0033](../../docs/decisions/0033-automatic-class-recordings.md) |
 | `classes/calendar.py`, `classes/schedule.py`, `classes/attend.py` | Horario y entrada a Meet | [ADR-0034](../../docs/decisions/0034-automatic-notes-and-class-attendance.md) |
+| `classes/setup.py`, `classes/setup.html` | Página que instala y conecta la extensión | [ADR-0034](../../docs/decisions/0034-automatic-notes-and-class-attendance.md#conexión-guiada) |
 | `classes/live.py`, `classes/phrases.py` | Clase en vivo y frases de cada catedrático | [ADR-0035](../../docs/decisions/0035-learned-teacher-phrases.md) |
 | `study.py` | Repaso espaciado y simulacros, sin IA | [ADR-0031](../../docs/decisions/0031-exam-study.md) |
 | `untrusted.py`, `hidden_text.py` | Texto oculto o dirigido a la IA | [ADR-0030](../../docs/decisions/0030-untrusted-text-and-prompt-injection.md) |

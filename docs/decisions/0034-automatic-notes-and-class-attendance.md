@@ -38,6 +38,15 @@ Muchas grabaciones llegan sin transcripción (evidencia 0011). Los subtítulos e
 
 La extensión vive en [ponki-meet](https://github.com/ricardious/ponki-meet), como Ponki Atlas, porque Meet cambia a otro ritmo que PonkiOS. `./install.sh --meet` la clona en `~/ponki-meet` y `--update` la mantiene al día.
 
+### Conexión guiada
+
+`ponki classes setup` abre en el navegador una página de `127.0.0.1` que existe solo mientras corre el comando. Indica cómo cargar la extensión, la detecta y la conecta con un clic, y permite probarla con una reunión propia.
+
+- La dirección lleva en el fragmento un secreto que cambia en cada ejecución. La extensión lo presenta y recibe el token del receptor; la página no puede leerlo, porque el servidor solo se lo da a un origen `chrome-extension://`.
+- La extensión solo se conecta con un clic real del propietario en `http://127.0.0.1/ponki-meet`.
+- El navegador no permite instalar la extensión por programa: ese paso sigue siendo manual.
+- La dirección secreta del calendario se sigue pegando solo en la terminal.
+
 ## Alternativas
 
 - **Un bot con Playwright y la cuenta de la universidad:** habría que guardar otra sesión, y Google suele bloquear los navegadores automatizados.
@@ -56,4 +65,5 @@ La extensión vive en [ponki-meet](https://github.com/ricardious/ponki-meet), co
 - `test_class_calendar.py`, `test_class_attend.py`, `test_live.py`, `test_bot.py` y las pruebas de [ponki-meet](https://github.com/ricardious/ponki-meet) (reglas de la extensión y del bloqueo).
 - Brave real con perfil temporal y una página que imita a Meet (2026-12-24): con el permiso ya concedido, la entrada corta el micrófono y la cámara abiertos, y pedirlos de nuevo da `NotAllowedError`. Un botón encendido vuelve a apagarse en menos de 4 s. Al salir, el permiso vuelve. Los subtítulos llegaron al receptor.
 - Las pruebas de la extensión cubren la lectura del chat, con una estructura supuesta: falta comprobarla en Meet.
+- `test_class_setup.py` y Brave real con perfil temporal: detección, conexión, rechazo de un clic simulado por la página y de enlaces que no son de Meet.
 - **Pendiente:** el calendario real del propietario, una reunión de prueba propia y después una clase real.

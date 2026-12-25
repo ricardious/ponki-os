@@ -34,7 +34,7 @@ Este directorio registra decisiones arquitectónicas, alternativas, riesgos y va
 | [0026](0026-telegram-html-formatting.md) | Formato HTML seguro y mensajes legibles para Telegram | Aceptada |
 | [0027](0027-local-multimodal-ai-quiz-engine-with-mcp.md) | Motor local multimodal de cuestionarios IA en Moodle con MCP y evaluación diferida | Aceptada; desplegada (API/Neon 0005/Web), prueba real en Moodle pendiente |
 | [0028](0028-auto-draft-and-deadline-fallback-submission.md) | Borrador automático de tareas, respaldo de cuestionarios a T-10 min y práctica nocturna | Aceptada; implementada, prueba real en UEDi pendiente |
-| [0029](0029-dashboard-login-codes.md) | Acceso al dashboard con códigos de un uso y sesiones revocables | Aceptada; falta migrar Neon a `0007` y desplegar |
+| [0029](0029-dashboard-login-codes.md) | Acceso al dashboard con códigos de un uso y sesiones revocables | Aceptada y desplegada; falta uso real con Telegram |
 | [0030](0030-untrusted-text-and-prompt-injection.md) | Texto no confiable e inyección de prompts | Aceptada; falta uso real |
 | [0031](0031-exam-study.md) | Estudio para exámenes con repetición espaciada | Aceptada; falta uso real |
 | [0032](0032-safe-updates-and-failure-notices.md) | Actualización segura y avisos de fallos | Aceptada; falta uso real en la PC |

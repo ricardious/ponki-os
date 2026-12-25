@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Accepted** por el propietario (2026-12-24). El propietario pidió entrar al dashboard sin copiar el token en cada equipo. Implementado y probado en local; pendiente aplicar la migración `0007` en Neon, desplegar y usarlo desde Telegram. Amplía [ADR-0005](0005-authentication-and-authorization.md) y [ADR-0025](0025-hybrid-dashboard.md).
+**Accepted** por el propietario (2026-12-24). El propietario pidió entrar al dashboard sin copiar el token en cada equipo. Implementado y probado en local; la migración `0007` y la API están en producción; falta usarlo desde Telegram. Amplía [ADR-0005](0005-authentication-and-authorization.md) y [ADR-0025](0025-hybrid-dashboard.md).
 
 ## Contexto
 

@@ -2,13 +2,13 @@
 
 Registro conciso de lo verificado y de lo que sigue pendiente en uso real.
 
-**Última revisión:** 2026-12-24. La tabla y el resumen por fase describen `main` según la revisión del 2026-12-12 (`6977dcd`, PR #1–#40). La versión 2 está en una rama, sin fusionar ni desplegar.
+**Última revisión:** 2026-12-24. La tabla y el resumen por fase describen `main` según la revisión del 2026-12-12 (`6977dcd`, PR #1–#40). La versión 2 se fusionó (PR #81) y se publicó como `v2.0.0` el 2026-12-24.
 
 ## Producción y CI/CD
 
 | Componente | Estado | Verificación |
 |---|---|---|
-| **Neon (PostgreSQL 18)** | En producción (`ponki-os`, rev. `0005`) | Migraciones `0001`–`0005` aplicadas con `ponki_migrator`; `ponki_app` verificado con mínimo privilegio (acceso a tablas `quiz_*`, sin DDL ni `alembic_version`). Rama temporal `pre-0005` eliminada tras validar. |
+| **Neon (PostgreSQL 18)** | En producción (`ponki-os`, rev. `0007`) | Migraciones `0001`–`0007` aplicadas con `ponki_migrator`; `ponki_app` verificado con mínimo privilegio (acceso a tablas `quiz_*`, sin DDL ni `alembic_version`). Rama temporal `pre-0005` eliminada tras validar; `pre-0007` se conserva hasta validar la v2. |
 | **API en Vercel** | En producción (`https://ponki-api.vercel.app`) | `/health`, `/api/v1/status` (`database: ok`), `/api/v1/quizzes/targets` y `/api/v1/quizzes` verificados contra Neon `0005`. Despliegue automático en push a `main` mediante [api-deploy.yml](../.github/workflows/api-deploy.yml) (run `#49048291883` verde). |
 | **Dashboard en Cloudflare Pages** | En producción (`https://ponki-dashboard.pages.dev`) | Despliegue automático en push a `main` mediante [dashboard-deploy.yml](../.github/workflows/dashboard-deploy.yml). Incluye `q:quizzes` y `p:practica`. |
 | **CI (GitHub Actions)** | Verde en `main` | 4 jobs: Ruff + límites de dependencias + scripts infra, PostgreSQL 18 + Alembic + Pytest, Cloudflare Worker bundle, Dashboard TypeScript + Vitest + Vite build. |
@@ -51,7 +51,9 @@ Registro conciso de lo verificado y de lo que sigue pendiente en uso real.
 ### Fase 7 — Production (`v1.0.0`)
 - Auditoría de seguridad y 0 vulnerabilidades en `npm audit` ([evidencia 0013](evidence/0013-security-and-readiness.md)), `SECURITY.md`, `ponki doctor`, `ponki backup create/verify/restore`, [OPERATIONS.md](OPERATIONS.md) y despliegue automático de API y Dashboard en `main`.
 
-## Versión 2 (en rama, sin desplegar)
+## Versión 2 (`v2.0.0`)
+
+La API y el dashboard están desplegados. Falta confirmar la actualización de la PC del propietario.
 
 | Área | Qué hay | Cómo se comprobó |
 |---|---|---|
@@ -69,7 +71,7 @@ La extensión de Meet está en [ponki-meet](https://github.com/ricardious/ponki-
 ## Pendientes reales
 
 ### Despliegue de la v2 (ADR-0029 a ADR-0035)
-- Aplicar en Neon las migraciones pendientes hasta `0007` con `-x app_role=ponki_app` **antes** de desplegar la API (este registro solo confirma `0005`), y registrar `PONKI_SCHEMA_REVISION`.
+- Borrar la rama de respaldo `pre-0007` de Neon cuando el propietario confirme que la v2 funciona.
 - Ver pasar el CI en el PR: el job de aislamiento y los paquetes nuevos nunca se han ejecutado en GitHub.
 - Activar `ponki-classes-watch.timer` y probar los botones y los apuntes automáticos de una clase nueva (ADR-0033, ADR-0034).
 - Conectar el calendario con `ponki classes calendar` y comprobar qué clases reconoce.

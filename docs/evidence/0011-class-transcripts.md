@@ -26,3 +26,12 @@
 | Notas | 3 conceptos nuevos, 4 ejercicios, preguntas, fuente y mapa actualizado. 5 conceptos que ya existían por los PDF quedaron como propuestas, como prevé ADR-0013 |
 | Citas | 41 encontradas en su tramo y 0 no encontradas |
 | Revisión de cálculos | Correctos en lo aritmético. Hay una duda de convención: se calcula T con la memoria en bytes y D con palabras de 2 bytes, siguiendo literalmente las fórmulas dichas en clase. Lo que se mostró en pantalla no está en la transcripción, así que lo decide el propietario |
+
+## Lectura por partes (2026-12-24)
+
+| Comprobación | Resultado |
+|---|---|
+| 12 grabaciones del 15 al 17 de diciembre | 4 traen transcripción y 8 no |
+| Datos leídos por grabación | De 0,8 a 3,5 MiB, en lugar de 162 a 619 MiB en las que traen transcripción |
+| Comparación con el video completo | Una grabación: texto idéntico (mismo SHA-256) |
+| Nombres repetidos entre 730 grabaciones | 0. Aun así se comprueba el tamaño del archivo |

@@ -10,7 +10,7 @@ import re
 import subprocess
 import unicodedata
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,12 +18,21 @@ from pydantic import AwareDatetime, BaseModel, TypeAdapter, ValidationError
 
 from ponki_worker.academic.session import write_private
 from ponki_worker.classes.drive import DriveFile, Rclone
+from ponki_worker.classes.partial import (
+    DriveReader,
+    NoTranscriptError,
+    PartialUnavailableError,
+    open_drive,
+    pieces,
+    rebuild,
+)
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.notes.pdf import Document
 
 TEACHER = "Catedrático"
 STUDENT = "Estudiante"
 SEGMENT_MINUTES = 10
+SAME_CLASS = timedelta(minutes=75)  # a live capture and its recording
 LOCAL = ZoneInfo("America/Guatemala")  # Meet names recordings in the class' time zone
 _CUE = re.compile(
     r"(\d+):(\d\d):(\d\d)[,.]\d+ --> (\d+):(\d\d):(\d\d)[,.]\d+\s*\n(.*?)(?:\n\s*\n|\Z)", re.S
@@ -100,9 +109,7 @@ def extract_subtitles(video: Path) -> str:
     except subprocess.TimeoutExpired:
         raise ConfigurationError("reading the recording took too long") from None
     if done.returncode != 0 or not done.stdout.strip():
-        raise ConfigurationError(
-            "this recording has no Google transcript (transcription was off in the class)"
-        )
+        raise NoTranscriptError
     return done.stdout.decode("utf-8", "replace")
 
 
@@ -127,7 +134,8 @@ def _fold(text: str) -> str:
 def anonymize(cues: list[Cue]) -> list[Cue]:
     words = Counter[str]()
     for cue in cues:
-        words[cue.speaker] += len(cue.text.split())
+        if cue.speaker:  # an unnamed voice, or the chat, is not the teacher
+            words[cue.speaker] += len(cue.text.split())
     teacher = words.most_common(1)[0][0] if words else ""
     labels: dict[str, str] = {}
     for cue in cues:
@@ -227,6 +235,47 @@ class ClassStore:
     def save_summary(self, item: Transcript, text: str) -> None:
         write_private(self._summary_path(item), text)
 
+    # Notes made without asking: one file per class waiting, and one per class already sent.
+
+    @property
+    def auto_notes(self) -> bool:
+        return not (self.directory / "manual-notes").exists()
+
+    def set_auto_notes(self, on: bool) -> None:
+        mark = self.directory / "manual-notes"
+        if on:
+            mark.unlink(missing_ok=True)
+        else:
+            write_private(mark, "")
+
+    def queue_notes(self, item: Transcript) -> None:
+        if self.auto_notes and not (self.directory / "notes-done" / item.drive_id).exists():
+            write_private(self.directory / "notes-queue" / item.drive_id, "")
+
+    def queued_notes(self) -> list[Transcript]:
+        waiting = {p.name for p in (self.directory / "notes-queue").glob("*")}
+        return [t for t in reversed(self.saved()) if t.drive_id in waiting] if waiting else []
+
+    def take_notes(self, item: Transcript, course: int) -> bool:
+        """Leave the queue. False if this class (live or recorded) already has its notes."""
+        (self.directory / "notes-queue" / item.drive_id).unlink(missing_ok=True)
+        done = self.directory / "notes-done"
+        for path in done.glob("*"):
+            other = self.load(path.name)
+            if path.name == item.drive_id or (
+                path.read_text(encoding="utf-8").strip() == str(course)
+                and other
+                and other.recorded_at
+                and item.recorded_at
+                and abs(other.recorded_at - item.recorded_at) < SAME_CLASS
+            ):
+                return False
+        write_private(done / item.drive_id, str(course))
+        return True
+
+    def dates_path(self, item: Transcript) -> Path:
+        return self._summary_path(item).with_suffix(".dates.json")
+
     def _path(self, drive_id: str) -> Path:
         if not re.fullmatch(r"[\w-]{10,200}", drive_id):
             raise ConfigurationError("unexpected Drive file id")
@@ -244,15 +293,16 @@ class ClassStore:
             raise ConfigurationError("a saved transcript is unreadable") from None
 
 
-def fetch(rclone: Rclone, store: ClassStore, item: DriveFile) -> Transcript:
-    """Download, keep only the anonymized transcript, delete the video."""
-    if saved := store.load(item.id):
-        return saved
-    if store.downloads.is_dir():  # leftovers of an interrupted download
+def _clean(store: ClassStore) -> None:
+    """Leftovers of an interrupted download."""
+    if store.downloads.is_dir():
         for old in store.downloads.iterdir():
             if old.is_file():
                 old.unlink()
-    video = rclone.download(item, store.downloads)
+
+
+def _keep(store: ClassStore, item: DriveFile, video: Path) -> Transcript:
+    """Save the anonymized transcript and delete the file, whatever happens."""
     try:
         cues = parse_srt(extract_subtitles(video))
     finally:
@@ -267,3 +317,30 @@ def fetch(rclone: Rclone, store: ClassStore, item: DriveFile) -> Transcript:
     )
     store.save(transcript)
     return transcript
+
+
+def fetch_text(drive: DriveReader, store: ClassStore, item: DriveFile) -> Transcript:
+    """Read only the transcript of a recording. The video is never downloaded."""
+    if saved := store.load(item.id):
+        return saved
+    parts = pieces(drive.reader(item), item.size)
+    _clean(store)
+    store.downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = store.downloads / "transcript.mp4"
+    try:
+        rebuild(parts, item.size, target)
+        return _keep(store, item, target)
+    finally:
+        target.unlink(missing_ok=True)
+
+
+def fetch(rclone: Rclone, store: ClassStore, item: DriveFile) -> Transcript:
+    """The transcript alone if possible; otherwise download the video, use it and delete it."""
+    if saved := store.load(item.id):
+        return saved
+    try:
+        with open_drive(rclone) as drive:
+            return fetch_text(drive, store, item)
+    except PartialUnavailableError:
+        _clean(store)
+        return _keep(store, item, rclone.download(item, store.downloads))

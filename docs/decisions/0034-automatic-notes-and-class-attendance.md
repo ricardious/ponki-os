@@ -20,7 +20,7 @@ Muchas grabaciones llegan sin transcripción (evidencia 0011). Los subtítulos e
 ### Entrar a clase
 
 1. **Horario desde Google Calendar**, con su dirección secreta iCal, de solo lectura. Se pega una vez en la PC (`ponki classes calendar`), se guarda con permisos `0600` y no aparece en mensajes, errores ni respaldos. Se lee cada media hora.
-   - Solo cuentan los eventos con Meet que coinciden con un curso activo y su sección. Se guarda curso, hora y código de la reunión; ni descripciones ni invitados.
+   - Solo cuentan los eventos con Meet que coinciden con un curso activo y su sección. Antes de comparar se reparan las tildes y eñes dañadas que llegan de algunos calendarios (`SecciÃ³n`, `DISE\O`). Se guarda curso, hora y código de la reunión; ni descripciones ni invitados.
    - Se respetan las clases movidas, canceladas o rechazadas. Si Google no responde, sirve la última lectura (8 días) y se avisa tras un día.
    - `/horario` agrega a mano las que no estén allí. Solo se aceptan enlaces de `meet.google.com`.
 2. `ponki-classes-attend.timer` revisa el horario cada 5 min. Avisa por Telegram con el botón **No entrar hoy**, abre el enlace en el navegador del propietario y entra un minuto antes.

@@ -28,6 +28,8 @@ systemctl --user status ponki-worker ponki-telegram-bot ponki-dashboard-bridge
 systemctl --user status ponki-academic-sync.timer ponki-academic-alerts.timer
 ```
 
+Si un servicio falla, el bot te escribe «🚨 PonkiOS: falló…», como máximo una vez cada 6 horas por servicio. El aviso no depende de Python, pero sí de que la PC tenga red. Mira el motivo con el comando que incluye el mensaje.
+
 ### Revisión de cuotas (planes gratuitos)
 
 | Servicio | Qué revisar mensualmente | Señal de alerta |
@@ -78,11 +80,12 @@ uv run ponki doctor
 
 ## 3. Recuperación ante fallos
 
+- **Una actualización salió mal:** `./install.sh --rollback` vuelve a la versión anterior.
 - **PC apagada o reiniciada:** los trabajos encolados permanecen `QUEUED` en Neon; reservas expiradas se recuperan automáticamente. Al encender, `loginctl enable-linger` reinicia `ponki-worker` y `ponki-telegram-bot`.
 - **Token de UEDi caducado:** `ponki academic sync` avisa; vuelve a ejecutar `uv run ponki academic login`.
 - **Dashboard sin datos académicos:** comprueba que el puente local esté corriendo (`uv run ponki dashboard serve --origin https://ponki-dashboard.pages.dev`) y que el token coincida con `uv run ponki dashboard token`.
 - **Despliegue de la API (Vercel):** automático con el workflow `API deploy` ([api-deploy.yml](../.github/workflows/api-deploy.yml)) en cada push a `main` que toque `apps/api/`, `packages/contracts/`, `pyproject.toml` o `uv.lock` (secretos `VERCEL_TOKEN`, `VERCEL_ORG_ID` y `VERCEL_PROJECT_ID`; los secretos de runtime siguen exclusivamente en Vercel). Despliegue manual de respaldo: `npx --yes vercel@68.2.0 deploy --prod --yes`.
-- **Migraciones en Neon:** siempre antes de desplegar cambios de esquema incompatibles, creando una rama temporal `pre-<rev>` y ejecutando `infrastructure/scripts/migrate.sh -x app_role=ponki_app upgrade head` (ver [migrations.md](../infrastructure/docs/migrations.md)).
+- **Migraciones en Neon:** siempre antes de desplegar cambios de esquema incompatibles, creando una rama temporal `pre-<rev>` y ejecutando `infrastructure/scripts/migrate.sh -x app_role=ponki_app upgrade head` (ver [migrations.md](../infrastructure/docs/migrations.md)). Después confirma la revisión con `migrate.sh current` y regístrala: `gh variable set PONKI_SCHEMA_REVISION --body <rev>`. Sin ese paso, `API deploy` se detiene ([ADR-0032](decisions/0032-safe-updates-and-failure-notices.md)).
 - **Despliegue del Dashboard (Cloudflare Pages):** automático con el workflow `Dashboard deploy` en cada push a `main` que toque `apps/dashboard/` (secretos `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID`). Si el token caduca o se revoca, el workflow falla en «Check deploy secrets» o en el paso de `wrangler`; renuévalo y relanza con *Run workflow*. Despliegue manual de respaldo:
   ```bash
   cd apps/dashboard && npm ci && npm run build
@@ -94,6 +97,7 @@ uv run ponki doctor
 - **Contraseña de `neondb_owner` (S1):** rotar en la consola de Neon y actualizar `PONKI_MIGRATIONS_DATABASE_URL` únicamente en tu copia local segura (nunca en Vercel ni Git).
 - **Token del bot de Telegram (S3):** revocar en `@BotFather` (`/revoke`), sustituir `~/.config/ponki/telegram.token` (`chmod 600`) y reiniciar `ponki-telegram-bot.service`.
 - **Token de worker comprometido:** revocar en `worker_tokens` (`revoked_at = now()`) y volver a registrar con `ponki worker register`.
+- **Sesiones del dashboard:** `/cerrarsesiones` en Telegram las cierra todas. Rotar el token admin no las cierra.
 - **Token del puente local o Meet captions:** borrar `~/.config/ponki/dashboard.token` o `live.token`, generar uno nuevo con `ponki dashboard token` / `ponki classes token` y reiniciar el servicio.
 - **Token admin comprometido:** generar un nuevo `pka_…`, recalcular su hash HMAC con `PONKI_TOKEN_PEPPER`, actualizar `PONKI_ADMIN_TOKEN_HASH` en Vercel y redesplegar.
 

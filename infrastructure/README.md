@@ -16,6 +16,9 @@ Para trabajar en tu equipo, empieza por [Desarrollo local](../docs/DEVELOPMENT.m
 | `scripts/check_worker_bundle.py` | Verifica `python_modules/`: contratos como `.py` reales, sin paquetes CPython/dev, tamaño. |
 | `scripts/check_dependency_boundaries.py` | Verifica en `uv.lock` las fronteras runtime / migraciones / worker local. |
 | `scripts/assert_junit.py` | Falla CI si las pruebas PostgreSQL se omitieron. |
+| `scripts/check_schema_revision.py` | Compara la última migración con `PONKI_SCHEMA_REVISION` antes de desplegar la API. |
+| `scripts/notify-failure.sh` | Avisa por Telegram cuando falla un servicio de la PC. |
+| `systemd/` | Servicios y temporizadores de usuario que instala `install.sh`. |
 | `scripts/migrate.sh` | Alembic desde CPython (`PONKI_MIGRATIONS_DATABASE_URL`), downgrade protegido. |
 | `tests/` | Pruebas de los scripts (`uv run pytest infrastructure/tests`). |
 | `../.github/workflows/ci.yml` | CI: lint, fronteras, PostgreSQL real, migraciones, bundle del Worker sin desplegar. |

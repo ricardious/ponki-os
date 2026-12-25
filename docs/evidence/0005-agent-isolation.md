@@ -30,5 +30,5 @@ Defecto encontrado y corregido: el proxy podía bloquearse al cerrar si se cance
 - Comparte kernel con el sistema; no equivale a una máquina virtual.
 - El proxy escucha en `127.0.0.1` durante la ejecución: otros procesos del PC podrían usarlo, solo hacia los destinos permitidos.
 - Si el worker muere de golpe, la unidad puede seguir hasta `RuntimeMaxSec`, pero sin proxy ni red.
-- Las pruebas reales se omiten donde falta la cadena, como en el CI de GitHub. En la PC: `PONKI_REQUIRE_ISOLATION=1 uv run pytest workers/local/tests` falla en lugar de omitirlas.
+- Las pruebas reales se omiten donde falta la cadena. Desde ADR-0032 el CI tiene un job propio que las exige (pendiente de su primera ejecución). En la PC: `PONKI_REQUIRE_ISOLATION=1 uv run pytest workers/local/tests` falla en lugar de omitirlas.
 - Sin verificar: que Codex y OpenCode usen el proxy para todo su tráfico. Si no lo usan, fallarán, no escaparán.

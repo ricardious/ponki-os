@@ -2995,7 +2995,8 @@ def classes_calendar(
                 Access(url=SecretStr(address), account=str(account) if account else "")
             )
         now = utcnow()
-        reading = read_calendar(download_calendar(access), access, _snapshot(state).courses, now)
+        courses = _snapshot(state).courses
+        reading = read_calendar(download_calendar(access), access, courses, now)
         if fresh:
             accesses.save(access)
         store_reading(store, reading, now)
@@ -3008,6 +3009,9 @@ def classes_calendar(
         console.print("With Meet but not one of your active courses (ignored):")
         for title in sorted(reading.others):
             console.print(f"  {title}", markup=False, highlight=False)
+        console.print("Your active courses in UEDi (a class needs the same name and section):")
+        for name in sorted(c.name for c in courses) or ["none; run: ponki academic sync"]:
+            console.print(f"  {name}", markup=False, highlight=False)
 
 
 @classes_app.command("attend")

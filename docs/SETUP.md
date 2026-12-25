@@ -221,7 +221,7 @@ uv run ponki classes calendar            # añade --account 1 si usas varias cue
 systemctl --user enable --now ponki-classes-attend.timer
 ```
 
-El comando muestra las clases reconocidas y los eventos ignorados. Comprueba la lista antes de activar el temporizador. `--set` cambia la dirección y `--forget` la borra; si se filtra, restablécela en Google Calendar. Para una clase que no esté en el calendario, envía al bot `/horario 123 lun mie 07:10-08:50 https://meet.google.com/abc-defg-hij`.
+El comando muestra las clases reconocidas y los eventos ignorados. Si ignora una clase tuya, compara su nombre y sección con la lista de cursos activos que aparece debajo. Comprueba la lista antes de activar el temporizador. `--set` cambia la dirección y `--forget` la borra; si se filtra, restablécela en Google Calendar. Para una clase que no esté en el calendario, envía al bot `/horario 123 lun mie 07:10-08:50 https://meet.google.com/abc-defg-hij`.
 
 El bot te avisa antes, por si no quieres entrar ese día. Entra con micrófono y cámara bloqueados por el navegador durante toda la clase, activa los subtítulos, te reenvía los enlaces y avisos que escriban en el chat, y sale al terminar. Apareces como conectado, pero no responde asistencia ni preguntas. La PC debe tener la sesión abierta y el navegador con tu cuenta de la universidad. Pruébalo primero con una reunión tuya: `uv run ponki classes attend --test ENLACE` entra 5 minutos y muestra todo en la terminal, sin IA ni Telegram.
 

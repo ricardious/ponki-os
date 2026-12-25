@@ -48,6 +48,14 @@ class WorkerRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionIdentity:
+    """An active dashboard session (redeemed, not revoked, not expired by the DB clock)."""
+
+    session_id: UUID
+    user_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class WorkerIdentity:
     """Result of authenticating a worker token. Only produced for active tokens of
     enabled workers (not revoked, not expired — evaluated with the DB clock)."""

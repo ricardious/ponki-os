@@ -7,12 +7,15 @@ from ponki_worker.telegram import Fmt
 SHORTCUTS = {
     "tareas": "📋 Tareas",
     "plan": "📅 Plan semanal",
+    "repaso": "🧠 Repasar",
+    "dominio": "🎯 Dominio",
     "clases": "🎙 Clases",
     "borradores": "📄 Borradores",
     "procesos": "⏳ Procesos",
     "cursos": "📚 Cursos",
     "examenes": "📝 Exámenes",
     "resumen": "Resumen",
+    "entrar": "🔐 Dashboard",
     "ayuda": "Ayuda",
 }
 COURSE_COMMANDS = {"cursos", "archivados", "archivar", "restaurar"}

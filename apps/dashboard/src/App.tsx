@@ -1,11 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiClientError, createApiClient } from "./api/client";
 import { createLocalBridgeClient } from "./api/local";
+import { signInWithCode, takeLoginLink } from "./auth/login";
 import {
   type AdminSession,
   clearSession,
+  isDashboardSession,
   loadSession,
   saveSession,
 } from "./auth/session";
@@ -30,19 +32,58 @@ export function App() {
   const [session, setSession] = useState<AdminSession | null>(() => loadSession());
   const [section, setSection] = useState<NavSection>("overview");
 
+  const [linking, setLinking] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
   function handleAuthenticated(next: AdminSession) {
     saveSession(next);
+    setNotice(null);
     setSession(next);
   }
 
-  function handleSignOut() {
+  function leave(message: string | null) {
     clearSession();
+    setNotice(message);
     setSession(null);
     setSection("overview");
   }
 
+  function handleSignOut() {
+    if (session && isDashboardSession(session)) {
+      // Best effort: signing out here must work even when the API is unreachable.
+      void createApiClient(session.apiUrl, session.token)
+        .logout()
+        .catch(() => undefined);
+    }
+    leave(null);
+  }
+
+  // A link from /entrar or `ponki dashboard open`, on load or in a tab already open.
+  useEffect(() => {
+    function followLink() {
+      const link = takeLoginLink();
+      if (!link) return;
+      setLinking(true);
+      signInWithCode(link)
+        .then(handleAuthenticated)
+        .catch((err: unknown) =>
+          setNotice(
+            err instanceof ApiClientError && err.status !== 401 && err.status !== 422
+              ? err.message
+              : "El enlace ya se usó o venció. Pide otro con /entrar.",
+          ),
+        )
+        .finally(() => setLinking(false));
+    }
+    followLink();
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, []);
+
   if (!session) {
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+    return (
+      <LoginScreen onAuthenticated={handleAuthenticated} linking={linking} notice={notice} />
+    );
   }
 
   return (
@@ -56,6 +97,7 @@ export function App() {
         setSession(updated);
       }}
       onSignOut={handleSignOut}
+      onExpired={() => leave("Tu sesión venció o se cerró. Pide otro código con /entrar.")}
     />
   );
 }
@@ -66,6 +108,7 @@ interface AuthenticatedProps {
   onSelect: (section: NavSection) => void;
   onUpdateBridge: (url: string, token: string) => void;
   onSignOut: () => void;
+  onExpired: () => void;
 }
 
 function AuthenticatedDashboard({
@@ -74,6 +117,7 @@ function AuthenticatedDashboard({
   onSelect,
   onUpdateBridge,
   onSignOut,
+  onExpired,
 }: AuthenticatedProps) {
   const queryClient = useQueryClient();
   const [focusApprovalId, setFocusApprovalId] = useState<string | null>(null);
@@ -165,6 +209,15 @@ function AuthenticatedDashboard({
     jobs.filter((job) => job.status === "WAITING_APPROVAL").length;
 
   const firstError = statusQuery.error ?? workersQuery.error ?? jobsQuery.error;
+  const expired =
+    isDashboardSession(session) &&
+    firstError instanceof ApiClientError &&
+    firstError.status === 401;
+  useEffect(() => {
+    if (expired) onExpired();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onExpired is recreated each render
+  }, [expired]);
+
   const errorMessage = firstError
     ? firstError instanceof ApiClientError
       ? firstError.message

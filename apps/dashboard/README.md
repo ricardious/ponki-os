@@ -4,8 +4,8 @@ El [panel web](https://ponki-dashboard.pages.dev) consulta dos fuentes. Puedes c
 
 | Sección | Conexión | Acceso |
 |---|---|---|
-| Trabajos, aprobaciones y workers | API de PonkiOS | Token de administrador |
-| Cursos, tareas, calendario y apuntes | Puente en `127.0.0.1:8766` | Token local en **Ajustes** |
+| Trabajos, aprobaciones y workers | API de PonkiOS | Código de `/entrar` o token de administrador |
+| Cursos, tareas, calendario y apuntes | Puente en `127.0.0.1:8766` | `ponki dashboard open` o token local en **Ajustes** |
 
 Si ves los trabajos pero faltan los cursos, abre el panel en la misma PC que ejecuta el puente y sigue la [guía de diagnóstico](../../docs/OPERATIONS.md#3-recuperación-ante-fallos).
 
@@ -27,6 +27,8 @@ npm run dev
 ```
 
 Abre `http://127.0.0.1:5173`, deja `/api-proxy` como URL de la API e introduce tu token de administrador (`pka_…`). Para las secciones académicas locales, pega el token de `ponki dashboard token` en **Ajustes** o directamente al abrir Cursos/Tareas/Conocimiento. Ambos tokens se guardan solo en `sessionStorage` de la pestaña activa.
+
+En uso normal no hace falta copiar tokens: entra con el código de `/entrar` (Telegram) o con `uv run ponki dashboard open` en la PC. La sesión dura 30 días en ese equipo y se guarda en `localStorage` ([ADR-0029](../../docs/decisions/0029-dashboard-login-codes.md)). La CSP de `public/_headers` solo permite conectar con la API desplegada y con loopback; ajústala si usas otro dominio.
 
 ## Hosting estático (Cloudflare Pages)
 

@@ -19,6 +19,8 @@ ADR-0013 ya convierte apuntes en notas de estudio enlazadas y con citas comproba
 - Si quien compartió un archivo deshabilitó la descarga, PonkiOS lo dice y no intenta eludirlo (AGENTS.md).
 - **Pendiente:** el `client_id` compartido de rclone se retira durante 2026. Hay que crear un cliente OAuth propio (Desktop, publicado para evitar que caduque a los 7 días) y cambiarlo con `rclone config update`. Si la USAC bloquea apps no verificadas, se documentará y se pasará a descarga manual.
 
+> **Ampliada por [ADR-0033](0033-automatic-class-recordings.md) (2026-12-24):** se lee solo el texto con `rclone serve http` en un socket privado, y las clases nuevas se detectan solas. La descarga completa queda como respaldo de `ponki classes fetch`. Los apuntes automáticos son una autorización general del propietario ([ADR-0034](0034-automatic-notes-and-class-attendance.md)).
+
 ### Transcripción
 
 1. Descargar la grabación a `data/classes/downloads` (0700).

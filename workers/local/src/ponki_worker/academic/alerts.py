@@ -7,7 +7,7 @@ are read by the owner, not by code.
 
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -27,6 +27,16 @@ if TYPE_CHECKING:
 
 LOCAL = ZoneInfo("America/Guatemala")
 WINDOWS = (("3 h", timedelta(hours=3)), ("24 h", timedelta(hours=24)))  # narrowest first
+# Work only the owner can do is started late when it is remembered late (see handson.py).
+HANDS_ON_WINDOWS = (
+    ("1 h", timedelta(hours=1)),
+    ("3 h", timedelta(hours=3)),
+    ("6 h", timedelta(hours=6)),
+    ("12 h", timedelta(hours=12)),
+    ("24 h", timedelta(hours=24)),
+    ("2 días", timedelta(days=2)),
+    ("3 días", timedelta(days=3)),
+)
 SUMMARY_HOUR = 7
 SUMMARY_DAYS = 7
 PLAN_WEEKDAY = 6  # Sunday (0=Mon .. 6=Sun)
@@ -177,7 +187,7 @@ class Pending:
         return "Tarea" if self.kind == "assign" else f"Actividad ({kind_name(self.kind)})"
 
 
-def _fold_ascii(text: str) -> str:
+def fold_ascii(text: str) -> str:
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().casefold()
 
 
@@ -187,7 +197,7 @@ def _course_signature(name: str) -> tuple[str, str]:
     cleaned = " - ".join(p for p in parts if p) or name
     cleaned = re.sub(r"^clase\s+magistral\s+", "", cleaned, flags=re.IGNORECASE).strip()
     cleaned = _SECTION_SUFFIX.sub("", cleaned).strip()
-    folded = _fold_ascii(cleaned)
+    folded = fold_ascii(cleaned)
     words = re.findall(r"[a-z0-9]+", folded)
     full = "".join(words)
     prefix = "".join(w if w.isdigit() else w[0] for w in words)
@@ -218,7 +228,7 @@ def active_notices(store: SnapshotStore, notices: list[Notice]) -> list[Notice]:
 
 
 def _tokens_and_numbers(text: str) -> tuple[set[str], set[str]]:
-    folded = _fold_ascii(text)
+    folded = fold_ascii(text)
     tokens: set[str] = set()
     numbers: set[str] = set()
     for word in re.findall(r"[a-z0-9]+(?:\.[0-9]+)?", folded):
@@ -328,12 +338,23 @@ def pending(
 
 
 def reminders(
-    snapshot: Snapshot, state: AlertState, now: datetime, notices: Iterable["Notice"] = ()
+    snapshot: Snapshot,
+    state: AlertState,
+    now: datetime,
+    notices: Iterable["Notice"] = (),
+    hands_on: Collection[int] = (),
 ) -> list[tuple[str, Pending]]:
-    """Each item once per window and due date; a changed date reminds again."""
+    """Each item once per window and due date; a changed date reminds again.
+
+    ``hands_on`` assignments have more and earlier windows.
+    """
     due = []
-    for item in pending(snapshot, now, now + WINDOWS[-1][1], notices):
-        window = next(name for name, size in WINDOWS if item.when - now <= size)
+    for item in pending(snapshot, now, now + HANDS_ON_WINDOWS[-1][1], notices):
+        mine = item.kind == "assign" and item.id in hands_on
+        windows = HANDS_ON_WINDOWS if mine else WINDOWS
+        window = next((name for name, size in windows if item.when - now <= size), None)
+        if window is None:
+            continue
         key = f"{item.kind}:{item.id}:{int(item.when.timestamp())}:{window}"
         if key not in state.reminded:
             due.append((key, item))
@@ -361,7 +382,7 @@ STATUS_ES = {
 }
 
 
-def _when(value: datetime, timed: bool = True) -> str:
+def when_text(value: datetime, timed: bool = True) -> str:
     local = value.astimezone()
     return f"{DAYS[local.weekday()]} {local:%d/%m} " + (f"{local:%H:%M}" if timed else "sin hora")
 
@@ -394,7 +415,7 @@ def _left(value: datetime, now: datetime) -> str:
 
 
 def _format_sync_change(change: SyncChange, fmt: Fmt) -> str:
-    when_suffix = f" {fmt.i(f'({_when(change.when)})')}" if change.when else ""
+    when_suffix = f" {fmt.i(f'({when_text(change.when)})')}" if change.when else ""
     match change.kind:
         case "new_course":
             return "• 🆕 Nuevo curso"
@@ -419,7 +440,11 @@ def _format_sync_change(change: SyncChange, fmt: Fmt) -> str:
 
 
 def format_reminders(
-    items: list[tuple[Pending, bool | None]], now: datetime, *, html: bool = False
+    items: list[tuple[Pending, bool | None]],
+    now: datetime,
+    *,
+    hands_on: Mapping[int, list[str]] | None = None,
+    html: bool = False,
 ) -> str:
     fmt = Fmt(html=html)
     today = now.astimezone().date()
@@ -435,6 +460,9 @@ def format_reminders(
             f"{dot} {fmt.b(item.name)}{badge}{left}",
             f"{course} · {when_txt}",
         ]
+        if item.kind == "assign" and (wanted := (hands_on or {}).get(item.id)):
+            entry.append(f"🛠 La haces tú · {fmt.esc(', '.join(wanted))}")
+            entry.append(fmt.code(f"/silenciar {item.id}"))
         if item.kind == "assign" and live is None:
             entry.append(fmt.i("⚠️ No pude confirmar en UEDi si ya la entregaste"))
         blocks.append("\n".join(entry))

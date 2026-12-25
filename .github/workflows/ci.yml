@@ -99,14 +99,21 @@ jobs:
       - name: Sync environment (locked)
         run: uv sync --locked --all-packages --all-groups
 
+      - name: Programs the worker uses (PDF, diagrams, audio, OCR)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            poppler-utils graphviz ffmpeg tesseract-ocr tesseract-ocr-spa fonts-liberation
+
       - name: Pytest (unit + real PostgreSQL)
         run: uv run pytest --junitxml=reports/pytest.xml
 
-      - name: PostgreSQL tests really ran (no silent skips)
+      - name: PostgreSQL, PDF, audio and OCR tests really ran (no silent skips)
         if: always()
         run: >-
           uv run python infrastructure/scripts/assert_junit.py reports/pytest.xml
-          --forbid-skip PONKI_TEST_DATABASE_URL --min-tests 1
+          --forbid-skip PONKI_TEST_DATABASE_URL --forbid-skip poppler --forbid-skip ffmpeg
+          --forbid-skip tesseract --forbid-skip graphviz --min-tests 1
 
       # Runs once the PostgreSQL workstream lands apps/api/alembic.ini + migrations/.
       - name: Alembic upgrade → downgrade → upgrade on an empty database
@@ -134,6 +141,52 @@ jobs:
           name: pytest-report-pg${{ matrix.postgres }}
           path: reports/pytest.xml
           retention-days: 7
+
+  # The real systemd-run + pasta + bwrap chain that confines the agents (ADR-0009).
+  isolation:
+    name: Agent isolation (real sandbox)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      # `pasta --splice-only` is newer than Ubuntu 26.04's own package. snapshot.debian.org keeps
+      # this exact build forever; the checksum pins its contents.
+      PASST_SHA1: 9425073a570405a9a8891ec07f592f7a8453c966
+      PASST_SHA256: c8ac47eb51979289f8bbb1761d9954cf1ee8dd1ac42ea5d2ce5136330099f43a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+
+      - name: Install bubblewrap and pasta
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/passt.deb" \
+            "https://snapshot.debian.org/file/$PASST_SHA1"
+          echo "$PASST_SHA256  $RUNNER_TEMP/passt.deb" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap "$RUNNER_TEMP/passt.deb"
+
+      - name: Allow unprivileged namespaces and a user systemd, as on the owner's PC
+        run: |
+          set -euo pipefail
+          # Only on this disposable runner: Ubuntu blocks them by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+
+      - name: Sync environment (locked)
+        run: uv sync --locked --all-packages --all-groups
+
+      - name: Sandbox tests (fail instead of skipping)
+        env:
+          PONKI_REQUIRE_ISOLATION: "1"
+        run: uv run pytest workers/local/tests/test_isolation_sandbox.py
 
   worker-bundle:
     name: Cloudflare Worker bundle (no deploy)

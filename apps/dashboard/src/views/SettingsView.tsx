@@ -83,7 +83,7 @@ export function SettingsView({
           <button
             type="button"
             onClick={onSignOut}
-            className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+            className="rounded-lg border border-rose-500/40 bg-raised px-4 py-2 text-xs font-medium text-rose-200 hover:bg-line"
           >
             Cerrar sesión y borrar los tokens de este navegador
           </button>

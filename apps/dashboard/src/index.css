@@ -2,22 +2,22 @@
 
 /*
  * PonkiOS "phosphor terminal" identity (red).
- * Warm graphite surfaces, red phosphor as the brand/attention colour,
+ * Near-black neutral surfaces, red phosphor as the brand/attention colour,
  * CRT green reserved for things that are live right now.
  */
 @theme {
-  /* Surfaces: warm graphite, lifted in small steps. */
-  --color-ink: #15120e;
-  --color-sunken: #100d0a;
-  --color-panel: #1c1813;
-  --color-raised: #26211a;
-  --color-line: #322b21;
-  --color-line-strong: #4a3f30;
+  /* Surfaces: neutral black, lifted in small steps. */
+  --color-ink: #080808;
+  --color-sunken: #040404;
+  --color-panel: #101010;
+  --color-raised: #1a1a1a;
+  --color-line: #262626;
+  --color-line-strong: #3d3d3d;
 
-  /* Text: bone white and aged-paper greys. */
-  --color-fg: #f2e6d0;
-  --color-muted: #b0a189;
-  --color-faint: #7a6e5d;
+  /* Text: off-white and neutral greys. */
+  --color-fg: #ededed;
+  --color-muted: #a3a3a3;
+  --color-faint: #7d7d7d;
 
   /* Red phosphor: brand, primary actions, "your turn". */
   --color-accent: #ff3b3b;
@@ -28,13 +28,13 @@
   --color-live: #7cff9b;
   --color-live-soft: #b0ffc2;
 
-  /* Remap Tailwind neutrals and state colours into the same warm family. */
-  --color-slate-100: #f2e6d0;
-  --color-slate-200: #e0d3bb;
-  --color-slate-300: #c9baa0;
-  --color-slate-400: #b0a189;
-  --color-slate-500: #7a6e5d;
-  --color-slate-600: #51483b;
+  /* Remap Tailwind neutrals and state colours into the same family. */
+  --color-slate-100: #ededed;
+  --color-slate-200: #d6d6d6;
+  --color-slate-300: #bdbdbd;
+  --color-slate-400: #a3a3a3;
+  --color-slate-500: #7d7d7d;
+  --color-slate-600: #4a4a4a;
   --color-emerald-200: #d3f0c4;
   --color-emerald-300: #b4e3a0;
   --color-emerald-400: #94d67c;
@@ -99,7 +99,7 @@
     /* Faint scanlines: texture, not noise. */
     background-image: repeating-linear-gradient(
       to bottom,
-      rgb(255 110 100 / 0.02) 0 1px,
+      rgb(255 255 255 / 0.012) 0 1px,
       transparent 1px 3px
     );
   }

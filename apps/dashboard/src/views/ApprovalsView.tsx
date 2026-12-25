@@ -73,7 +73,7 @@ export function ApprovalsView({ client, jobs, initialSelectedId = null }: Approv
             className={`rounded-lg border px-4 py-3 text-sm ${
               feedback.kind === "ok"
                 ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-200"
-                : "border-rose-500/35 bg-rose-500/10 text-rose-200"
+                : "border-rose-500/35 bg-raised text-rose-200"
             }`}
           >
             {feedback.text}
@@ -105,7 +105,7 @@ export function ApprovalsView({ client, jobs, initialSelectedId = null }: Approv
           className={`rounded-lg border px-4 py-3 text-sm ${
             feedback.kind === "ok"
               ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-200"
-              : "border-rose-500/35 bg-rose-500/10 text-rose-200"
+              : "border-rose-500/35 bg-raised text-rose-200"
           }`}
         >
           {feedback.text}
@@ -126,7 +126,7 @@ export function ApprovalsView({ client, jobs, initialSelectedId = null }: Approv
                       setFeedback(null);
                     }}
                     className={`w-full px-4 py-3.5 text-left transition-colors ${
-                      isSelected ? "bg-accent/[0.09]" : "hover:bg-raised"
+                      isSelected ? "bg-raised" : "hover:bg-raised"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -213,7 +213,7 @@ export function ApprovalsView({ client, jobs, initialSelectedId = null }: Approv
             </div>
 
             <div className="border-t border-line pt-4 space-y-4">
-              <div className="flex items-start gap-2 rounded-lg border border-accent/25 bg-accent/8 px-3 py-2 text-xs text-slate-300">
+              <div className="flex items-start gap-2 rounded-lg border border-accent/25 bg-raised px-3 py-2 text-xs text-slate-300">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-accent-soft" />
                 <span>
                   Aprobar acepta esta versión exacta ligada al hash SHA-256; nunca ejecuta entregas
@@ -254,7 +254,7 @@ export function ApprovalsView({ client, jobs, initialSelectedId = null }: Approv
                   onClick={() =>
                     decideMutation.mutate({ job: selected, approve: false, noteText: note })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-sm font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-raised px-4 py-2 text-sm font-medium text-rose-200 transition-colors hover:bg-line disabled:opacity-60"
                 >
                   <X className="h-4 w-4" />
                   Rechazar resultado

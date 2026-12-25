@@ -129,7 +129,7 @@ export function PracticeView({
               onClick={() => setFilter(id)}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 filter === id
-                  ? "bg-accent/[0.09] text-fg ring-1 ring-inset ring-accent/50"
+                  ? "bg-raised text-fg ring-1 ring-inset ring-accent/50"
                   : "bg-panel text-slate-400 hover:bg-raised hover:text-slate-200"
               }`}
             >
@@ -175,8 +175,8 @@ export function PracticeView({
                   item.status === "completed"
                     ? "border-live/30 bg-live/10 text-live-soft"
                     : item.status === "in_progress"
-                      ? "border-amber-400/40 bg-amber-500/10 text-amber-200"
-                      : "border-accent/40 bg-accent/[0.09] text-accent-soft";
+                      ? "border-amber-400/40 bg-raised text-amber-200"
+                      : "border-accent/40 bg-raised text-accent-soft";
                 const statusLabel =
                   item.status === "completed"
                     ? `COMPLETADA (${item.attempts_count})`
@@ -452,7 +452,7 @@ function PracticeDetail({
           ))}
 
           {confirmPartial && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-400/40 bg-raised px-4 py-3 text-xs text-amber-200">
               <span>
                 <AlertTriangle className="mr-1.5 inline h-4 w-4" />
                 Faltan <strong>{missingCount}</strong> pregunta(s) sin responder. ¿Enviar y
@@ -462,7 +462,7 @@ function PracticeDetail({
                 <button
                   type="button"
                   onClick={() => setConfirmPartial(false)}
-                  className="rounded border border-amber-300/40 px-3 py-1 text-xs hover:bg-amber-500/20"
+                  className="rounded border border-amber-300/40 px-3 py-1 text-xs hover:bg-raised"
                 >
                   Seguir respondiendo
                 </button>
@@ -531,7 +531,7 @@ function QuestionCard({
                 key={opt.id}
                 className={`flex cursor-pointer items-start gap-2.5 rounded border px-3 py-2 text-sm transition-colors ${
                   checked
-                    ? "border-accent/60 bg-accent/[0.09] text-fg"
+                    ? "border-accent/60 bg-raised text-fg"
                     : "border-line bg-ink/50 text-slate-200 hover:bg-raised/60"
                 }`}
               >
@@ -691,7 +691,7 @@ function ReviewSection({
               onClick={() => onSelectAttempt(idx)}
               className={`rounded border px-2 py-1 ${
                 idx === selectedAttemptIdx
-                  ? "border-accent bg-accent/[0.09] text-fg"
+                  ? "border-accent bg-raised text-fg"
                   : "border-line text-slate-400 hover:text-fg"
               }`}
             >

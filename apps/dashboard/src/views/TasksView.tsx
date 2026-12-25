@@ -33,7 +33,7 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
               onClick={() => setFilter(id)}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 filter === id
-                  ? "bg-accent/[0.09] text-fg ring-1 ring-inset ring-accent/50"
+                  ? "bg-raised text-fg ring-1 ring-inset ring-accent/50"
                   : "bg-panel text-slate-400 hover:bg-raised hover:text-slate-200"
               }`}
             >
@@ -83,7 +83,7 @@ export function TasksView({ data }: { data: LocalTasksResponse }) {
                     <span
                       className={`rounded-md border px-2 py-0.5 text-xs ${
                         task.source === "Clase"
-                          ? "border-accent/40 bg-accent/[0.09] text-accent-soft"
+                          ? "border-accent/40 bg-raised text-accent-soft"
                           : "border-live/30 bg-live/10 text-live-soft"
                       }`}
                     >

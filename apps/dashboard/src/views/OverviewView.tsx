@@ -124,7 +124,7 @@ export function OverviewView({
                   <button
                     type="button"
                     onClick={() => onOpenApproval(job.id)}
-                    className="group grid w-full grid-cols-[1rem_5rem_minmax(0,1fr)] items-baseline gap-x-2 px-4 py-1.5 text-left hover:bg-accent/[0.08] sm:grid-cols-[1rem_5rem_minmax(0,1fr)_auto]"
+                    className="group grid w-full grid-cols-[1rem_5rem_minmax(0,1fr)] items-baseline gap-x-2 px-4 py-1.5 text-left hover:bg-raised sm:grid-cols-[1rem_5rem_minmax(0,1fr)_auto]"
                   >
                     <span className="text-accent" aria-hidden="true">
                       {index === 0 ? "▸" : ""}

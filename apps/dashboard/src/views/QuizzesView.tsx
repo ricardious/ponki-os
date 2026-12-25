@@ -47,7 +47,7 @@ function statusTone(status: string): string {
     status === "authentication_required" ||
     status === "awaiting_manual_auth"
   ) {
-    return "text-amber-300 border-amber-400/40 bg-amber-400/10";
+    return "text-amber-300 border-amber-400/40 bg-raised";
   }
   if (
     status === "failed" ||
@@ -55,7 +55,7 @@ function statusTone(status: string): string {
     status === "access_denied" ||
     status === "quiz_unavailable"
   ) {
-    return "text-rose-300 border-rose-500/40 bg-rose-500/10";
+    return "text-rose-300 border-rose-500/40 bg-raised";
   }
   return "text-muted border-line-strong bg-sunken";
 }
@@ -449,7 +449,7 @@ export function QuizzesView({ client, workers }: QuizzesViewProps) {
         </div>
       )}
       {errMsg && (
-        <div className="border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-300">
+        <div className="border border-rose-500/40 bg-raised px-3 py-2 text-[12px] text-rose-300">
           {errMsg}
         </div>
       )}
@@ -477,7 +477,7 @@ export function QuizzesView({ client, workers }: QuizzesViewProps) {
                     <div className="min-w-0">
                       <span className="font-semibold text-fg">{t.slug}</span>
                       {t.is_default && (
-                        <span className="ml-1.5 border border-accent/40 bg-accent/10 px-1 py-0.5 text-[10px] text-accent">
+                        <span className="ml-1.5 border border-accent/40 bg-raised px-1 py-0.5 text-[10px] text-accent">
                           default
                         </span>
                       )}
@@ -583,7 +583,7 @@ export function QuizzesView({ client, workers }: QuizzesViewProps) {
             <button
               type="submit"
               disabled={registerTargetMut.isPending}
-              className="border border-accent bg-accent/15 px-3 py-1 text-[12px] font-semibold text-accent hover:bg-accent hover:text-ink disabled:opacity-50"
+              className="border border-accent bg-raised px-3 py-1 text-[12px] font-semibold text-accent hover:bg-accent hover:text-ink disabled:opacity-50"
             >
               {registerTargetMut.isPending ? "Guardando..." : "Registrar target"}
             </button>
@@ -663,7 +663,7 @@ export function QuizzesView({ client, workers }: QuizzesViewProps) {
                             }}
                             className={`border px-2 py-0.5 text-[11px] ${
                               target === cand.slug
-                                ? "border-accent bg-accent/15 text-accent"
+                                ? "border-accent bg-raised text-accent"
                                 : "border-line-strong text-fg hover:border-accent"
                             }`}
                           >
@@ -948,7 +948,7 @@ export function QuizzesView({ client, workers }: QuizzesViewProps) {
                             <button
                               type="button"
                               onClick={() => cancelRunMut.mutate(run.id)}
-                              className="border border-rose-500/50 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/20"
+                              className="border border-rose-500/50 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-raised"
                             >
                               Cancelar
                             </button>
@@ -1262,7 +1262,7 @@ function QuestionGradeCard({
           type="button"
           disabled={saving}
           onClick={() => onSaveGrade(false, 0, Number(maxScore) || 1, note)}
-          className="border border-rose-500/50 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/20"
+          className="border border-rose-500/50 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-raised"
         >
           ✗ Incorrecta
         </button>

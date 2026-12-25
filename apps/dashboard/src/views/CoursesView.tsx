@@ -49,7 +49,7 @@ export function CoursesView({ data }: { data: LocalCoursesResponse }) {
                   )}
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="rounded border border-accent/40 bg-accent/[0.09] px-1.5 py-0.5 font-mono text-xs text-accent-soft">
+                      <span className="rounded border border-accent/40 bg-raised px-1.5 py-0.5 font-mono text-xs text-accent-soft">
                         {course.prefix}
                       </span>
                       <h2 className="text-base font-semibold text-fg">{course.name}</h2>

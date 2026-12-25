@@ -144,7 +144,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
           className={`rounded-lg border px-4 py-3 text-sm ${
             feedback.kind === "ok"
               ? "border-emerald-400/35 bg-emerald-400/10 text-emerald-200"
-              : "border-rose-500/35 bg-rose-500/10 text-rose-200"
+              : "border-rose-500/35 bg-raised text-rose-200"
           }`}
         >
           {feedback.text}
@@ -242,7 +242,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
           </div>
 
           {jobType !== "echo" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-amber-400/8 px-3.5 py-2.5 text-xs text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/25 bg-raised px-3.5 py-2.5 text-xs text-amber-200">
               <span className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 shrink-0" />
                 Esta ejecución usa tu suscripción de modelo en el worker local y guarda el prompt
@@ -295,7 +295,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                     type="button"
                     onClick={() => setSelectedId(job.id)}
                     className={`flex w-full items-start justify-between gap-4 border-l-2 px-4 py-2.5 text-left transition-colors ${
-                      isSelected ? "border-accent bg-accent/[0.07]" : "border-transparent hover:bg-raised/60"
+                      isSelected ? "border-accent bg-raised" : "border-transparent hover:bg-raised/60"
                     }`}
                   >
                     <div className="min-w-0">
@@ -339,7 +339,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
                     type="button"
                     disabled={cancelMutation.isPending}
                     onClick={() => cancelMutation.mutate(selected.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-raised px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-line disabled:opacity-60"
                   >
                     <Ban className="h-3.5 w-3.5" />
                     Cancelar trabajo
@@ -385,7 +385,7 @@ export function AgentsView({ client, jobs }: AgentsViewProps) {
               )}
 
               {selected.error && (
-                <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
+                <div className="rounded-lg border border-rose-500/35 bg-raised p-3 text-xs text-rose-200">
                   <p className="font-mono font-semibold">{selected.error.code}</p>
                   <p className="mt-1">{selected.error.message}</p>
                 </div>

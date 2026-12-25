@@ -59,7 +59,7 @@ export function CalendarView({ data }: { data: LocalCalendarResponse }) {
                   <span
                     className={`rounded-md border px-2 py-0.5 text-xs font-medium ${
                       event.is_exam
-                        ? "border-amber-400/35 bg-amber-400/10 text-amber-300"
+                        ? "border-amber-400/35 bg-raised text-amber-300"
                         : "border-line bg-sunken text-slate-300"
                     }`}
                   >

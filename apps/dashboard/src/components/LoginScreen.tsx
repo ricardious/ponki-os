@@ -129,7 +129,7 @@ export function LoginScreen({ onAuthenticated, linking = false, notice = null }:
             {(error ?? notice) && (
               <div
                 role="alert"
-                className="mt-5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200"
+                className="mt-5 rounded-lg border border-rose-500/35 bg-raised px-3.5 py-2.5 text-sm text-rose-200"
               >
                 {error ?? notice}
               </div>

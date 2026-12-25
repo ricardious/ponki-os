@@ -308,7 +308,7 @@ export function Shell({
             type="button"
             onClick={() => onSelect("practice")}
             aria-label={`${pendingPractices} prácticas pendientes`}
-            className="flex items-center whitespace-nowrap border-r border-line bg-amber-400/15 px-3 font-semibold text-amber-200 hover:bg-amber-400/25"
+            className="flex items-center whitespace-nowrap border-r border-line bg-raised px-3 font-semibold text-amber-200 hover:bg-line"
           >
             {pendingPractices}
             <span className="hidden sm:inline">&nbsp;por practicar</span>
@@ -338,7 +338,7 @@ export function Shell({
           type="button"
           onClick={onSignOut}
           aria-label="Cerrar sesión"
-          className="flex items-center gap-1.5 border-l border-line px-3 text-muted hover:bg-rose-500/10 hover:text-rose-300"
+          className="flex items-center gap-1.5 border-l border-line px-3 text-muted hover:bg-raised hover:text-rose-300"
         >
           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="hidden sm:inline" aria-hidden="true">

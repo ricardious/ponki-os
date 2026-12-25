@@ -39,7 +39,7 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
                 onClick={() => setSelectedCourseId(item.course_id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
-                    ? "bg-accent/[0.09] text-fg ring-1 ring-inset ring-accent/50"
+                    ? "bg-raised text-fg ring-1 ring-inset ring-accent/50"
                     : "bg-panel text-slate-400 hover:bg-raised hover:text-slate-200"
                 }`}
               >
@@ -75,7 +75,7 @@ export function KnowledgeView({ data }: { data: LocalKnowledgeResponse }) {
                   </div>
                   <div className="flex items-center gap-1.5 text-xs">
                     {concept.verificacion === "sin-verificar" && (
-                      <span className="rounded border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 text-amber-300">
+                      <span className="rounded border border-amber-400/35 bg-raised px-1.5 py-0.5 text-amber-300">
                         Sin verificar
                       </span>
                     )}

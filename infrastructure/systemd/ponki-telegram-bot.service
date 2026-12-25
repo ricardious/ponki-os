@@ -8,6 +8,7 @@ Type=simple
 WorkingDirectory=@REPO@
 Environment=PONKI_API_URL=@API_URL@
 ExecStart=@REPO@/.venv/bin/ponki bot serve
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
 Restart=always
 RestartSec=30s
 UMask=0077

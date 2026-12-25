@@ -7,5 +7,6 @@ After=ponki-academic-autosubmit.timer
 Type=oneshot
 WorkingDirectory=@REPO@
 ExecStart=@REPO@/.venv/bin/ponki academic autosubmit run --quizzes-only --notify
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
 TimeoutStartSec=4h5min
 UMask=0077

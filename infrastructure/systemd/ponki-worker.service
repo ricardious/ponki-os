@@ -6,6 +6,7 @@ StartLimitIntervalSec=0
 WorkingDirectory=@REPO@
 Environment=PONKI_API_URL=@API_URL@
 ExecStart=@REPO@/.venv/bin/ponki worker start --log-format json
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
 Restart=on-failure
 RestartSec=120
 

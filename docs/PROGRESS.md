@@ -80,6 +80,10 @@ La extensión de Meet está en [ponki-meet](https://github.com/ricardious/ponki-
 - Usar de verdad `/repaso`, `/simulacro`, `/partes` y el aviso de fallos.
 - Desplegar la API y el dashboard, actualizar la PC y probar `/entrar`, `/cerrarsesiones` y `ponki dashboard open`.
 
+### Ideas en pausa
+
+- **PonkiOS también en un VPS:** el VPS para lo que debe estar siempre encendido y la PC solo para entrar a Meet. Falta decidirlo en un ADR (ADR-0001 lo descartó por coste y mantenimiento), probar la instalación en un Linux sin pantalla, dar acceso seguro al dashboard y sincronizar Obsidian. No se ha probado.
+
 ### En tu PC local (operación)
 - Actualizar la PC donde corre PonkiOS con los pasos «De v1 a v2» de [SETUP.md](SETUP.md#actualizar), e instalar `tesseract` y `graphviz`.
 - Cuando decidas activarlo, habilitar `ponki academic autosubmit enable --agent opencode [--auto-quiz]` y probar primero con `--dry-run`.

@@ -45,9 +45,22 @@ Nunca registres ni subas secretos, tokens, cadenas de conexión, sesiones de nav
 
 Código, variables, archivos y commits en inglés. Documentación y comunicación con el propietario en español, salvo convenciones existentes. Usa tests de PostgreSQL aislados, no datos de producción. Al cerrar, informa resumen, archivos, decisiones, comandos, resultados reales de pruebas, limitaciones, dependencias y próximos pasos.
 
+## Publicar una versión
+
+Fusionar a `main` despliega solo la API y el dashboard si cambian sus archivos. La migración, el release y la PC del propietario no son automáticos. Sigue este orden:
+
+1. **PR:** commits pequeños por módulo, sin coautor. Fusiona con el CI en verde y la aprobación del propietario, con merge commit (`gh pr merge --merge`) para conservar los commits.
+2. **Migración, antes de fusionar:** si hay una revisión nueva en `apps/api/migrations/versions/`, avisa al propietario y pide permiso. Crea en Neon la rama de respaldo `pre-<rev>`, migra con `-x app_role=ponki_app`, verifica la revisión y los permisos, y regístrala con `gh variable set PONKI_SCHEMA_REVISION --body <rev>`. Si se omite, `API deploy` falla a propósito ([migrations.md](infrastructure/docs/migrations.md)).
+3. **Después de fusionar:** comprueba que los workflows de `main` terminen en verde y que `/health` responda. Si `API deploy` falló por la migración, migra y relanza esa misma ejecución con `gh run rerun <id> --failed`, para que el commit no quede en rojo.
+4. **Release:** propón la versión y, con la aprobación del propietario, créala con `gh release create vX.Y.Z --target <sha de main>`. Título `vX.Y.Z · resumen` y notas en español: novedades, cómo actualizar y qué falta validar. Una versión no está publicada hasta que existe su release.
+5. **PC del propietario:** se actualiza solo con `./install.sh --update`, que ya incluye `git pull`. PonkiOS corre en otra PC: no inicies sus servicios en la de desarrollo.
+6. **Documentación:** actualiza la versión en `docs/ROADMAP.md` y la revisión de Neon en `docs/PROGRESS.md`.
+
+Al terminar, di qué quedó desplegado, qué no y qué debe hacer el propietario.
+
 ## Estado actual y por dónde empezar
 
-Las Fases 1 a 7 están implementadas y la versión 2 está en preparación (ver el roadmap). Para retomar el trabajo sin contexto previo, lee en este orden:
+Las Fases 1 a 7 están implementadas y la `v2.0.0` está publicada, con validaciones en uso real pendientes (ver el roadmap). Para retomar el trabajo sin contexto previo, lee en este orden:
 
 1. `docs/PROGRESS.md`: lo verificado y la sección **Pendientes** (validaciones, siguiente desarrollo y tareas del propietario).
 2. `docs/ROADMAP.md`: fases y casillas verificadas.

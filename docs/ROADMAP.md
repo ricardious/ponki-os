@@ -1,6 +1,6 @@
 # PonkiOS — Development Roadmap
 
-- Versión publicada: **`v2.1.0`**
+- Versión publicada: **`v2.1.1`**
 - Fases activas: **Fase 7** (cierre del propietario) y **Versión 2** (abajo)
 - Estado: Fases 1–6 implementadas y desplegadas (API en Vercel con auto-deploy, Neon PostgreSQL 18 en rev. `0007`, Dashboard en Cloudflare Pages con auto-deploy); Fase 7 implementada en herramientas y CI/CD, pendiente de validaciones en uso real y rotaciones de seguridad del propietario antes de etiquetar `v1.0.0`. Detalle en [PROGRESS.md](PROGRESS.md).
 

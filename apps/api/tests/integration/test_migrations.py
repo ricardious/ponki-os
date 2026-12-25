@@ -11,6 +11,7 @@ EXPECTED_TABLES = {
     "users",
     "workers",
     "worker_tokens",
+    "dashboard_sessions",
     "jobs",
     "job_events",
     "artifacts",
@@ -77,7 +78,7 @@ async def test_upgrade_from_empty_creates_schema(conn, migrated):
         )
     }
     assert indexes >= EXPECTED_INDEXES
-    assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0006"
+    assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0007"
 
 
 async def test_upgrade_is_reproducible_and_downgrade_is_guarded(conn, migrated, alembic_run):

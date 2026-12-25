@@ -123,6 +123,11 @@ Eventos append-only para transiciones y auditoría. Escribirlos en la misma tran
 - `quiz_attempts`, `quiz_questions` (con `question_key` y `option_key` SHA-256 estables frente a aleatorización), `quiz_results` (campos `correct`, `score`, `max_score` nulos mientras no haya calificación) y `quiz_events` (append-only mediante `reject_row_mutation()`, clave única `(run_id, event_uid)` para sincronización idempotente del outbox local).
 - Rol `ponki_app`: `SELECT, INSERT, UPDATE` en las 6 tablas mutables y solo `SELECT, INSERT` en `quiz_events`.
 
+## Sesiones del dashboard (ADR-0029, migración `0007`)
+
+- `dashboard_sessions`: una fila por código de acceso. Guarda `code_hash` y, tras el canje, `token_hash` (HMAC), con vencimientos y `revoked_at`. Un `CHECK` exige que canje, token y vencimiento aparezcan juntos.
+- El canje es un `UPDATE` condicional atómico. Rol `ponki_app`: `SELECT, INSERT, UPDATE`.
+
 ## Índices iniciales propuestos
 
 - `jobs (user_id, priority DESC, scheduled_at, created_at, id) WHERE status = 'QUEUED'` para adquisición; validar con EXPLAIN.

@@ -1,8 +1,8 @@
 # PonkiOS — Registro de progreso
 
-Registro conciso de lo verificado en `main` y de lo que sigue pendiente en uso real.
+Registro conciso de lo verificado y de lo que sigue pendiente en uso real.
 
-**Última revisión:** 2026-12-12 · `main` = `6977dcd` (PR #1–#40).
+**Última revisión:** 2026-12-24. La tabla y el resumen por fase describen `main` según la revisión del 2026-12-12 (`6977dcd`, PR #1–#40). La versión 2 está en una rama, sin fusionar ni desplegar.
 
 ## Producción y CI/CD
 
@@ -39,7 +39,7 @@ Registro conciso de lo verificado en `main` y de lo que sigue pendiente en uso r
 ### Fase 5 — Academic Intelligence (`v0.5.0`)
 - Notas de estudio para Obsidian desde PDFs y clases ([ADR-0013](decisions/0013-study-notes.md), [evidencia 0008](evidence/0008-study-notes-pilot.md)).
 - Transcripciones anonimizadas desde Google Drive vía `rclone` de solo lectura y clases largas por partes ([ADR-0018](decisions/0018-class-transcripts-from-drive.md), [ADR-0021](decisions/0021-long-classes-and-reasoning-effort.md), [evidencia 0011](evidence/0011-class-transcripts.md)).
-- Extensión `apps/meet-captions` y `ponki classes live` ([ADR-0019](decisions/0019-live-class-captions.md)).
+- Extensión [ponki-meet](https://github.com/ricardious/ponki-meet) y `ponki classes live` ([ADR-0019](decisions/0019-live-class-captions.md)).
 - Fechas anunciadas en clase deduplicadas, base de conocimiento por prerrequisitos y plan de estudio semanal ([ADR-0020](decisions/0020-class-announced-dates.md), [ADR-0022](decisions/0022-course-knowledge-base.md), [ADR-0023](decisions/0023-weekly-study-plan-and-dedupe.md)).
 - `pgvector` descartado ([ADR-0024](decisions/0024-pgvector-not-now.md)).
 - **Motor de cuestionarios IA + práctica nocturna ([ADR-0027](decisions/0027-local-multimodal-ai-quiz-engine-with-mcp.md), [ADR-0028](decisions/0028-auto-draft-and-deadline-fallback-submission.md)):** modos Direct, MCP y Browser, soporte multimodal, evaluación diferida, renombrado completo `benchmark` → `quiz` (migración `0005`), hojas de práctica nocturna con respuestas ocultas (`p:practica`, `/practicar`, exportación HTML offline y resumen en Obsidian).
@@ -51,10 +51,35 @@ Registro conciso de lo verificado en `main` y de lo que sigue pendiente en uso r
 ### Fase 7 — Production (`v1.0.0`)
 - Auditoría de seguridad y 0 vulnerabilidades en `npm audit` ([evidencia 0013](evidence/0013-security-and-readiness.md)), `SECURITY.md`, `ponki doctor`, `ponki backup create/verify/restore`, [OPERATIONS.md](OPERATIONS.md) y despliegue automático de API y Dashboard en `main`.
 
+## Versión 2 (en rama, sin desplegar)
+
+| Área | Qué hay | Cómo se comprobó |
+|---|---|---|
+| Dashboard | Códigos de un uso, sesiones y migración `0007` | Pruebas con PostgreSQL 18 y recorrido en Chrome local |
+| Seguridad | Texto oculto, inyección de prompts y frenos en cuestionarios | Pruebas automatizadas y una muestra pequeña con un modelo real |
+| Estudio | `/repaso`, `/simulacro`, `/dominio` | Pruebas automatizadas |
+| Tareas | `/partes`, OCR y diagramas | Pruebas automatizadas, OCR con Tesseract real y revisión visual de los PDF |
+| Operación | Vuelta atrás, aviso de fallos y control de migraciones | Repositorios simulados y una unidad systemd real |
+| Clases de Drive | Lectura sin descargar el video | Drive real, solo lectura: texto idéntico al del video en una clase ([evidencia 0011](evidence/0011-class-transcripts.md)) |
+| Meet | Entrada, bloqueo de micrófono y cámara, chat | Entrada y bloqueo en Brave real con una página simulada. El chat, solo con pruebas automatizadas |
+| Calendario y frases | iCal y frases por catedrático | Pruebas automatizadas |
+
+La extensión de Meet está en [ponki-meet](https://github.com/ricardious/ponki-meet), con su propio CI en verde.
+
 ## Pendientes reales
 
+### Despliegue de la v2 (ADR-0029 a ADR-0035)
+- Aplicar en Neon las migraciones pendientes hasta `0007` con `-x app_role=ponki_app` **antes** de desplegar la API (este registro solo confirma `0005`), y registrar `PONKI_SCHEMA_REVISION`.
+- Ver pasar el CI en el PR: el job de aislamiento y los paquetes nuevos nunca se han ejecutado en GitHub.
+- Activar `ponki-classes-watch.timer` y probar los botones y los apuntes automáticos de una clase nueva (ADR-0033, ADR-0034).
+- Conectar el calendario con `ponki classes calendar` y comprobar qué clases reconoce.
+- Probar la entrada automática, los subtítulos y el chat con una reunión propia (`ponki classes attend --test`) antes de activar `ponki-classes-attend.timer` (ADR-0034).
+- Crear un cliente OAuth propio para rclone antes de que se retire el compartido (ADR-0018).
+- Usar de verdad `/repaso`, `/simulacro`, `/partes` y el aviso de fallos.
+- Desplegar la API y el dashboard, actualizar la PC y probar `/entrar`, `/cerrarsesiones` y `ponki dashboard open`.
+
 ### En tu PC local (operación)
-- Actualizar el checkout de `/mnt/development/orca/ponki-os` (`git pull --ff-only && uv sync --locked --all-packages`), instalar las unidades nuevas (`install-user-units.sh`) y reiniciar `ponki-worker`, `ponki-telegram-bot` y `ponki-dashboard-bridge`.
+- Actualizar la PC donde corre PonkiOS con los pasos «De v1 a v2» de [SETUP.md](SETUP.md#actualizar), e instalar `tesseract` y `graphviz`.
 - Cuando decidas activarlo, habilitar `ponki academic autosubmit enable --agent opencode [--auto-quiz]` y probar primero con `--dry-run`.
 
 ### Seguridad del propietario (antes de etiquetar `v1.0.0`)
@@ -65,5 +90,5 @@ Registro conciso de lo verificado en `main` y de lo que sigue pendiente en uso r
 ### Validaciones en uso real
 - Primera ejecución real de `ponki academic submit` / `ponki academic autosubmit` (ADR-0012 / ADR-0028).
 - Primera ejecución real de `ponki quiz` y práctica nocturna en `p:practica` (ADR-0027 / ADR-0028).
-- Primera clase real con `apps/meet-captions` y `ponki classes live` (ADR-0019).
+- Primera clase real con Ponki Meet y `ponki classes live` (ADR-0019).
 - Revisión del propietario para etiquetar `v1.0.0`.

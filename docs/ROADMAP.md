@@ -1,7 +1,7 @@
 # PonkiOS — Development Roadmap
 
-- Versión: `0.9.0-rc`
-- Fase activa: **Fase 7 — Production (`v1.0.0`)**
+- Versión publicada: `v1.8.5` · En preparación: **`v2.0.0`**
+- Fases activas: **Fase 7** (cierre del propietario) y **Versión 2** (abajo)
 - Estado: Fases 1–6 implementadas y desplegadas (API en Vercel con auto-deploy, Neon PostgreSQL 18 en rev. `0005`, Dashboard en Cloudflare Pages con auto-deploy); Fase 7 implementada en herramientas y CI/CD, pendiente de validaciones en uso real y rotaciones de seguridad del propietario antes de etiquetar `v1.0.0`. Detalle en [PROGRESS.md](PROGRESS.md).
 
 ## Fase 1 — Foundation (`v0.1.0`)
@@ -27,7 +27,7 @@
 - [x] WhatsApp evaluado y descartado ([ADR-0017](decisions/0017-whatsapp-not-now.md)).
 
 ## Fase 5 — Academic Intelligence (`v0.5.0`)
-- [x] Transcripciones anonimizadas desde Google Drive vía `rclone` de solo lectura ([ADR-0018](decisions/0018-class-transcripts-from-drive.md)) y subtítulos en vivo de Meet ([ADR-0019](decisions/0019-live-class-captions.md)). *(Google Calendar no se requiere.)*
+- [x] Transcripciones anonimizadas desde Google Drive vía `rclone` de solo lectura ([ADR-0018](decisions/0018-class-transcripts-from-drive.md)) y subtítulos en vivo de Meet ([ADR-0019](decisions/0019-live-class-captions.md)). *(Google Calendar se añadió en la versión 2 para el horario.)*
 - [x] Resúmenes por partes, extracción de fechas anunciadas y deduplicación con UEDi ([ADR-0020](decisions/0020-class-announced-dates.md), [ADR-0021](decisions/0021-long-classes-and-reasoning-effort.md), [ADR-0023](decisions/0023-weekly-study-plan-and-dedupe.md)).
 - [x] Notas de estudio enlazadas, mapas por prerrequisitos y plan semanal en Obsidian ([ADR-0013](decisions/0013-study-notes.md), [ADR-0022](decisions/0022-course-knowledge-base.md)).
 - [x] Motor multimodal de cuestionarios Moodle + evaluación diferida + prácticas nocturnas con respuestas ocultas ([ADR-0027](decisions/0027-local-multimodal-ai-quiz-engine-with-mcp.md), [ADR-0028](decisions/0028-auto-draft-and-deadline-fallback-submission.md)).
@@ -43,3 +43,21 @@
 - [x] Monitoreo, copias de seguridad verificadas y recuperación (`ponki doctor`, `ponki backup`, [OPERATIONS.md](OPERATIONS.md)).
 - [x] Despliegue automático en producción de API (Vercel, `api-deploy.yml`) y Dashboard (Cloudflare Pages, `dashboard-deploy.yml`) + migración `0005` aplicada en Neon.
 - [ ] Cierre operativo del propietario: actualizar servicios en la PC Fedora, rotar credenciales S1/S3, primer respaldo cifrado, validaciones reales en UEDi y etiquetado de `v1.0.0`.
+
+## Versión 2 (`v2.0.0`)
+
+Las casillas marcadas están implementadas y pasan pruebas automatizadas en la rama de la v2. No indican uso real.
+
+- [x] Acceso al dashboard con códigos de un uso y sesiones revocables ([ADR-0029](decisions/0029-dashboard-login-codes.md)).
+- [x] Protección contra texto oculto o dirigido a la IA, también en cuestionarios ([ADR-0030](decisions/0030-untrusted-text-and-prompt-injection.md)).
+- [x] Avisos de tareas que solo puede hacer el propietario y lista de partes ([ADR-0014](decisions/0014-telegram-academic-alerts.md)).
+- [x] Repaso espaciado, simulacros y dominio por tema ([ADR-0031](decisions/0031-exam-study.md)).
+- [x] OCR de consignas escaneadas y diagramas que aprovechan la página.
+- [x] Actualización con vuelta atrás, aviso de fallos y control de migraciones ([ADR-0032](decisions/0032-safe-updates-and-failure-notices.md)).
+- [x] Clases nuevas de Drive sin descargar el video y apuntes automáticos ([ADR-0033](decisions/0033-automatic-class-recordings.md), [ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).
+- [x] Horario desde Google Calendar, entrada a Meet y enlaces del chat ([ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md)).
+- [x] Frases aprendidas de cada catedrático ([ADR-0035](decisions/0035-learned-teacher-phrases.md)).
+- [ ] CI en verde en GitHub, con el job de aislamiento.
+- [ ] Prueba en una reunión real de Meet y con el calendario del propietario.
+- [ ] Migrar Neon a `0007`, registrar `PONKI_SCHEMA_REVISION`, fusionar y desplegar.
+- [ ] Actualizar la PC y etiquetar `v2.0.0`.

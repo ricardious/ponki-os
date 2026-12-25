@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conectar Ponki Meet</title>
+<style nonce="{{nonce}}">
+  :root { color-scheme: dark; --red: #ff3b3b; --ok: #7cff9b; --line: #2e2e2e; --muted: #a3a3a3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #080808; color: #ededed; font: 16px/1.55 system-ui, sans-serif; }
+  main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
+  h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 .5rem; }
+  h2 { font-size: 1.1rem; margin: 0 0 .4rem; }
+  p { margin: .4rem 0; }
+  .muted { color: var(--muted); }
+  ol.steps { list-style: none; margin: 2rem 0 0; padding: 0; counter-reset: step; }
+  ol.steps > li { counter-increment: step; border-top: 1px solid var(--line); padding: 1.5rem 0 1.5rem 3.25rem; position: relative; }
+  ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: 1.45rem; width: 2rem; height: 2rem; border: 1px solid #555; border-radius: 50%; display: grid; place-items: center; font-weight: 600; }
+  ol.steps > li.done::before { content: "✓"; border-color: var(--ok); color: var(--ok); }
+  ul { margin: .4rem 0; padding-left: 1.2rem; }
+  .copy { display: flex; gap: .5rem; margin: .6rem 0; }
+  code, input { font: 14px/1.4 ui-monospace, monospace; }
+  .copy code, input { flex: 1; min-width: 0; padding: .6rem .7rem; background: #121212; color: inherit; border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+  button { font: 600 14px system-ui, sans-serif; padding: .6rem 1rem; border-radius: 4px; border: 1px solid #555; background: #1a1a1a; color: inherit; cursor: pointer; }
+  button:hover { background: #262626; }
+  button.main { background: var(--red); border-color: var(--red); color: #080808; }
+  button.main:hover { background: #ff5c5c; }
+  button:disabled, button.main:disabled, button.main:disabled:hover { background: #141414; border-color: var(--line); color: #7d7d7d; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+  a { color: #ff8a80; }
+  .state { min-height: 1.5em; font-weight: 600; }
+  .state.ok { color: var(--ok); }
+  .state.bad { color: #ff8a80; }
+  #wrong { border: 1px solid var(--red); border-radius: 4px; padding: .8rem 1rem; margin-top: 1.5rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Conectar Ponki Meet</h1>
+  <p class="muted">Tres pasos en este navegador. No tienes que copiar ningún token.</p>
+  <p id="wrong" role="alert" hidden>Este navegador no sirve para la extensión. Pon <strong>Brave o Chrome</strong> como navegador predeterminado, cierra esta página y repite <code>uv run ponki classes setup</code>.</p>
+
+  <ol class="steps">
+    <li id="load">
+      <h2>Carga la extensión</h2>
+      <p>Pega esta dirección en una pestaña nueva. El navegador no deja abrirla con un enlace.</p>
+      <div class="copy"><code id="address">chrome://extensions</code><button data-copy="address">Copiar</button></div>
+      <ul>
+        <li>Activa <strong>Modo de desarrollador</strong>, arriba a la derecha.</li>
+        <li>Si ya está Ponki Meet, pulsa <strong>Recargar</strong> en ella. Quita la extensión antigua de PonkiOS, si la tienes.</li>
+        <li>Si no está, pulsa <strong>Cargar descomprimida</strong> y elige esta carpeta:</li>
+      </ul>
+      <div class="copy"><code id="folder">{{folder}}</code><button data-copy="folder">Copiar</button></div>
+      <p>Después vuelve a esta pestaña.</p>
+      <p class="state" id="found" role="status">Esperando la extensión…</p>
+    </li>
+    <li id="pairing">
+      <h2>Conéctala con PonkiOS</h2>
+      <button class="main" id="connect" disabled>Conectar</button>
+      <p class="state" id="paired" role="status"></p>
+    </li>
+    <li id="trying">
+      <h2>Pruébala con una reunión tuya</h2>
+      <p>Abre <a href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer">una reunión nueva</a>, copia su enlace, <strong>sal de ella</strong> y pégalo aquí. PonkiOS entrará durante 5 minutos con el micrófono y la cámara bloqueados. No usa IA ni Telegram.</p>
+      <div class="copy"><input id="link" aria-label="Enlace de la reunión" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off" spellcheck="false"><button id="try" disabled>Probar</button></div>
+      <p><button id="skip" disabled>Terminar sin probar</button></p>
+      <p class="state" id="result" role="status"></p>
+    </li>
+  </ol>
+
+  <section id="next" hidden>
+    <h2>Para que entre sola a tus clases</h2>
+    <p>Conecta tu calendario. La dirección secreta se pega solo en la terminal:</p>
+    <div class="copy"><code id="calendar">uv run ponki classes calendar</code><button data-copy="calendar">Copiar</button></div>
+    <p>Revisa la lista de clases que muestra y luego activa la entrada automática:</p>
+    <div class="copy"><code id="timer">systemctl --user enable --now ponki-classes-attend.timer</code><button data-copy="timer">Copiar</button></div>
+  </section>
+</main>
+<script nonce="{{nonce}}">
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+  const secret = location.hash.slice(1);
+  const chromium = Boolean(window.chrome);
+  $("wrong").hidden = chromium;
+  if (navigator.brave) $("address").textContent = "brave://extensions";
+  else if (navigator.userAgent.includes("Edg/")) $("address").textContent = "edge://extensions";
+
+  const say = (id, text, kind = "") => { $(id).textContent = text; $(id).className = `state ${kind}`; };
+
+  let over = false;
+  function show() {
+    if (over) return;
+    const version = root.dataset.ponkiMeet;
+    const pair = root.dataset.ponkiPair;
+    if (version) {
+      $("load").classList.add("done");
+      say("found", `Extensión detectada (versión ${version}).`, "ok");
+      $("connect").disabled = pair === "working";
+    }
+    if (pair === "working") say("paired", "Conectando…");
+    if (pair === "failed") say("paired", "No se pudo conectar. Comprueba que la terminal siga abierta y repite.", "bad");
+    if (pair === "ok") {
+      $("pairing").classList.add("done");
+      say("paired", "Conectada.", "ok");
+      $("try").disabled = $("skip").disabled = false;
+    }
+  }
+  new MutationObserver(show).observe(root, { attributes: true });
+  setTimeout(show, 300);
+
+  // The browser adds the extension only to pages opened after it was loaded.
+  window.addEventListener("focus", () => { if (chromium && !over && !root.dataset.ponkiMeet) location.reload(); });
+
+  for (const button of document.querySelectorAll("[data-copy]")) {
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($(button.dataset.copy).textContent);
+        button.textContent = "Copiado";
+      } catch {
+        button.textContent = "Cópialo a mano";
+      }
+      setTimeout(() => { button.textContent = "Copiar"; }, 1500);
+    });
+  }
+
+  async function finish(link) {
+    try {
+      const response = await fetch("/ponki-meet/finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ link }),
+      });
+      if (response.status === 400) return say("result", "Ese no es un enlace de Meet, como https://meet.google.com/abc-defg-hij", "bad");
+      if (!response.ok) throw new Error();
+    } catch {
+      return say("result", "PonkiOS no responde. Repite uv run ponki classes setup en la terminal.", "bad");
+    }
+    over = true;
+    $("trying").classList.add("done");
+    $("connect").disabled = $("try").disabled = $("skip").disabled = true;
+    say("result", link ? "PonkiOS abre la reunión ahora. Mira la terminal." : "Listo. Ya puedes cerrar esta página.", "ok");
+    $("next").hidden = false;
+  }
+  $("try").addEventListener("click", () => {
+    const link = $("link").value.trim();
+    if (link) finish(link); else say("result", "Pega primero el enlace de la reunión.", "bad");
+  });
+  $("skip").addEventListener("click", () => finish(""));
+</script>
+</body>
+</html>

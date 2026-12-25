@@ -623,6 +623,18 @@ configure_antigravity() {
 }
 
 # The browser loads the extension from this folder, so it must stay in place (ADR-0034).
+# Open the guided page, only for someone at the terminal of an installed PonkiOS.
+guide_meet() {
+  [[ -t 0 && -t 1 ]] || return 0
+  if [[ ! -x "${UV_PROJECT_ENVIRONMENT:-$REPO_ROOT/.venv}/bin/ponki" ]]; then
+    warn "Cuando instales PonkiOS en esta PC, ejecuta: uv run ponki classes setup"
+    return 0
+  fi
+  cd "$REPO_ROOT"
+  ensure_uv_on_path
+  uv run --no-sync ponki classes setup
+}
+
 install_meet() {
   local folder="$HOME/ponki-meet"
   local before after
@@ -633,8 +645,7 @@ install_meet() {
   if [[ ! -e "$folder" && ! -L "$folder" ]]; then
     step "Descargando Ponki Meet en $folder"
     git clone -- "$MEET_REPO" "$folder" || return 1
-    ok "Abre brave://extensions, activa el modo de desarrollador y carga $folder/extension"
-    printf '%s\n' "Después pega en sus opciones el token de: uv run ponki classes token"
+    ok "Ponki Meet descargado. Para instalarlo en el navegador: uv run ponki classes setup"
     return 0
   fi
   if [[ -L "$folder" || ! -d "$folder/.git" ||
@@ -852,7 +863,7 @@ case "$MODE" in
   telegram-admin) configure_telegram_admin ;;
   agy)     configure_antigravity ;;
   atlas)   install_atlas ;;
-  meet)    install_meet ;;
+  meet)    install_meet && guide_meet ;;
   check)   run_check ;;
   update)  run_update ;;
   rollback) run_rollback ;;

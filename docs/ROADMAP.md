@@ -1,6 +1,6 @@
 # PonkiOS — Development Roadmap
 
-- Versión publicada: **`v2.0.0`** (2026-12-24)
+- Versión publicada: **`v2.1.0`**
 - Fases activas: **Fase 7** (cierre del propietario) y **Versión 2** (abajo)
 - Estado: Fases 1–6 implementadas y desplegadas (API en Vercel con auto-deploy, Neon PostgreSQL 18 en rev. `0007`, Dashboard en Cloudflare Pages con auto-deploy); Fase 7 implementada en herramientas y CI/CD, pendiente de validaciones en uso real y rotaciones de seguridad del propietario antes de etiquetar `v1.0.0`. Detalle en [PROGRESS.md](PROGRESS.md).
 
@@ -61,4 +61,5 @@ Las casillas marcadas están implementadas y pasan pruebas automatizadas. No ind
 - [ ] Prueba en una reunión real de Meet y con el calendario del propietario.
 - [x] Migrar Neon a `0007`, registrar `PONKI_SCHEMA_REVISION`, fusionar y desplegar.
 - [x] Publicar el release `v2.0.0`.
+- [x] Página guiada para instalar y conectar Ponki Meet (`v2.1.0`, [ADR-0034](decisions/0034-automatic-notes-and-class-attendance.md#conexión-guiada)).
 - [ ] Actualizar la PC del propietario.

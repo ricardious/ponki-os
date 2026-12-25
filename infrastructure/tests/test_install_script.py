@@ -369,3 +369,47 @@ fi
     result = _update_agents(tmp_path, "codex")
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "calls").read_text() == "install -g @openai/codex@latest\n"
+
+
+def _run_meet(home: Path, source: Path) -> subprocess.CompletedProcess[str]:
+    env = os.environ | {
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
+        "GIT_ALLOW_PROTOCOL": "file",
+    }
+    (home / "gitconfig").write_text(
+        f'[url "file://{source}"]\n\tinsteadOf = https://github.com/ricardious/ponki-meet.git\n'
+        "[user]\n\tname = t\n\temail = t@example.test\n"
+    )
+    return subprocess.run(  # noqa: S603
+        [str(INSTALL_SCRIPT), "--meet"], capture_output=True, text=True, env=env, check=False
+    )
+
+
+def _commit(repo: Path, text: str) -> None:
+    (repo / "extension").mkdir(parents=True, exist_ok=True)
+    (repo / "extension/manifest.json").write_text(text)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.test"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", text]):
+        subprocess.run([*git, *args], check=True)  # noqa: S603
+
+
+def test_meet_extension_is_cloned_then_updated(tmp_path: Path) -> None:
+    home, source = tmp_path / "home", tmp_path / "source"
+    home.mkdir()
+    _commit(source, "one")
+    first = _run_meet(home, source)
+    assert first.returncode == 0, first.stderr
+    manifest = home / "ponki-meet/extension/manifest.json"
+    assert manifest.read_text() == "one"
+    assert "al día" in _run_meet(home, source).stdout
+    _commit(source, "two")
+    assert "Recargar" in _run_meet(home, source).stdout
+    assert manifest.read_text() == "two"
+
+
+def test_meet_refuses_an_occupied_folder(tmp_path: Path) -> None:
+    (tmp_path / "ponki-meet").mkdir()
+    (tmp_path / "ponki-meet/mine.txt").write_text("keep")
+    assert _run_meet(tmp_path, tmp_path / "none").returncode != 0
+    assert (tmp_path / "ponki-meet/mine.txt").read_text() == "keep"

@@ -40,6 +40,7 @@ from ponki_api.repositories.records import (
     QuizTargetRecord,
     QuizUserDefaultsRecord,
     RecoveryReport,
+    SessionIdentity,
     WorkerIdentity,
     WorkerRecord,
 )
@@ -86,6 +87,7 @@ class FakeStore:
     db_up: bool = True
     workers: dict[UUID, WorkerRecord] = field(default_factory=dict)
     tokens: dict[str, _Token] = field(default_factory=dict)
+    sessions: list[dict[str, Any]] = field(default_factory=list)
     jobs: dict[UUID, JobRecord] = field(default_factory=dict)
     events: list[tuple[UUID, str, dict[str, Any]]] = field(default_factory=list)
     finishes: dict[UUID, _Finish] = field(default_factory=dict)
@@ -172,6 +174,59 @@ class FakeWorkerTokens:
                 tok.revoked = True
                 n += 1
         return n
+
+
+class FakeSessions:
+    def __init__(self, s: FakeStore) -> None:
+        self.s = s
+
+    async def create_code(self, *, user_id, code_hash, ttl):
+        for row in self.s.sessions:
+            if row["user_id"] == user_id and not row["token"]:
+                row["revoked"] = True
+        expires = self.s.now + ttl
+        self.s.sessions.append(
+            {
+                "id": uuid.uuid4(),
+                "user_id": user_id,
+                "code": code_hash,
+                "code_expires": expires,
+                "token": None,
+                "expires": None,
+                "revoked": False,
+            }
+        )
+        return expires
+
+    async def redeem(self, code_hash, *, token_hash, ttl):
+        for row in self.s.sessions:
+            if row["code"] == code_hash and not row["token"] and not row["revoked"]:
+                if row["code_expires"] <= self.s.now:
+                    return None
+                row["token"], row["expires"] = token_hash, self.s.now + ttl
+                return row["expires"]
+        return None
+
+    def _active(self, row):
+        return row["token"] and not row["revoked"] and row["expires"] > self.s.now
+
+    async def resolve(self, token_hash):
+        for row in self.s.sessions:
+            if row["token"] == token_hash and self._active(row):
+                return SessionIdentity(row["id"], row["user_id"])
+        return None
+
+    async def revoke(self, session_id, *, user_id):
+        found = [r for r in self.s.sessions if r["id"] == session_id and self._active(r)]
+        for row in found:
+            row["revoked"] = True
+        return len(found)
+
+    async def revoke_all(self, *, user_id):
+        count = sum(bool(self._active(r)) for r in self.s.sessions)
+        for row in self.s.sessions:
+            row["revoked"] = True
+        return count
 
 
 _IDEMPOTENT_FIELDS = ("type", "payload", "priority", "max_attempts", "scheduled_at", "deadline_at")
@@ -906,6 +961,7 @@ class FakeRepositories:
     users: Any
     workers: FakeWorkers
     worker_tokens: FakeWorkerTokens
+    sessions: FakeSessions
     jobs: FakeJobs
     job_events: FakeEvents
     artifacts: FakeArtifacts
@@ -922,6 +978,7 @@ def fake_factory(store: FakeStore) -> Callable[[], Any]:
             users=None,
             workers=FakeWorkers(store),
             worker_tokens=FakeWorkerTokens(store),
+            sessions=FakeSessions(store),
             jobs=FakeJobs(store),
             job_events=FakeEvents(store),
             artifacts=FakeArtifacts(store),

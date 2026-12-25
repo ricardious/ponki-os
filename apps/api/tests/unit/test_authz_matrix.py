@@ -10,7 +10,7 @@ from ponki_contracts.auth import Role
 from ponki_contracts.routes import ROUTES, Access, Route
 
 PROTECTED = [r for r in ROUTES if r.access is not Access.PUBLIC]
-ADMIN_ONLY = [r for r in ROUTES if r.access is Access.ADMIN]
+ADMIN_ONLY = [r for r in ROUTES if r.access in (Access.ADMIN, Access.ADMIN_ROOT)]
 WORKER_ONLY = [
     r for r in ROUTES if r.access in (Access.WORKER, Access.WORKER_SELF, Access.LEASE_HOLDER)
 ]
@@ -59,6 +59,7 @@ def test_openapi_documents_bearer_security_and_models(settings):
         f"Token {generate_token(Role.ADMIN)}",
         f"Bearer {generate_token(Role.ADMIN)}",  # well-formed, wrong hash
         f"Bearer {generate_token(Role.WORKER)}",  # well-formed, unknown
+        f"Bearer {generate_token(Role.SESSION)}",  # well-formed, unknown
     ],
 )
 def test_invalid_credentials_are_401(client, route, header):

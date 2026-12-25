@@ -9,7 +9,7 @@ about an invalid token.
 from dataclasses import dataclass
 from uuid import UUID
 
-from ponki_api.repositories.interfaces import WorkerTokenRepository
+from ponki_api.repositories.interfaces import SessionRepository, WorkerTokenRepository
 from ponki_api.repositories.records import WorkerIdentity
 from ponki_api.security.tokens import hash_token, verify_token
 from ponki_api.settings import Settings
@@ -20,6 +20,7 @@ from ponki_contracts.auth import AUTH_SCHEME, Role, token_role
 class AdminPrincipal:
     user_id: UUID
     role: Role = Role.ADMIN
+    session_id: UUID | None = None  # set for a dashboard session (ADR-0029)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,12 +52,16 @@ def parse_bearer(authorization: str | None) -> str | None:
 
 
 async def authenticate(
-    token: str, *, settings: Settings, worker_tokens: WorkerTokenRepository | None
+    token: str,
+    *,
+    settings: Settings,
+    worker_tokens: WorkerTokenRepository | None,
+    sessions: SessionRepository | None = None,
 ) -> Principal | None:
     """Return the principal for a valid token, or None.
 
-    ``worker_tokens`` is only consulted for worker tokens; pass None when the token is
-    known to be an admin token to avoid opening a database connection.
+    ``worker_tokens`` and ``sessions`` are only consulted for their own kind of token; pass
+    None for an admin token to avoid opening a database connection.
     """
     role = token_role(token)
     if role is Role.ADMIN:
@@ -67,4 +72,10 @@ async def authenticate(
     if role is Role.WORKER and worker_tokens is not None:
         identity = await worker_tokens.resolve(hash_token(token, settings.pepper_bytes))
         return WorkerPrincipal(identity) if identity is not None else None
+    if role is Role.SESSION and sessions is not None:
+        session = await sessions.resolve(hash_token(token, settings.pepper_bytes))
+        if session is not None and session.user_id == settings.admin_user_id:
+            return AdminPrincipal(
+                user_id=session.user_id, role=Role.SESSION, session_id=session.session_id
+            )
     return None

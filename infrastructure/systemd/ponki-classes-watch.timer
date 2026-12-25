@@ -1,0 +1,10 @@
+[Unit]
+Description=PonkiOS looks for new class recordings every hour
+
+[Timer]
+OnCalendar=*:20
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

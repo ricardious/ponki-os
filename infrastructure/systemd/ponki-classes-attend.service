@@ -1,0 +1,12 @@
+[Unit]
+Description=PonkiOS enters the class on your schedule
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/ponki classes attend
+ExecStopPost=-@REPO@/infrastructure/scripts/notify-failure.sh %n
+TimeoutStartSec=6h
+# The browser it opens must outlive this service.
+KillMode=process
+UMask=0077

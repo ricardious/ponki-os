@@ -54,7 +54,7 @@ Fusionar a `main` despliega solo la API y el dashboard si cambian sus archivos. 
 3. **Después de fusionar:** comprueba que los workflows de `main` terminen en verde y que `/health` responda. Si `API deploy` falló por la migración, migra y relanza esa misma ejecución con `gh run rerun <id> --failed`, para que el commit no quede en rojo.
 4. **Release:** propón la versión y, con la aprobación del propietario, créala con `gh release create vX.Y.Z --target <sha de main>`. Título `vX.Y.Z · resumen` y notas en español: novedades, cómo actualizar y qué falta validar. Una versión no está publicada hasta que existe su release.
 5. **PC del propietario:** se actualiza solo con `./install.sh --update`, que ya incluye `git pull`. PonkiOS corre en otra PC: no inicies sus servicios en la de desarrollo.
-6. **Documentación:** actualiza la versión en `docs/ROADMAP.md` y la revisión de Neon en `docs/PROGRESS.md`.
+6. **Documentación:** si cambia un flujo o una pantalla, actualiza `docs/HOW_IT_WORKS.md`; sus capturas llevan siempre datos inventados. Actualiza también la versión en `docs/ROADMAP.md` y la revisión de Neon en `docs/PROGRESS.md`.
 
 Al terminar, di qué quedó desplegado, qué no y qué debe hacer el propietario.
 

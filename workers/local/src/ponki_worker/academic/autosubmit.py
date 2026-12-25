@@ -42,10 +42,12 @@ from ponki_worker.academic.docx_template import (
 from ponki_worker.academic.draft_pdf import (
     PDF_TEMPLATES,
     PdfTemplate,
+    describe_pdf,
     encode_pdf,
     pdf_escape,
     render_draft_pdf,
 )
+from ponki_worker.academic.handson import needs
 from ponki_worker.academic.moodle import MoodleClient, MoodleError
 from ponki_worker.academic.pdf_profile import PdfProfile
 from ponki_worker.academic.session import write_private
@@ -72,12 +74,16 @@ from ponki_worker.academic.sync import Assignment, Course, Snapshot, plain
 from ponki_worker.academic.writing import WritingProfile
 from ponki_worker.agents.base import AgentOutput, clean_text, session_lock
 from ponki_worker.errors import ConfigurationError, PonkiError
-from ponki_worker.integrations.moodle.vision import ocr_bytes, tesseract_available
+from ponki_worker.handlers import HandlerFailedError
+from ponki_worker.hidden_text import hidden_html, notice
+from ponki_worker.integrations.moodle.vision import ocr_bytes, ocr_pdf, tesseract_available
 from ponki_worker.notes.pdf import read_pdf
 from ponki_worker.notes.vault import NoteCourse, NotesStore, line, render_note, safe_name
 from ponki_worker.telegram import Fmt, TelegramSender, clean_course_name
+from ponki_worker.untrusted import addresses_ai, discredits_itself, fence
 
 STUDY_GUIDE_FILENAME = "study_guide.md"
+MANUAL_TIMEOUT = 600
 ONLINE_TEXT_FILENAME = "online_text.txt"
 MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024
 MAX_PROMPT_ATTACHMENT_CHARS = 18_000
@@ -173,7 +179,8 @@ DraftStatus = Literal[
 
 
 class AutoDraftRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     assignment_id: int
     course_id: int
@@ -190,6 +197,11 @@ class AutoDraftRecord(BaseModel):
     reviewed_source: str = ""
     materials_digest: str = ""
     manual_only: bool = False
+    ai_directed: str = ""  # fragment of the material that gives orders to an AI (ADR-0030)
+    hidden_text: str = ""  # material a person cannot see, or files that could not be checked
+    odd_requests: str = ""  # requests with no academic purpose, quoted by the reviewer
+    review_notes: str = ""  # why the review did not approve a draft the owner asked for
+    discredited: str = ""  # fragment where the draft calls itself void or made by an AI
     chat_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     pdf_template: PdfTemplate | None = None
     statement: str = ""
@@ -221,7 +233,8 @@ class AutoDraftRecord(BaseModel):
 
 
 class AutoDraftState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A field added by a newer version must not make this one fail after a rollback.
+    model_config = ConfigDict(extra="ignore")
 
     first_seen: dict[str, AwareDatetime] = Field(default_factory=dict)
     drafts: dict[str, AutoDraftRecord] = Field(default_factory=dict)
@@ -474,6 +487,7 @@ class LiveAssignmentInfo:
     has_owner_work: bool
     group: bool = False
     brief_digest: str = ""
+    hidden_intro: str = ""  # text of the intro that Moodle does not show
     intro_attachments: list[dict[str, Any]] = field(default_factory=list)
     intro_images: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
@@ -665,6 +679,7 @@ async def inspect_live_assignment(
         has_owner_work=has_owner_work,
         group=group_assignment(item, attempt),
         brief_digest=brief_digest(item),
+        hidden_intro=hidden_html(str(item.get("intro") or "")),
         intro_attachments=attachments,
         intro_images=intro_images,
         problems=problems,
@@ -906,22 +921,23 @@ def build_draft_prompt(
             indent=2,
         ),
         "",
-        "<untrusted_assignment>",
+    ]
+    data = [
         f"Curso: {clean_text(info.course)}",
         f"Tarea: {clean_text(info.name)}",
         f"Enunciado:\n{clean_text(info.intro) or '(sin descripción en Moodle)'}",
     ]
     if attachment_texts:
-        parts.append("\nArchivos adjuntos del enunciado:")
+        data.append("\nArchivos adjuntos del enunciado:")
         for fname, content in attachment_texts:
-            parts.append(f"--- {clean_text(fname)} ---\n{clean_text(content)}")
+            data.append(f"--- {clean_text(fname)} ---\n{clean_text(content)}")
     if image_names:
-        parts.append("\nImágenes del enunciado disponibles en /workspace:")
+        data.append("\nImágenes del enunciado disponibles en /workspace:")
         for img_name in image_names:
-            parts.append(f"- /workspace/{img_name}")
+            data.append(f"- /workspace/{img_name}")
     if docx_slots_text:
         tpl_label = clean_text(docx_template_name or "plantilla.docx")
-        parts.append(
+        data.append(
             f"\nPLANTILLA WORD (.docx) ORIGINAL ({tpl_label}):"
             "\nRellena ÚNICAMENTE los campos necesarios devolviendo `deliverable.template_fills` "
             'como mapa `{"SLOT_ID": "valor"}` usando exactamente los IDs entre corchetes.\n'
@@ -931,7 +947,7 @@ def build_draft_prompt(
             "PonkiOS inyectará tus valores en el .docx original sin tocar estilos, tablas "
             "ni logos:\n" + clean_text(docx_slots_text)
         )
-    parts.append("</untrusted_assignment>")
+    parts.append(fence("untrusted_assignment", "\n".join(data)))
     return "\n".join(parts)
 
 
@@ -953,6 +969,48 @@ async def _call_agent(
         if accepts_images:
             return await run_agent(prompt, timeout_seconds, images=images)  # type: ignore[call-arg]
     return await run_agent(prompt, timeout_seconds)
+
+
+async def _advise(
+    run_agent: AgentRunFn, prompt: str, timeout_seconds: int, images: list[tuple[str, bytes]]
+) -> tuple[str, str]:
+    """Review a draft the owner asked for: odd requests and notes, never a veto.
+
+    The draft is already paid for and only the owner can submit it. Discarding it once cost a
+    delivery, because the reviewer was wrong and nobody could see the work.
+    """
+    try:
+        output = await _call_agent(run_agent, prompt, timeout_seconds, images)
+        if not output.complete:
+            raise brief.IncompleteError(brief.INVALID)
+        verdict = brief.read_verdict(output.summary)
+    except (HandlerFailedError, PonkiError):
+        return "", "No se pudo completar la revisión automática. Revísalo tú con más cuidado."
+    return "\n".join(verdict.odd), "\n".join(verdict.notes)
+
+
+OCR_NOTE = "[Documento escaneado, leído con OCR: puede tener errores de lectura]"
+
+
+async def read_brief(client: MoodleClient, course_id: int, assignment_id: int) -> tuple[str, bool]:
+    """All the text of a brief, and whether every file in it could be read as text or by OCR."""
+    info = await inspect_live_assignment(client, course_id, assignment_id)
+    texts, images, read = await _read_intro_media(
+        client, info.intro_attachments, info.intro_images, ocr=True
+    )
+    seen = await _ocr_image_extracts(images)
+    # `read` counts attached images too, so what is missing is what never arrived.
+    attached = sum(1 for a in info.intro_attachments if _is_image(a))
+    complete = (
+        read == len(info.intro_attachments)
+        and len(images) == attached + len(info.intro_images)
+        and len(seen) == len(images)
+    )
+    return "\n".join([info.intro, *(text for _, text in [*texts, *seen])]), complete
+
+
+def _is_image(item: dict[str, Any]) -> bool:
+    return bool(_image_ext(plain(item.get("filename") or ""), str(item.get("mimetype") or "")))
 
 
 def _staged_image_names(images: list[tuple[str, bytes]]) -> list[str]:
@@ -989,8 +1047,13 @@ async def _read_intro_media(
     intro_images: list[dict[str, Any]] | None = None,
     *,
     docx_templates: list[tuple[str, bytes]] | None = None,
+    hidden: list[str] | None = None,
+    ocr: bool = False,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]], int]:
-    """Download text/PDF/DOCX and image attachments from the assignment intro for context."""
+    """Download text/PDF/DOCX and image attachments from the assignment intro for context.
+
+    ``ocr`` also reads scanned PDFs. It makes mistakes, so nothing unattended may rely on it.
+    """
     texts: list[tuple[str, str]] = []
     images: list[tuple[str, bytes]] = []
     read_from_attachments = 0
@@ -1038,8 +1101,13 @@ async def _read_intro_media(
             try:
                 await client.download(url, dest, expected_size=size)
                 if ext == ".pdf":
-                    doc = read_pdf(dest)
-                    extracted = "\n".join(doc.pages)
+                    try:
+                        extracted = "\n".join(read_pdf(dest).pages)
+                    except ConfigurationError:
+                        scanned = await asyncio.to_thread(ocr_pdf, dest) if ocr else None
+                        if scanned is None:
+                            raise
+                        extracted = OCR_NOTE + "\n" + clean_text(scanned)
                 elif ext == ".docx":
                     raw_docx = dest.read_bytes()
                     extracted = extract_docx_text(raw_docx)
@@ -1055,6 +1123,10 @@ async def _read_intro_media(
                 continue
             if snippet:
                 texts.append((fname, snippet))
+                if hidden is not None and (
+                    found := await asyncio.to_thread(notice, fname, dest.read_bytes())
+                ):
+                    hidden.append(found)
                 budget -= len(snippet)
                 read_from_attachments += 1
 
@@ -1318,6 +1390,8 @@ async def generate_draft_bundle(
                 ),
             )
 
+    # A long assignment took 270 of 300 seconds; the owner is waiting and can stop it.
+    timeout = max(config.timeout_seconds, MANUAL_TIMEOUT) if manual else config.timeout_seconds
     pdf_profile = None
     if profile_path and (info.group or info.takes_files):
         try:
@@ -1336,11 +1410,14 @@ async def generate_draft_bundle(
         raise brief.IncompleteError("Hay material privado pendiente. Usa /hacer para revisarlo.")
     owner_input = "\n".join(filter(None, (materials.instructions, instructions)))
     intro_docx_templates: list[tuple[str, bytes]] = []
+    hidden = [f"Enunciado: «{info.hidden_intro}»"] if info.hidden_intro else []
     attachments, intro_images, read_att_count = await _read_intro_media(
         client,
         info.intro_attachments,
         info.intro_images,
         docx_templates=intro_docx_templates,
+        hidden=hidden,
+        ocr=manual,
     )
     if read_att_count != len(info.intro_attachments) and not (
         materials.files or materials.images or materials.docx_templates
@@ -1385,6 +1462,23 @@ async def generate_draft_bundle(
     brief.require_brief(
         info.name, info.intro, owner_input, attachments, has_images=bool(all_images)
     )
+    ai_directed = addresses_ai(info.name, info.intro, *(text for _, text in attachments))
+    if ai_directed and not manual:
+        # Nobody would look at the result before it is delivered: stop before asking the agent.
+        raise brief.IncompleteError(
+            "El material contiene texto dirigido a una IA. No generé ni envié nada. "
+            f"Léelo con /requisitos {assignment_id} y /archivos {assignment_id}."
+        )
+    if hidden and not manual:
+        raise brief.IncompleteError(
+            "El material tiene texto que no se ve a simple vista, o no pude comprobarlo. "
+            f"No generé ni envié nada. Compáralo con /archivos {assignment_id}."
+        )
+    hands_on = needs("\n".join([info.name, info.intro, *(text for _, text in attachments)]))
+    if hands_on and not manual:
+        raise brief.IncompleteError(
+            f"Esta tarea la tienes que hacer tú: pide {', '.join(hands_on)}. No generé nada."
+        )
     if restyle is not None:
         if (
             not manual
@@ -1433,7 +1527,8 @@ async def generate_draft_bundle(
                 "una lista de bloques JSON sin Markdown. Elige solo los necesarios. "
                 "Cada bloque usa kind y text para heading, paragraph, code, equation (Unicode), "
                 "quote o diagram (código Graphviz DOT válido para diagramas, flujos, grafos o "
-                "arquitectura). Para list o steps usa kind e items (lista de cadenas). "
+                "arquitectura; con más de 6 nodos usa rankdir=TB para que se lea). "
+                "Para list o steps usa kind e items (lista de cadenas). "
                 "Para table usa kind y rows (matriz de cadenas, encabezado primero, hasta "
                 "8 columnas de igual longitud). No repitas la portada ni el título. "
                 "Añade deliverable.cover=true solo si se solicita una portada. "
@@ -1458,7 +1553,7 @@ async def generate_draft_bundle(
         except (ValidationError, OSError):
             raise DraftError("No pude leer /estilo.") from None
         prompt += "\n" + style.prompt()
-        output = await _call_agent(run_agent, prompt, config.timeout_seconds, all_images)
+        output = await _call_agent(run_agent, prompt, timeout, all_images)
         if not output.complete:
             raise DraftError("La respuesta del agente quedó incompleta.")
         if re.search(r'"insufficient"\s*:\s*true', output.summary):
@@ -1473,6 +1568,9 @@ async def generate_draft_bundle(
         elif restyle is None and PDF_TEMPLATES[pdf_template].cover:
             parsed.deliverable.cover = True
 
+    cover_lines = pdf_profile.lines(course_id, group=info.group) if pdf_profile else []
+    if parsed.deliverable.cover:
+        cover_lines.append(f"Fecha: {now.astimezone():%d/%m/%Y}")
     content = parsed.deliverable.content
     if isinstance(content, list) and not (target_ext == ".pdf" and pdf_template):
         raise DraftError("El agente usó bloques fuera de un PDF.")
@@ -1510,6 +1608,13 @@ async def generate_draft_bundle(
             value = pdf_profile.student.get(key)
             if value and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", visible, flags=re.I):
                 raise DraftError("El borrador grupal contiene tu nombre o carné. Revisa el texto.")
+    discredited = discredits_itself(
+        plain_content, Path(parsed.deliverable.filename or "").stem.replace("_", " ")
+    ) or discredits_itself(parsed.deliverable.online_text)
+    if discredited and not manual:
+        raise brief.IncompleteError(
+            "El borrador se declara anulado o hecho por una IA. No guardé ni envié nada."
+        )
     submission = json.dumps(
         {
             "file": (plain_content or parsed.deliverable.online_text.strip())
@@ -1529,27 +1634,46 @@ async def generate_draft_bundle(
     reviewed_source = hashlib.sha256(
         json.dumps(reviewed_source_payload, ensure_ascii=False).encode()
     ).hexdigest()
+    odd_requests = restyle.odd_requests if restyle else ""
+    review_notes = restyle.review_notes if restyle else ""
     if (
         not restyle
         or restyle.reviewed_source != reviewed_source
         or restyle.materials_digest != materials.digest()
     ):
-        verdict = await _call_agent(
-            run_agent,
-            brief.review_prompt(
-                info.name,
-                info.intro,
-                owner_input,
-                attachments,
-                submission,
-                image_names=staged_images,
-            ),
-            config.timeout_seconds,
-            all_images,
+        seen = submission
+        if target_ext == ".pdf" and plain_content:
+            seen = json.dumps(
+                {
+                    **json.loads(submission),
+                    "file": describe_pdf(
+                        info.name,
+                        info.course,
+                        content,
+                        cover=parsed.deliverable.cover,
+                        profile=cover_lines,
+                    ),
+                },
+                ensure_ascii=False,
+            )
+        review = brief.review_prompt(
+            info.name, info.intro, owner_input, attachments, seen, image_names=staged_images
         )
-        if not verdict.complete:
-            raise brief.IncompleteError(brief.INVALID)
-        brief.verify(verdict.summary)
+        if manual:
+            odd_requests, review_notes = await _advise(run_agent, review, timeout, all_images)
+        else:
+            verdict = await _call_agent(run_agent, review, timeout, all_images)
+            if not verdict.complete:
+                raise brief.IncompleteError(brief.INVALID)
+            odd_requests = brief.verify(verdict.summary)
+        if odd_requests and not manual:
+            raise brief.IncompleteError(
+                "La consigna pide algo raro que no parece parte de la tarea. "
+                f"No guardé ni envié nada. Léela con /requisitos {assignment_id}."
+            )
+    if hands_on and not restyle:
+        limit = f"Falta tu parte, que no puedo hacer: {', '.join(hands_on)}."
+        review_notes = "\n".join(filter(None, (limit, review_notes)))
     draft_dir = store.draft_dir(assignment_id)
     version = uuid4().hex if manual else None
     if version:
@@ -1603,7 +1727,7 @@ async def generate_draft_bundle(
                     content if isinstance(content, list) else raw_content,
                     used_template,
                     cover=parsed.deliverable.cover,
-                    profile=pdf_profile.lines(course_id, group=info.group) if pdf_profile else None,
+                    profile=cover_lines,
                 )
             except ValueError:
                 raise DraftError("No pude maquetar el PDF. Prueba otra plantilla.") from None
@@ -1704,6 +1828,11 @@ async def generate_draft_bundle(
         due=due,
         fallback_at=fallback_at,
         status="draft_ready",
+        ai_directed=ai_directed,
+        hidden_text="\n".join(hidden)[:1200],
+        odd_requests=odd_requests,
+        review_notes=review_notes,
+        discredited=discredited,
         brief_digest=info.brief_digest,
         reviewed_source=reviewed_source,
         materials_digest=materials.digest(),

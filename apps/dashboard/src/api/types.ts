@@ -24,6 +24,11 @@ export type JobStatus =
 
 export type AgentMode = "read_only" | "workspace_write";
 
+export interface SessionCreateResponse {
+  token: string;
+  expires_at: string;
+}
+
 export interface HealthResponse {
   status: "ok";
 }

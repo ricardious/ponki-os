@@ -301,6 +301,20 @@ export interface LocalBridgeClient {
   practiceReset(runId: string): Promise<{ run_id: string; reset: boolean }>;
 }
 
+/** Trade the one-use secret of `ponki dashboard open` for the bridge token. */
+export async function pairLocalBridge(baseUrl: string, secret: string): Promise<string> {
+  const response = await fetch(`${normalizeBaseUrl(baseUrl)}/local/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ secret }),
+  });
+  const body = (await response.json()) as { token?: unknown };
+  if (!response.ok || typeof body.token !== "string") {
+    throw new ApiClientError(response.status, "BRIDGE_PAIR", "No se pudo enlazar el puente local.");
+  }
+  return body.token;
+}
+
 export function createLocalBridgeClient(baseUrl: string, token: string): LocalBridgeClient {
   const root = normalizeBaseUrl(baseUrl);
 

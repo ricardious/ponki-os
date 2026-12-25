@@ -15,6 +15,7 @@ import type {
   QuizTargetView,
   QuizUserDefaults,
   QuizUserDefaultsUpdateRequest,
+  SessionCreateResponse,
   HealthResponse,
   JobCancelRequest,
   JobCreateRequest,
@@ -52,6 +53,8 @@ export interface PonkiApiClient {
   readonly baseUrl: string;
   health(): Promise<HealthResponse>;
   status(): Promise<StatusResponse>;
+  createSession(code: string): Promise<SessionCreateResponse>;
+  logout(): Promise<{ revoked: number }>;
   listWorkers(): Promise<WorkerListResponse>;
   registerWorker(body: WorkerRegisterRequest): Promise<WorkerRegisterResponse>;
   listJobs(params?: {
@@ -139,7 +142,9 @@ export function createApiClient(baseUrl: string, token: string): PonkiApiClient 
       const envelope = parsed as Partial<ApiErrorEnvelope> | null;
       const code = envelope?.error?.code ?? `HTTP_${response.status}`;
       const message =
-        envelope?.error?.message ??
+        (envelope?.error?.message === "administrator token required"
+          ? "Esta sesión no puede emitir credenciales. Hazlo en tu PC con `ponki worker register`."
+          : envelope?.error?.message) ??
         (response.status === 401
           ? "Token inválido o revocado."
           : response.status === 403
@@ -155,6 +160,13 @@ export function createApiClient(baseUrl: string, token: string): PonkiApiClient 
     baseUrl: root,
     health: () => request<HealthResponse>("/health", { auth: false }),
     status: () => request<StatusResponse>("/api/v1/status"),
+    createSession: (code) =>
+      request<SessionCreateResponse>("/api/v1/auth/sessions", {
+        method: "POST",
+        body: { code },
+        auth: false,
+      }),
+    logout: () => request<{ revoked: number }>("/api/v1/auth/logout", { method: "POST" }),
     listWorkers: () => request<WorkerListResponse>("/api/v1/workers"),
     registerWorker: (body) =>
       request<WorkerRegisterResponse>("/api/v1/workers/register", { method: "POST", body }),

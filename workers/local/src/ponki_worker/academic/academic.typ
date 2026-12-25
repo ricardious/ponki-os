@@ -14,9 +14,10 @@
 } else if word { rgb("#2f5496") } else if minimal { rgb("#252525") } else if article or tech { black } else if report { rgb("#205687") } else { rgb("#76323e") }
 #let ink = if article or simple or tech { black } else if report { rgb("#153552") } else { rgb("#251d21") }
 #let rule = line(length: 100%, stroke: 0.75pt + accent)
+#let page_top = if tech { 44pt } else { 0.95in }
 #set page(
   paper: "us-letter",
-  margin: if tech { (top: 44pt, bottom: 48pt, left: 51pt, right: 51pt) } else { (x: 1in, y: 0.95in) },
+  margin: if tech { (top: page_top, bottom: 48pt, left: 51pt, right: 51pt) } else { (x: 1in, y: page_top) },
   fill: if tech { rgb("#FFFFFF") } else { auto },
 )
 #set text(
@@ -44,7 +45,7 @@
     }
   ]
 }
-#let tech_org_prefixes = ("Universidad: ", "Facultad: ", "Carrera: ")
+#let tech_org_prefixes = ("Universidad: ", "Facultad: ", "Escuela: ", "Carrera: ")
 #let tech_strip_org(line) = {
   for p in tech_org_prefixes {
     if line.starts-with(p) { return line.slice(p.len()) }
@@ -202,7 +203,23 @@
       ]
     }
   } else if kind == "diagram_svg" {
-    align(center, block(above: 6pt, below: 8pt, image(bytes(value))))
+    // A tall diagram shrinks to fit the rest of the page while it stays readable. Otherwise it
+    // would jump to the next one and leave this one almost blank.
+    layout(area => context {
+      let drawing = image(bytes(value))
+      let natural = measure(drawing)
+      let fit = calc.min(1, area.width / natural.width, area.height * 0.92 / natural.height)
+      // Measured where the text before it ends: its own position already includes the jump.
+      let before = query(selector(<before-diagram>).before(here()))
+      let used = if before.len() > 0 { before.last().location().position().y - page_top } else { 0pt }
+      let left = area.height - used - 60pt // room for its heading and the space around it
+      let remaining = calc.min(1, area.width / natural.width, left / natural.height)
+      let scale = if remaining >= fit * 0.6 { calc.min(fit, remaining) } else { fit }
+      align(center, block(
+        above: 6pt, below: 8pt, breakable: false,
+        image(bytes(value), width: natural.width * scale),
+      ))
+    })
   } else if kind == "hardbreak" or kind == "softbreak" {
     linebreak()
   } else if kind == "hr" {
@@ -272,4 +289,11 @@
     }
   }
 }
-#for node in doc.blocks { render(node) }
+#for (i, node) in doc.blocks.enumerate() {
+  render(node)
+  // An empty block stays on this page; bare metadata would travel with the diagram.
+  let next = doc.blocks.slice(i + 1).find(it => it.kind != "heading")
+  if node.kind != "heading" and next != none and next.kind == "diagram_svg" {
+    block(height: 0pt, above: 0pt, below: 0pt)[#metadata(none) <before-diagram>]
+  }
+}

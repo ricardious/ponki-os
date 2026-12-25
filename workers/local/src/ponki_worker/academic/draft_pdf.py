@@ -12,7 +12,15 @@ import typst
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
-from ponki_worker.academic.document import Document, typeset
+from ponki_worker.academic.document import (
+    NUMBERED,
+    Document,
+    Prose,
+    Table,
+    plain_document,
+    typeset,
+)
+from ponki_worker.academic.pdf_profile import LABELS
 
 PdfTemplate = Literal[
     "minimalista",
@@ -220,6 +228,11 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
     if normalized != body:
         root = SyntaxTreeNode(parser.parse(normalized))
 
+    # Never mix our numbers with the ones the author already wrote.
+    own_numbers = any(
+        node.type == "heading" and node.children and NUMBERED.match(node.children[0].content)
+        for node in root.children
+    )
     section = 0
 
     def convert(node: SyntaxTreeNode) -> dict:
@@ -242,11 +255,15 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
         result = {"kind": kind, "value": [convert(child) for child in node.children]}
         if kind == "heading":
             title = node.children[0].content.strip()
-            numbered = template in {"academico", "laboratorio", "universitaria", "latex"}
+            numbered = not own_numbers and template in {
+                "academico",
+                "laboratorio",
+                "universitaria",
+                "latex",
+            }
             if numbered and not (template == "latex" and title.casefold() == "resumen"):
                 section += 1
-                if not re.match(r"^\d+[.)]?\s", title):
-                    result["value"].insert(0, {"kind": "text", "value": f"{section}. "})
+                result["value"].insert(0, {"kind": "text", "value": f"{section}. "})
         elif kind == "ordered_list":
             result["start"] = int(node.attrs.get("start", 1))
         elif kind in {"link", "image"}:
@@ -261,6 +278,45 @@ def _blocks(body: str, template: PdfTemplate) -> list[dict]:
         return result
 
     return [convert(child) for child in root.children]
+
+
+_DOT_FENCE = re.compile(r"^```(?:dot|graphviz)\s*\n(.*?)^```", re.S | re.M | re.I)
+
+
+def describe_pdf(
+    title: str, course: str, body: str | Document, *, cover: bool, profile: list[str]
+) -> str:
+    """The PDF as its reader sees it, for a reviewer that only gets text.
+
+    Plain text turns a drawn diagram into source code and hides the cover, so complete work was
+    rejected for lacking both. Only the names of the personal fields are told, not their values.
+    """
+
+    def figure(source: str) -> str:
+        drawn = _render_graphviz_svg(source) is not None
+        label = "FIGURA: diagrama ya dibujado en el PDF" if drawn else "CÓDIGO sin dibujar"
+        return f"[{label}. Fuente:\n{source.strip()}\n]"
+
+    if isinstance(body, str):
+        text = _DOT_FENCE.sub(lambda match: figure(match[1]), body)
+    else:
+        parts = []
+        for block in body:
+            if isinstance(block, Table):
+                parts.append("[TABLA]\n" + "\n".join(" | ".join(row) for row in block.rows))
+            elif isinstance(block, Prose) and block.kind == "diagram":
+                parts.append(figure(block.text))
+            elif isinstance(block, Prose) and block.kind == "heading":
+                parts.append(f"# {block.text}")
+            else:
+                parts.append(plain_document([block]))
+        text = "\n\n".join(parts)
+    if not cover:
+        return text
+    present = [line.partition(":")[0] for line in profile]
+    absent = [label for label in (*LABELS.values(), "Fecha") if label not in present]
+    fields = ", ".join([f"curso ({course})", f"título ({title})", *present])
+    return f"[CARÁTULA en página propia con: {fields}. No lleva: {', '.join(absent)}.]\n\n{text}"
 
 
 def render_draft_pdf(

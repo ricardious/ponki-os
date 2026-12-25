@@ -158,6 +158,7 @@ from ponki_worker.classes.partial import open_drive
 from ponki_worker.classes.phrases import PhraseStore, pattern
 from ponki_worker.classes.schedule import GRACE, LINK, Schedule, ScheduleStore, Slot
 from ponki_worker.classes.schedule import describe as describe_slot
+from ponki_worker.classes.setup import SetupPage, extension_folder, guide
 from ponki_worker.classes.transcript import (
     ClassStore,
     Transcript,
@@ -2896,6 +2897,41 @@ def classes_token(ctx: typer.Context) -> None:
     except ConfigurationError as exc:
         raise _abort(str(exc)) from None
     console.print(token, markup=False, highlight=False)
+
+
+@classes_app.command("setup")
+def classes_setup(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option(min=1024, max=65535)] = DEFAULT_PORT,
+) -> None:
+    """Install and connect the browser extension with a guided page on this PC."""
+    state = _state(ctx)
+    try:
+        page = SetupPage(
+            token=load_token(state.agent_paths().config_dir, create=True),
+            receiver_port=port,
+            folder=extension_folder(Path.home()),
+        )
+    except ConfigurationError as exc:
+        raise _abort(str(exc)) from None
+
+    def show(url: str) -> bool:
+        opened = _open_browser(url)
+        console.print("Follow the steps on the page. Leave this terminal open (Ctrl-C to stop).")
+        console.print("If no page opened, copy this address into Brave or Chrome:")
+        console.print(url, markup=False, highlight=False, soft_wrap=True)
+        return opened
+
+    try:
+        done = guide(page, show, seconds=30 * 60)
+    except KeyboardInterrupt:
+        done = False
+    if page.paired:
+        console.print("The extension is connected.")
+    if not done:
+        raise _abort("setup not finished; run it again when you want")
+    if page.link:
+        _try_meeting(state, page.link, 5, port)
 
 
 @classes_app.command("live")

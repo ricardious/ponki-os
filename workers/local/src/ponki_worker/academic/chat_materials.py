@@ -10,6 +10,7 @@ from ponki_worker.academic.autosubmit import AutoDraftStore
 from ponki_worker.academic.sync import Snapshot
 from ponki_worker.agents.base import clean_text, session_lock
 from ponki_worker.errors import ConfigurationError
+from ponki_worker.hidden_text import notice
 from ponki_worker.telegram import TelegramError, TelegramSender
 
 COMMANDS = {"/consigna", "/adjuntar", "/materiales", "/limpiar_materiales"}
@@ -40,6 +41,7 @@ async def manage(
         docx_data: bytes | None = None
         body = ""
         name = ""
+        hidden = ""
         if document is not None:
             if command != "/adjuntar" or len(parts) != 2:
                 return HELP
@@ -70,6 +72,7 @@ async def manage(
                 docx_data = data
             else:
                 body = await asyncio.to_thread(brief.extract, data, suffix)
+            hidden = await asyncio.to_thread(notice, name, data)
         elif command == "/adjuntar":
             return HELP
         store.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -109,6 +112,7 @@ async def manage(
             return (
                 f"Tarea {aid} · Material guardado en la PC. Revisa /materiales {aid}. "
                 f"Para compartirlo con el agente y preparar el trabajo usa {next_step}."
+                + (f"\n⚠️ Texto que no se ve a simple vista · {hidden}" if hidden else "")
             )
     except brief.IncompleteError as exc:
         return str(exc)

@@ -14,6 +14,7 @@ from ponki_contracts.quizzes import QuestionType, QuizQuestionRecord
 from ponki_worker.academic.session import write_private
 from ponki_worker.errors import ConfigurationError
 from ponki_worker.multimodal.capabilities import ProviderCapabilities
+from ponki_worker.untrusted import fence
 
 
 @dataclass(slots=True)
@@ -139,7 +140,7 @@ def ordered_question_image_ids(question: QuizQuestionRecord) -> list[str]:
 
 def build_question_prompt(question: QuizQuestionRecord) -> str:
     """Render a minimal structured prompt inside an explicit untrusted-data boundary."""
-    lines = ["<untrusted_moodle_question>", "Pregunta:"]
+    lines = ["Pregunta:"]
     for blk in question.content:
         if blk.type == "text":
             lines.append(blk.value)
@@ -175,9 +176,8 @@ def build_question_prompt(question: QuizQuestionRecord) -> str:
             else:
                 lines.append(f"- {key}: {choices}")
 
-    lines.append("</untrusted_moodle_question>")
-    lines.append(output_schema_hint(question.question_type))
-    return "\n".join(lines)
+    data = fence("untrusted_moodle_question", "\n".join(lines))
+    return f"{data}\n{output_schema_hint(question.question_type)}"
 
 
 build_compact_question_prompt = build_question_prompt

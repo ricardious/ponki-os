@@ -1103,7 +1103,7 @@ def test_cli_standalone_local_results_status_export_sync_and_remove(tmp_path, mo
         app, ["quiz", "results", prefix, "--local", "--json"], obj=state
     )
     assert res_results_json.exit_code == 0, res_results_json.output
-    parsed_res = json.loads(res_results_json.output)
+    parsed_res = json.loads(_plain(res_results_json.output))
     assert parsed_res["run"]["run_id"] == str(run_id)
     assert parsed_res["results"][0]["question_id"] == "q1"
 
@@ -1258,7 +1258,7 @@ def test_cli_quiz_run_respects_defaults_engine_and_headed_and_inspect(tmp_path, 
     assert captured["payload"].quiz_run_id is not None
     assert captured["headless"] is False
     assert captured["browser_closed"] is True
-    out = json.loads(res_run.output)
+    out = json.loads(_plain(res_run.output))
     assert out["quiz_run_id"] == str(captured["payload"].quiz_run_id)
 
     # Inspect quiz metadata without starting an attempt
@@ -1323,7 +1323,7 @@ def test_cli_quiz_run_respects_defaults_engine_and_headed_and_inspect(tmp_path, 
         obj=state,
     )
     assert res_inspect.exit_code == 0, res_inspect.output
-    info = json.loads(res_inspect.output)
+    info = json.loads(_plain(res_inspect.output))
     assert info["title"] == "Parcial 1"
     assert info["can_start"] is True
     assert inspect_called["engine"] is QuizEngine.PERSISTENT_BROWSER

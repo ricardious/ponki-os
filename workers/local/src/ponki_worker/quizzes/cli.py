@@ -2,11 +2,15 @@
 
 import asyncio
 import importlib.util
+import json
+import shutil
 import stat
+import tempfile
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import typer
@@ -27,6 +31,7 @@ from ponki_contracts.quizzes import (
     QuizExecutionConfig,
     QuizMode,
     QuizMultimodalConfig,
+    QuizSyncGradesPayload,
     QuizTargetCreateRequest,
     QuizTargetStatusUpdateRequest,
     QuizTargetView,
@@ -36,13 +41,16 @@ from ponki_contracts.quizzes import (
     TimeoutPolicy,
 )
 from ponki_worker.agents import agent_problems
+from ponki_worker.agents.antigravity import AntigravityAdapter
 from ponki_worker.errors import ConfigurationError, PonkiError
 from ponki_worker.integrations.moodle.browser import (
     PersistentBrowserService,
     open_manual_login_browser,
 )
+from ponki_worker.integrations.moodle.client import MoodleClient
 from ponki_worker.integrations.moodle.connections import MoodleConnectionManager
 from ponki_worker.integrations.moodle.errors import MoodleTargetError
+from ponki_worker.integrations.moodle.service import MoodleService
 from ponki_worker.integrations.moodle.session import (
     LocalQuizDefaults,
     LocalQuizDefaultsStore,
@@ -50,15 +58,17 @@ from ponki_worker.integrations.moodle.session import (
     MoodleTargetStore,
 )
 from ponki_worker.integrations.moodle.vision import tesseract_available
+from ponki_worker.multimodal.cache import MediaCache
 from ponki_worker.notes import NotesStore
 from ponki_worker.providers.base import ProviderConfigStore
+from ponki_worker.providers.chat import ChatProvider
 from ponki_worker.quizzes.exporter import (
     export_csv_bytes,
     export_excel_bytes,
     export_json_bytes,
     export_zip_bundle_bytes,
 )
-from ponki_worker.quizzes.local_ai import LocalExamPayload, resolve_exam_ai
+from ponki_worker.quizzes.local_ai import ExamAI, LocalAgent, LocalExamPayload, resolve_exam_ai
 from ponki_worker.quizzes.practice import QuizPracticeService
 from ponki_worker.quizzes.runner import QuizRunner
 from ponki_worker.quizzes.storage import LocalQuizStore
@@ -115,6 +125,48 @@ def _run_coro(coro: Any) -> Any:
         raise _abort(str(exc)) from None
 
 
+def _parse_uuid(token: str) -> UUID:
+    try:
+        return UUID(token.strip())
+    except ValueError:
+        raise _abort(f"invalid run UUID: {token}") from None
+
+
+def _resolve_local_run_id(store: LocalQuizStore, token: str) -> str:
+    cleaned = token.strip()
+    if store.load_run(cleaned) is not None:
+        return cleaned
+    low = cleaned.lower()
+    matches = [
+        str(r["run_id"])
+        for r in store.list_runs(limit=500)
+        if str(r["run_id"]).lower().startswith(low)
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise _abort(f"ambiguous local run prefix {token!r}; provide more characters")
+    raise _abort(f"local run {token!r} not found")
+
+
+def _effective_engine(
+    explicit: QuizEngine | None, defaults: LocalQuizDefaults, target: MoodleLabTarget
+) -> QuizEngine:
+    if explicit is not None:
+        return explicit
+    if target.academic_user_id is not None:
+        return QuizEngine.REST
+    return defaults.engine
+
+
+class LocalRunProvider(StrEnum):
+    OPENAI = "openai"
+    OLLAMA = "ollama"
+    OPENCODE = "opencode"
+    CODEX = "codex"
+    ANTIGRAVITY = "antigravity"
+
+
 @targets_app.command("add")
 def targets_add(
     ctx: typer.Context,
@@ -137,6 +189,13 @@ def targets_add(
         bool,
         typer.Option("--prompt-password", help="Prompt hidden password (stored 0600 locally)."),
     ] = False,
+    login_host: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--login-host",
+            help="Authorized external login portal hostname(s) for auto-relogin.",
+        ),
+    ] = None,
     prompt_token: Annotated[
         bool,
         typer.Option("--prompt-token", help="Prompt hidden Moodle Web Service token (0600 local)."),
@@ -172,6 +231,7 @@ def targets_add(
             worker_id=str(worker_creds.worker_id) if worker_creds else None,
             base_url=base_url.rstrip("/"),
             allowed_hosts=[host] if host else [],
+            allowed_login_hosts=[h.strip().lower() for h in (login_host or []) if h.strip()],
             auth_mode=auth_mode,
             username=username,
             password=password_val,
@@ -302,6 +362,40 @@ def targets_set_default(
     console.print(f"[green]✓[/] Marked [bold]{updated.slug}[/] as default for {updated.base_url}.")
 
 
+@targets_app.command("credentials")
+def targets_credentials(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="Registered connection slug.")],
+    username: Annotated[str, typer.Option("--username", "-u", help="Portal username / ID.")],
+    login_host: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--login-host",
+            help="External login portal hostname(s) authorized for local auto-relogin.",
+        ),
+    ] = None,
+) -> None:
+    """Save local auto-login credentials and external login host(s) (mode 0600)."""
+    paths = _root_state(ctx).agent_paths()
+    pwd = typer.prompt(f"Password for {username} on {slug}", hide_input=True)
+    if not pwd:
+        raise _abort("password cannot be empty")
+    try:
+        updated = MoodleTargetStore(paths.config_dir).set_credentials(
+            slug,
+            username=username,
+            password=SecretStr(pwd),
+            login_hosts=login_host,
+        )
+    except MoodleTargetError as exc:
+        raise _abort(str(exc)) from None
+    hosts = ", ".join(sorted(updated.effective_login_hosts()))
+    console.print(
+        f"[green]✓[/] Saved local auto-login credentials for [bold]{slug}[/] "
+        f"(0600; authorized login hosts: {hosts})."
+    )
+
+
 @targets_app.command("quiz-password")
 def targets_quiz_password(
     ctx: typer.Context,
@@ -320,17 +414,79 @@ def targets_quiz_password(
     )
 
 
+@targets_app.command("remove")
+def targets_remove(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="Connection slug to remove locally.")],
+    delete_profile: Annotated[
+        bool,
+        typer.Option(
+            "--delete-profile/--keep-profile",
+            help="Also delete the local persistent browser profile directory for this connection.",
+        ),
+    ] = False,
+) -> None:
+    """Remove a locally registered Moodle connection."""
+    paths = _root_state(ctx).agent_paths()
+    store = MoodleTargetStore(paths.config_dir)
+    existing = store.get(slug)
+    if existing is None or not store.delete(slug):
+        raise _abort(f"connection {slug!r} not found")
+    removed_profile = False
+    if delete_profile:
+        profiles_root = (paths.config_dir / "quizzes" / "profiles").resolve()
+        profile_dir = existing.effective_profile_dir(paths.config_dir).resolve()
+        if profile_dir.is_dir() and profile_dir.is_relative_to(profiles_root):
+            shutil.rmtree(profile_dir)
+            removed_profile = True
+    extra = " and its local browser profile" if removed_profile else ""
+    console.print(f"[green]✓[/] Removed local connection [bold]{slug}[/]{extra}.")
+
+
 @targets_app.command("verify")
 def targets_verify(
     ctx: typer.Context,
     slug: Annotated[str, typer.Argument(help="Connection slug to verify.")],
+    engine: Annotated[
+        QuizEngine | None,
+        typer.Option("--engine", help="Probe transport (rest or persistent_browser)."),
+    ] = None,
+    headed: Annotated[
+        bool,
+        typer.Option(
+            "--headed/--headless",
+            help="Show browser window when verifying with persistent_browser.",
+        ),
+    ] = False,
     sync_api: Annotated[bool, typer.Option("--sync-api/--local-only")] = False,
 ) -> None:
     """Verify session/credentials/token health and update connection status."""
     state = _root_state(ctx)
     paths = state.agent_paths()
     mgr = MoodleConnectionManager(paths.config_dir)
-    res = _run_coro(mgr.probe_connection(slug))
+    use_browser = engine is QuizEngine.PERSISTENT_BROWSER or headed
+    if use_browser:
+
+        async def _probe_browser() -> Any:
+            target = mgr.store.require_authorized(slug)
+            browser_svc = PersistentBrowserService(headless=not headed)
+            client = MoodleClient(
+                target,
+                engine=QuizEngine.PERSISTENT_BROWSER,
+                browser_service=browser_svc,
+                attempt_scope=f"verify-{slug}",
+                config_dir=paths.config_dir,
+            )
+            try:
+                transport = await client.connect()
+                return await mgr.probe_connection(slug, transport_override=transport)
+            finally:
+                await client.close()
+                await browser_svc.close()
+
+        res = _run_coro(_probe_browser())
+    else:
+        res = _run_coro(mgr.probe_connection(slug))
     console.print(
         f"Connection [bold]{res.slug}[/]: [bold]{res.status.value}[/] — {res.detail or 'ok'}",
         markup=True,
@@ -473,10 +629,27 @@ def defaults_set(
     default_target: Annotated[str | None, typer.Option("--target", "-t")] = None,
     mode: Annotated[QuizMode | None, typer.Option("--mode")] = None,
     engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
-    provider: Annotated[AIProviderName | None, typer.Option("--provider")] = None,
+    provider: Annotated[LocalRunProvider | None, typer.Option("--provider")] = None,
     model: Annotated[str | None, typer.Option("--model")] = None,
+    effort: Annotated[
+        str | None,
+        typer.Option("--effort", help="Reasoning effort (used with --provider antigravity)."),
+    ] = None,
     question_timeout_ms: Annotated[int | None, typer.Option("--question-timeout-ms")] = None,
-    exam_timeout_ms: Annotated[int | None, typer.Option("--exam-timeout-ms")] = None,
+    exam_timeout_ms: Annotated[
+        int | None,
+        typer.Option(
+            "--exam-timeout-ms",
+            help="Optional hard upper time limit in ms (default: no 10-min cutoff; up to 4 h).",
+        ),
+    ] = None,
+    min_duration_minutes: Annotated[
+        float | None,
+        typer.Option(
+            "--min-duration-minutes",
+            help="Optional minimum duration in minutes before submitting if finished early.",
+        ),
+    ] = None,
     multimodal: Annotated[bool | None, typer.Option("--multimodal/--no-multimodal")] = None,
     sync_api: Annotated[bool, typer.Option("--sync-api/--local-only")] = False,
     follow_chat: Annotated[
@@ -593,8 +766,12 @@ def quiz_create(
     ] = None,
     mode: Annotated[QuizMode | None, typer.Option("--mode")] = None,
     engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
-    provider: Annotated[AIProviderName | None, typer.Option("--provider")] = None,
+    provider: Annotated[LocalRunProvider | None, typer.Option("--provider")] = None,
     model: Annotated[str | None, typer.Option("--model")] = None,
+    effort: Annotated[
+        str | None,
+        typer.Option("--effort", help="Reasoning effort (used with --provider antigravity)."),
+    ] = None,
     question_timeout_ms: Annotated[int | None, typer.Option("--question-timeout-ms")] = None,
     exam_timeout_ms: Annotated[int | None, typer.Option("--exam-timeout-ms")] = None,
     response_mode: Annotated[ResponseMode | None, typer.Option("--response-mode")] = None,
@@ -667,6 +844,121 @@ def quiz_create(
     )
 
 
+@quiz_app.command("inspect")
+def quiz_inspect(
+    ctx: typer.Context,
+    url: Annotated[
+        str | None, typer.Option("--url", "-u", help="Direct authorized Moodle quiz URL.")
+    ] = None,
+    target: Annotated[str | None, typer.Option("--target", "-t")] = None,
+    quiz_id: Annotated[str | None, typer.Option("--quiz", "-q")] = None,
+    engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
+    headed: Annotated[
+        bool,
+        typer.Option(
+            "--headed/--headless",
+            help="Show browser window when using persistent_browser.",
+        ),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Inspect Moodle quiz metadata locally without starting an attempt or calling AI."""
+    paths = _root_state(ctx).agent_paths()
+    defaults = LocalQuizDefaultsStore(paths.config_dir).load()
+    tstore = MoodleTargetStore(paths.config_dir)
+    attempt_id: str | None = None
+    start_page: int | None = None
+
+    if url is not None:
+        try:
+            parsed, matched = tstore.resolve_url(url, preferred_slug=target)
+        except (MoodleUrlError, MoodleTargetError) as exc:
+            raise _abort(str(exc)) from None
+        target = matched.slug
+        quiz_id = (
+            quiz_id
+            or parsed.quiz_id
+            or (f"attempt-{parsed.attempt_id}" if parsed.attempt_id else None)
+        )
+        attempt_id = parsed.attempt_id
+        start_page = parsed.page
+
+    if not target or not quiz_id:
+        raise _abort("provide either --url or both --target and --quiz")
+
+    try:
+        target_obj = tstore.require_authorized(target)
+    except MoodleTargetError as exc:
+        raise _abort(str(exc)) from None
+
+    eff_engine = _effective_engine(engine, defaults, target_obj)
+    if headed and eff_engine is not QuizEngine.PERSISTENT_BROWSER:
+        eff_engine = QuizEngine.PERSISTENT_BROWSER
+
+    async def _go() -> dict[str, Any]:
+        browser_svc = (
+            PersistentBrowserService(headless=not headed)
+            if eff_engine is QuizEngine.PERSISTENT_BROWSER
+            else None
+        )
+        client = MoodleClient(
+            target_obj,
+            engine=eff_engine,
+            browser_service=browser_svc,
+            attempt_scope=f"inspect-{quiz_id}",
+            config_dir=paths.config_dir,
+        )
+        service: MoodleService | None = None
+        try:
+            transport = await client.connect()
+            with tempfile.TemporaryDirectory(prefix="ponki-quiz-inspect-") as tmp_dir:
+                service = MoodleService(
+                    target_obj,
+                    transport,
+                    quiz_id,
+                    media_cache=MediaCache(Path(tmp_dir), attempt_scope="inspect", enabled=False),
+                    initial_attempt_id=attempt_id,
+                    start_page=start_page,
+                    multimodal_enabled=False,
+                )
+                await service.initialize()
+                fresh_cookies = await transport.session_cookies()
+                if fresh_cookies:
+                    tstore.update_cookies(target_obj.slug, fresh_cookies)
+                info = await service.quiz_info()
+                return {
+                    "target": target_obj.slug,
+                    "engine": eff_engine.value,
+                    **info,
+                }
+        finally:
+            if service is not None:
+                await service.close()
+            else:
+                await client.close()
+            if browser_svc is not None:
+                await browser_svc.close()
+
+    info = _run_coro(_go())
+    if as_json:
+        console.print_json(json.dumps(info, ensure_ascii=False))
+        return
+    table = Table(title=f"Quiz Inspect · {info['target']} ({info['engine']})", show_header=False)
+    for key in (
+        "quiz_id",
+        "title",
+        "available",
+        "can_start",
+        "can_continue",
+        "attempts_left",
+        "attempt_id",
+        "time_limit_ms",
+    ):
+        val = info.get(key)
+        table.add_row(key, "—" if val is None else str(val))
+    console.print(table, markup=False)
+
+
 @quiz_app.command("run")
 def quiz_run_local(
     ctx: typer.Context,
@@ -677,24 +969,56 @@ def quiz_run_local(
     quiz_id: Annotated[str | None, typer.Option("--quiz", "-q")] = None,
     mode: Annotated[QuizMode | None, typer.Option("--mode")] = None,
     engine: Annotated[QuizEngine | None, typer.Option("--engine")] = None,
-    provider: Annotated[AIProviderName | None, typer.Option("--provider")] = None,
+    headed: Annotated[
+        bool,
+        typer.Option(
+            "--headed/--headless",
+            help="Show the browser window when using persistent_browser.",
+        ),
+    ] = False,
+    provider: Annotated[LocalRunProvider | None, typer.Option("--provider")] = None,
     model: Annotated[str | None, typer.Option("--model")] = None,
+    effort: Annotated[
+        str | None,
+        typer.Option("--effort", help="Reasoning effort (used with --provider antigravity)."),
+    ] = None,
     question_timeout_ms: Annotated[int | None, typer.Option("--question-timeout-ms")] = None,
-    exam_timeout_ms: Annotated[int | None, typer.Option("--exam-timeout-ms")] = None,
+    exam_timeout_ms: Annotated[
+        int | None,
+        typer.Option(
+            "--exam-timeout-ms",
+            help="Optional hard upper time limit in ms (default: no 10-min cutoff; up to 4 h).",
+        ),
+    ] = None,
+    min_duration_minutes: Annotated[
+        float | None,
+        typer.Option(
+            "--min-duration-minutes",
+            help="Optional minimum duration in minutes before submitting if finished early.",
+        ),
+    ] = None,
     multimodal: Annotated[bool | None, typer.Option("--multimodal/--no-multimodal")] = None,
+    submit: Annotated[
+        bool,
+        typer.Option(
+            "--submit/--no-submit",
+            help="Submit and close the Moodle attempt when done. "
+            "Use --no-submit to save answers and leave the attempt open.",
+        ),
+    ] = True,
 ) -> None:
     """Execute a quiz directly on this local PC (by --url or --target/--quiz)."""
     paths = _root_state(ctx).agent_paths()
     defaults = LocalQuizDefaultsStore(paths.config_dir).load()
+    tstore = MoodleTargetStore(paths.config_dir)
 
     source_url: str | None = None
     attempt_id: str | None = None
     start_page: int | None = None
 
     if url is not None:
-        tstore = MoodleTargetStore(paths.config_dir)
         try:
-            parsed, matched = tstore.resolve_url(url)
+            parsed, matched = tstore.resolve_url(url, preferred_slug=target)
         except (MoodleUrlError, MoodleTargetError) as exc:
             raise _abort(str(exc)) from None
         target = matched.slug
@@ -710,12 +1034,40 @@ def quiz_run_local(
     if not target or not quiz_id:
         raise _abort("provide either --url or both --target and --quiz")
 
+    try:
+        target_obj = tstore.require_authorized(target)
+    except MoodleTargetError as exc:
+        raise _abort(str(exc)) from None
+
+    eff_engine = _effective_engine(engine, defaults, target_obj)
+    if headed and eff_engine is not QuizEngine.PERSISTENT_BROWSER:
+        eff_engine = QuizEngine.PERSISTENT_BROWSER
+
+    min_duration_ms: int | None = None
+    if min_duration_minutes is not None:
+        if min_duration_minutes < 0:
+            raise _abort("--min-duration-minutes must be >= 0")
+        min_duration_ms = round(min_duration_minutes * 60_000)
+
+    # Do not cut off local quizzes at the 10-minute API default unless explicitly configured.
+    effective_exam_timeout_ms = exam_timeout_ms
+    if effective_exam_timeout_ms is None and (
+        "exam_timeout_ms" not in defaults.execution.model_fields_set
+    ):
+        effective_exam_timeout_ms = 14_400_000
+    if (
+        min_duration_ms is not None
+        and effective_exam_timeout_ms is not None
+        and min_duration_ms >= effective_exam_timeout_ms
+    ):
+        raise _abort("--min-duration-minutes must be smaller than --exam-timeout-ms")
+
     exec_cfg = defaults.execution.model_copy(
         update={
             k: v
             for k, v in (
                 ("question_timeout_ms", question_timeout_ms),
-                ("exam_timeout_ms", exam_timeout_ms),
+                ("exam_timeout_ms", effective_exam_timeout_ms),
             )
             if v is not None
         }
@@ -730,39 +1082,79 @@ def quiz_run_local(
         if multimodal is not None
         else defaults.multimodal
     )
-    if provider or model:
-        defaults = defaults.model_copy(
-            update={
-                "follow_chat": False,
-                "provider": provider or defaults.provider,
-                "model": model or defaults.model,
-            }
+    if provider is LocalRunProvider.ANTIGRAVITY:
+        adapter = AntigravityAdapter(paths, model=model, effort=effort)
+        if prob := adapter.problem():
+            raise _abort(f"antigravity: {prob}")
+        eff_model = adapter.model() or "default"
+        ai = ExamAI(
+            LocalAgent.ANTIGRAVITY,
+            eff_model,
+            f"Antigravity · {eff_model}",
+            ChatProvider(adapter, paths, eff_model),
         )
-    ai = resolve_exam_ai(paths, defaults)
-    if ai.override and ai.override.adapter.problem():
-        raise _abort("Check ponki agent status before starting.")
+    else:
+        if provider or model:
+            defaults = defaults.model_copy(
+                update={
+                    "follow_chat": False,
+                    "provider": AIProviderName(provider.value) if provider else defaults.provider,
+                    "model": model or defaults.model,
+                }
+            )
+        ai = resolve_exam_ai(paths, defaults)
+        if ai.override and ai.override.adapter.problem():
+            raise _abort("Check ponki agent status before starting.")
+    eff_mode = mode or defaults.mode
+    if ai.provider is LocalAgent.ANTIGRAVITY and eff_mode is not QuizMode.DIRECT:
+        raise _abort("antigravity supports --mode direct only")
     payload = LocalExamPayload(
+        quiz_run_id=uuid4(),
         target=target,
         quiz_id=quiz_id,
         source_url=source_url,
         moodle_attempt_id=attempt_id,
         start_page=start_page,
-        mode=mode or defaults.mode,
-        engine=engine or QuizEngine.REST,
+        mode=eff_mode,
+        engine=eff_engine,
         provider=ai.provider,
         model=ai.model,
         execution=exec_cfg,
         multimodal=mm_cfg,
     )
-    runner = QuizRunner(config_dir=paths.config_dir, data_dir=paths.data_dir)
-    result = _run_coro(runner.execute(payload, provider_override=ai.override))
+
+    async def _run_local() -> Any:
+        browser_svc = (
+            PersistentBrowserService(headless=not headed)
+            if eff_engine is QuizEngine.PERSISTENT_BROWSER
+            else None
+        )
+        try:
+            runner = QuizRunner(
+                config_dir=paths.config_dir,
+                data_dir=paths.data_dir,
+                browser_service=browser_svc,
+            )
+            return await runner.execute(
+                payload,
+                provider_override=ai.override,
+                leave_open=not submit,
+                min_duration_ms=min_duration_ms,
+            )
+        finally:
+            if browser_svc is not None:
+                await browser_svc.close()
+
+    result = _run_coro(_run_local())
     console.print_json(result.model_dump_json())
 
 
 @quiz_app.command("status")
 def quiz_status(
     ctx: typer.Context,
-    run_id: Annotated[UUID | None, typer.Argument(help="Optional quiz run UUID.")] = None,
+    run_id: Annotated[
+        str | None, typer.Argument(help="Optional quiz run UUID (or prefix).")
+    ] = None,
     local_only: Annotated[
         bool, typer.Option("--local", help="Read local SQLite runs only.")
     ] = False,
@@ -771,8 +1163,12 @@ def quiz_status(
     state = _root_state(ctx)
     if local_only:
         store = LocalQuizStore(state.agent_paths().data_dir)
-        runs = [store.load_run(str(run_id))] if run_id else store.list_runs()
-        runs = [r for r in runs if r is not None]
+        if run_id is not None:
+            full_id = _resolve_local_run_id(store, run_id)
+            loaded = store.load_run(full_id)
+            runs = [loaded] if loaded is not None else []
+        else:
+            runs = store.list_runs()
         table = Table(title="Local Quiz Runs")
         for col in ("Run ID", "Target", "Quiz", "Mode", "Model", "Exec", "Eval"):
             table.add_column(col)
@@ -789,12 +1185,13 @@ def quiz_status(
         console.print(table, markup=False)
         return
 
+    parsed_id = _parse_uuid(run_id) if run_id is not None else None
     admin = _admin_token()
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            if run_id is not None:
-                return [await client.get_quiz_run(run_id)]
+            if parsed_id is not None:
+                return [await client.get_quiz_run(parsed_id)]
             return (await client.list_quiz_runs()).items
 
     items = _run_coro(go())
@@ -837,16 +1234,59 @@ def quiz_cancel(
 @quiz_app.command("results")
 def quiz_results(
     ctx: typer.Context,
-    run_id: Annotated[UUID, typer.Argument(help="Quiz run UUID.")],
+    run_id: Annotated[str, typer.Argument(help="Quiz run UUID (or local prefix).")],
+    local_only: Annotated[
+        bool, typer.Option("--local", help="Read results from local SQLite store only.")
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Inspect persisted questions, AI answers, timings, and evaluation metrics."""
     state = _root_state(ctx)
+    if local_only:
+        store = LocalQuizStore(state.agent_paths().data_dir)
+        full_id = _resolve_local_run_id(store, run_id)
+        run_meta = store.load_run(full_id)
+        if run_meta is None:
+            raise _abort(f"local run {run_id!r} not found")
+        questions = store.load_questions(full_id)
+        results = store.load_results(full_id)
+        if as_json:
+            payload = {
+                "run": run_meta,
+                "questions": [q.model_dump(mode="json") for q in questions],
+                "results": [r.model_dump(mode="json") for r in results],
+            }
+            console.print_json(json.dumps(payload, ensure_ascii=False))
+            return
+        table = Table(
+            title=(
+                f"Local Quiz {full_id} "
+                f"({run_meta['execution_status']} / {run_meta['evaluation_status']})"
+            )
+        )
+        for col in ("#", "QID", "Type", "Status", "Correct", "Score", "Total ms"):
+            table.add_column(col)
+        for res in results:
+            corr = "pending" if res.correct is None else ("yes" if res.correct else "no")
+            score = "—" if res.score is None else f"{res.score:g}/{res.max_score or 1:g}"
+            table.add_row(
+                str(res.question_index + 1),
+                res.question_id,
+                res.question_type.value,
+                res.status.value,
+                corr,
+                score,
+                f"{res.total_ms:.1f}",
+            )
+        console.print(table, markup=False)
+        return
+
+    parsed_id = _parse_uuid(run_id)
     admin = _admin_token()
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.get_quiz_results(run_id)
+            return await client.get_quiz_results(parsed_id)
 
     data = _run_coro(go())
     if as_json:
@@ -878,15 +1318,65 @@ def quiz_results(
 @quiz_app.command("sync-grades")
 def quiz_sync_grades(
     ctx: typer.Context,
-    run_id: Annotated[UUID, typer.Argument(help="Quiz run UUID.")],
+    run_id: Annotated[str, typer.Argument(help="Quiz run UUID (or local prefix).")],
+    local_only: Annotated[
+        bool, typer.Option("--local", help="Fetch deferred Moodle grades locally without API.")
+    ] = False,
+    headed: Annotated[
+        bool,
+        typer.Option(
+            "--headed/--headless",
+            help="Show browser window when syncing locally with persistent_browser.",
+        ),
+    ] = False,
 ) -> None:
-    """Queue deferred Moodle grade sync without re-running the exam or spending AI tokens."""
+    """Sync deferred Moodle grades without re-running the exam or spending AI tokens."""
     state = _root_state(ctx)
+    if local_only:
+        paths = state.agent_paths()
+        store = LocalQuizStore(paths.data_dir)
+        full_id = _resolve_local_run_id(store, run_id)
+        run_meta = store.load_run(full_id)
+        if run_meta is None:
+            raise _abort(f"local run {run_id!r} not found")
+        payload = QuizSyncGradesPayload(
+            quiz_run_id=_parse_uuid(full_id),
+            target=str(run_meta["target_slug"]),
+            quiz_id=str(run_meta["quiz_id"]),
+            moodle_attempt_id=run_meta.get("moodle_attempt_id"),
+        )
+        uses_browser = run_meta.get("engine") == QuizEngine.PERSISTENT_BROWSER.value or headed
+
+        async def _sync_local() -> Any:
+            browser_svc = PersistentBrowserService(headless=not headed) if uses_browser else None
+            try:
+                runner = QuizRunner(
+                    config_dir=paths.config_dir,
+                    data_dir=paths.data_dir,
+                    browser_service=browser_svc,
+                )
+                return await runner.sync_deferred_grades(
+                    payload,
+                    engine_override=QuizEngine.PERSISTENT_BROWSER if headed else None,
+                )
+            finally:
+                if browser_svc is not None:
+                    await browser_svc.close()
+
+        res = _run_coro(_sync_local())
+        acc = f"{res.accuracy * 100:.1f}%" if res.accuracy is not None else "pending"
+        console.print(
+            f"[green]✓[/] Synced local grades for [bold]{full_id}[/]: "
+            f"evaluation={res.evaluation_status.value}, accuracy={acc}."
+        )
+        return
+
+    parsed_id = _parse_uuid(run_id)
     admin = _admin_token()
 
     async def go() -> Any:
         async with state.client(admin) as client:
-            return await client.sync_quiz_grades(run_id)
+            return await client.sync_quiz_grades(parsed_id)
 
     resp = _run_coro(go())
     console.print(
@@ -939,6 +1429,7 @@ def quiz_export(
     evidence_dir: Path | None = None
     if local_only:
         store = LocalQuizStore(paths.data_dir)
+        run_id = _resolve_local_run_id(store, run_id)
         run_meta = store.load_run(run_id)
         if run_meta is None:
             raise _abort(f"local run {run_id} not found")

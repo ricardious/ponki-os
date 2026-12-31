@@ -61,6 +61,8 @@ class DirectQuizRunner:
         on_progress: ProgressCallback | None = None,
         max_questions: int = 500,
         leave_held_open: bool = False,
+        leave_open: bool = False,
+        min_duration_ms: int | None = None,
     ) -> None:
         self.run_id = run_id
         self.payload = payload
@@ -72,6 +74,8 @@ class DirectQuizRunner:
         self.on_progress = on_progress
         self.max_questions = max_questions
         self.leave_held_open = leave_held_open
+        self.leave_open = leave_open
+        self.min_duration_ms = min_duration_ms
         try:
             sig = inspect.signature(provider.solve)
             self._accepts_prompt_override = "prompt_override" in sig.parameters or any(
@@ -98,6 +102,7 @@ class DirectQuizRunner:
         aborted_error: str | None = None
         cancelled = False
         partial = False
+        completed_quiz = False
         agent_version: str | None = None
         cumulative = self.payload.execution.context_mode is ContextMode.CUMULATIVE
 
@@ -138,6 +143,7 @@ class DirectQuizRunner:
                     break
             raw_ext_ms = (time.monotonic() - ext_start) * 1000.0
             if question is None:
+                completed_quiz = True
                 break
 
             questions.append(question)
@@ -207,7 +213,11 @@ class DirectQuizRunner:
                     partial = True
                     break
             if not has_more:
+                completed_quiz = True
                 break
+
+        if not cancelled and not aborted_error and not completed_quiz:
+            partial = True
 
         if not cancelled and not questions and not aborted_error:
             aborted_error = (
@@ -215,10 +225,29 @@ class DirectQuizRunner:
                 "Revisa el intento directamente en UEDi."
             )
 
-        # Close attempt cleanly only if at least one question was read (never submit a 0/0 blank).
-        left_open = self.leave_held_open and any(r.error_code == HELD for r in results)
+        # Only submit if the full quiz was traversed cleanly without timeout, abort, or leave_open.
+        left_open = (
+            self.leave_open
+            or partial
+            or bool(aborted_error)
+            or not completed_quiz
+            or (self.leave_held_open and any(r.error_code == HELD for r in results))
+        )
         if not cancelled and questions and not left_open:
-            await self.service.finish_quiz()
+            if self.min_duration_ms:
+                rem_ms: int | None = None
+                try:
+                    rem_ms = await self.service.remaining_time()
+                except Exception:
+                    rem_ms = None
+                if await self.timer.wait_for_min_duration(
+                    self.min_duration_ms,
+                    moodle_remaining_ms=rem_ms,
+                    cancel_event=self.cancel_event,
+                ):
+                    cancelled = True
+            if not cancelled:
+                await self.service.finish_quiz()
 
         if cancelled:
             exec_status = ExecutionStatus.CANCELLED

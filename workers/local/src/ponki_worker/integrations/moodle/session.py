@@ -34,6 +34,7 @@ class MoodleLabTarget(BaseModel):
     label: str = Field(min_length=1, max_length=120)
     base_url: str = Field(min_length=8, max_length=500)
     allowed_hosts: list[str] = Field(default_factory=list)
+    allowed_login_hosts: list[str] = Field(default_factory=list)
     auth_mode: MoodleAuthMode = MoodleAuthMode.PERSISTENT_SESSION
     worker_id: str | None = None
     account_label: str | None = None
@@ -60,6 +61,11 @@ class MoodleLabTarget(BaseModel):
         host = (urlparse(self.base_url).hostname or "").lower()
         return frozenset({h.lower() for h in [*self.allowed_hosts, host] if h})
 
+    def effective_login_hosts(self) -> frozenset[str]:
+        """Hosts where local auto-login credentials may be submitted (Moodle + explicit SSO)."""
+        extra = {h.strip().lower() for h in self.allowed_login_hosts if h.strip()}
+        return self.effective_allowed_hosts() | extra
+
     def effective_profile_dir(self, config_dir: Path) -> Path:
         if self.profile_dir:
             return Path(self.profile_dir).expanduser()
@@ -77,6 +83,7 @@ class MoodleLabTarget(BaseModel):
             "account_label": self.account_label,
             "base_url": self.base_url,
             "allowed_hosts": sorted(self.effective_allowed_hosts()),
+            "allowed_login_hosts": sorted(self.effective_login_hosts()),
             "auth_mode": self.auth_mode.value,
             "worker_id": self.worker_id,
             "is_default": self.is_default,
@@ -256,6 +263,24 @@ class MoodleTargetStore:
         existing = self.require_authorized(slug)
         updated_map = {**existing.quiz_passwords, quiz_id: password}
         updated = existing.model_copy(update={"quiz_passwords": updated_map})
+        self.save(updated)
+        return updated
+
+    def set_credentials(
+        self,
+        slug: str,
+        *,
+        username: str,
+        password: SecretStr,
+        login_hosts: list[str] | None = None,
+    ) -> MoodleLabTarget:
+        """Store local auto-login credentials and optional external login hosts (mode 0600)."""
+        existing = self.require_authorized(slug)
+        updates: dict[str, object] = {"username": username.strip(), "password": password}
+        if login_hosts is not None:
+            cleaned = sorted({h.strip().lower() for h in login_hosts if h.strip()})
+            updates["allowed_login_hosts"] = cleaned
+        updated = existing.model_copy(update=updates)
         self.save(updated)
         return updated
 

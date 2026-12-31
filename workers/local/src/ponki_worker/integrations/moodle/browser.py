@@ -3,7 +3,9 @@
 import asyncio
 import importlib.util
 import logging
+import os
 import shutil
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +32,14 @@ def _prepare_profile_dir(target: MoodleLabTarget, config_dir: Path | None) -> Pa
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
     profile.chmod(0o700)
     return profile
+
+
+def _ensure_valid_tmpdir() -> None:
+    """Fall back to /tmp if inherited TMPDIR points to a missing directory (Playwright mkdtemp)."""
+    raw = os.environ.get("TMPDIR")
+    if raw and not Path(raw).is_dir():
+        fallback = "/tmp" if Path("/tmp").is_dir() else tempfile.gettempdir()  # noqa: S108
+        os.environ["TMPDIR"] = fallback
 
 
 def playwright_installed() -> bool:
@@ -80,6 +90,7 @@ class PersistentBrowserService:
             return
         from playwright.async_api import async_playwright
 
+        _ensure_valid_tmpdir()
         self._pw = await async_playwright().start()
         launch_kwargs: dict[str, Any] = {"headless": self.headless}
         chrome = system_browser_binary()
@@ -118,6 +129,7 @@ class PersistentBrowserService:
             from playwright.async_api import async_playwright
 
             if self._pw is None:
+                _ensure_valid_tmpdir()
                 self._pw = await async_playwright().start()
             profile = await asyncio.to_thread(_prepare_profile_dir, target, config_dir)
             launch_kwargs: dict[str, Any] = {
@@ -205,6 +217,7 @@ async def open_manual_login_browser(
     if chrome and "chrome" in chrome:
         launch_kwargs["executable_path"] = chrome
 
+    _ensure_valid_tmpdir()
     pw = await async_playwright().start()
     context: Any = None
     cookies: dict[str, str] = {}

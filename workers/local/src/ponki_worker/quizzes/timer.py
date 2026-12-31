@@ -123,3 +123,40 @@ class QuizTimer:
             return
         with suppress(TimeoutError):
             await asyncio.wait_for(cancel_event.wait(), timeout=wait_s)
+
+    async def wait_for_min_duration(
+        self,
+        min_duration_ms: int | None,
+        *,
+        moodle_remaining_ms: int | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> bool:
+        """Wait before final submission until ``min_duration_ms`` has elapsed.
+
+        Never exceeds Moodle's remaining timer (keeping a 15 s safety margin) or
+        ``exam_deadline`` minus ``submission_reserve_ms``. Returns ``True`` if
+        cancelled while waiting, ``False`` otherwise.
+        """
+        if not min_duration_ms or min_duration_ms <= 0:
+            return False
+        wait_ms = float(min_duration_ms) - self.exam_deadline.elapsed_ms()
+        if wait_ms <= 0:
+            return False
+        caps: list[float] = [
+            float(self.exam_deadline.remaining_ms() - self.config.submission_reserve_ms)
+        ]
+        if moodle_remaining_ms is not None and moodle_remaining_ms > 0:
+            safety_ms = max(15_000, self.config.submission_reserve_ms)
+            caps.append(float(moodle_remaining_ms - safety_ms))
+        wait_ms = min(wait_ms, *caps)
+        if wait_ms <= 0:
+            return False
+        wait_s = wait_ms / 1000.0
+        if cancel_event is None:
+            await asyncio.sleep(wait_s)
+            return False
+        try:
+            await asyncio.wait_for(cancel_event.wait(), timeout=wait_s)
+            return True
+        except TimeoutError:
+            return False

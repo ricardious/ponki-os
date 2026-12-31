@@ -127,6 +127,8 @@ class QuizRunner:
         target_override: MoodleLabTarget | None = None,
         downloader_transport: Any = None,
         leave_held_open: bool = False,
+        leave_open: bool = False,
+        min_duration_ms: int | None = None,
     ) -> QuizJobResult:
         run_id = str(payload.quiz_run_id or uuid.uuid4())
         cancel = cancel_event or asyncio.Event()
@@ -279,6 +281,8 @@ class QuizRunner:
                 on_question_done=on_question_done,
                 on_progress=on_progress,
                 leave_held_open=leave_held_open,
+                leave_open=leave_open,
+                min_duration_ms=min_duration_ms,
             )
 
             exam_t0 = time.monotonic()
@@ -472,6 +476,7 @@ class QuizRunner:
         *,
         transport_override: MoodleTransport | None = None,
         target_override: MoodleLabTarget | None = None,
+        engine_override: Any = None,
     ) -> QuizJobResult:
         """Independent deferred grade fetch — never re-runs the exam or spends AI tokens."""
         t0 = time.monotonic()
@@ -486,12 +491,14 @@ class QuizRunner:
         engine_str = (local_run or {}).get("engine") or "rest"
         from ponki_contracts.quizzes import QuizEngine
 
+        resolved_engine = engine_override or QuizEngine(engine_str)
         client = MoodleClient(
             target,
-            engine=QuizEngine(engine_str),
+            engine=resolved_engine,
             browser_service=self._browser_service,
             transport=transport_override,
             attempt_scope=f"sync-{run_id[:12]}",
+            config_dir=self.config_dir,
         )
         service: MoodleService | None = None
         try:

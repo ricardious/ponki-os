@@ -2,7 +2,7 @@
 
 Esta guía muestra cada flujo con un diagrama. Las capturas usan **datos inventados**. Lo que aún falta validar en uso real está en [Pendientes](PROGRESS.md#pendientes-reales).
 
-[Mapa](#mapa-general) · [Dashboard](#el-dashboard) · [Entrar](#entrar-sin-copiar-el-token) · [Trabajos](#trabajos-y-aprobaciones) · [Tareas](#tareas-de-uedi) · [Clases](#clases) · [Estudio](#estudio) · [Publicar](#publicar-una-versión)
+[Mapa](#mapa-general) · [Dashboard](#el-dashboard) · [Entrar](#entrar-sin-copiar-el-token) · [Trabajos](#trabajos-y-aprobaciones) · [Tareas](#tareas-de-uedi) · [Cuestionarios](QUIZ_ENGINE.md) · [Clases](#clases) · [Estudio](#estudio) · [Publicar](#publicar-una-versión)
 
 ## Los repositorios
 
@@ -136,7 +136,7 @@ flowchart TD
     Live -->|No| Send
 ```
 
-Las ventanas cortas y los cuestionarios tienen reglas propias en [ADR-0028](decisions/0028-auto-draft-and-deadline-fallback-submission.md). La protección contra texto malicioso está en [ADR-0030](decisions/0030-untrusted-text-and-prompt-injection.md).
+Las ventanas cortas y los cuestionarios tienen reglas propias en [ADR-0028](decisions/0028-auto-draft-and-deadline-fallback-submission.md). El detalle técnico de cómo el motor recolecta, clasifica, responde y envía cuestionarios de Moodle está en [Motor de cuestionarios](QUIZ_ENGINE.md). La protección contra texto malicioso está en [ADR-0030](decisions/0030-untrusted-text-and-prompt-injection.md).
 
 ## Clases
 

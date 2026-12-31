@@ -17,7 +17,7 @@ import httpx
 
 from ponki_contracts.moodle_url import LOCAL_HTTP_HOSTS, is_blocked_ssrf_ip
 from ponki_contracts.quizzes import MoodleAuthMode, QuestionType, QuizQuestionRecord
-from ponki_worker.integrations.moodle.auth import detect_auth_challenge
+from ponki_worker.integrations.moodle.auth import detect_auth_challenge, has_mfa_or_captcha
 from ponki_worker.integrations.moodle.errors import (
     MoodleAccessDeniedError,
     MoodleAuthError,
@@ -250,6 +250,7 @@ class BrowserMoodleTransport:
         self.wait_timeout_seconds = wait_timeout_seconds
         self._extract_js = load_extract_script()
         self._site = target.base_url.rstrip("/")
+        self._login_hosts = target.effective_login_hosts()
 
     def _assert_same_site(self, url: str) -> None:
         parsed = urlparse(url)
@@ -316,6 +317,121 @@ class BrowserMoodleTransport:
         })()"""
         return bool(await self.session.evaluate(js))
 
+    def _is_authorized_login_url(self, url: str) -> bool:
+        parsed = urlparse(url)
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower()
+        if not host or host not in self._login_hosts:
+            return False
+        if scheme == "https":
+            return True
+        return scheme == "http" and host in LOCAL_HTTP_HOSTS
+
+    async def _try_fill_login_form(self, cur_url: str, cur_html: str) -> bool:
+        """Auto-fill username/password on Moodle or an explicitly authorized external login host.
+
+        Strictly refuses any page with MFA/2FA/CAPTCHA or any host not in ``_login_hosts``.
+        """
+        if not (self.target.username and self.target.password):
+            return False
+        if has_mfa_or_captcha(cur_url, cur_html):
+            raise MoodleManualAuthRequiredError(
+                "2FA / MFA o CAPTCHA detectado; requiere autenticación manual",
+                challenge_url=cur_url,
+            )
+        if not self._is_authorized_login_url(cur_url):
+            return False
+
+        user_js = json.dumps(self.target.username, ensure_ascii=False)
+        pass_js = json.dumps(self.target.password.get_secret_value(), ensure_ascii=False)
+        submit_js = f"""(() => {{
+            const isVis = (el) => {{
+                if (!el || el.disabled || el.readOnly) return false;
+                const st = window.getComputedStyle(el);
+                if (st.display === 'none' || st.visibility === 'hidden') return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+            }};
+            const setVal = (el, val) => {{
+                const proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+                const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+                if (desc && desc.set) desc.set.call(el, val);
+                else el.value = val;
+                el.dispatchEvent(new Event('input', {{bubbles: true}}));
+                el.dispatchEvent(new Event('change', {{bubbles: true}}));
+            }};
+            const pwdInputs = [...document.querySelectorAll('input[type=password]')].filter(
+                el => isVis(el)
+                    && !String(el.name || '').toLowerCase().includes('quizpassword')
+                    && el.id !== 'id_quizpassword'
+            );
+            const p = pwdInputs[0];
+            if (!p) return 'nopwd';
+            const form = p.closest('form') || document;
+            const userSel = (
+                '#username, input[name=username], input[name=user], input[name=usuario], '
+                + 'input[name=carnet], input[name=carne], input[name=login], '
+                + 'input[name=email], input[type=email], input[type=text], input:not([type])'
+            );
+            const u = [...form.querySelectorAll(userSel)].find(
+                el => el !== p && isVis(el) && String(el.type || 'text').toLowerCase() !== 'search'
+            );
+            if (!u) return 'nouser';
+            setVal(u, {user_js});
+            setVal(p, {pass_js});
+            const btnSel = (
+                '#loginbtn, button[type=submit], input[type=submit], '
+                + 'button.btn-primary, input.btn-primary, button:not([type=button])'
+            );
+            const btn = [...form.querySelectorAll(btnSel)].find(isVis);
+            if (btn) {{
+                btn.click();
+                return 'submitted';
+            }}
+            if (form && typeof form.requestSubmit === 'function') {{
+                form.requestSubmit();
+                return 'submitted';
+            }}
+            if (form && typeof form.submit === 'function') {{
+                form.submit();
+                return 'submitted';
+            }}
+            return 'nobtn';
+        }})()"""
+        res = await self.session.evaluate(submit_js)
+        if res != "submitted":
+            return False
+
+        site_host = (urlparse(self._site).hostname or "").lower()
+        site_host_js = json.dumps(site_host)
+        ok = await self._wait_for_condition(
+            f"""(() => {{
+                const href = String(location.href || '').toLowerCase();
+                if ((location.hostname || '').toLowerCase() !== {site_host_js}) return false;
+                if (
+                    href.includes('/login/index.php') ||
+                    href.includes('/auth/oauth2/') ||
+                    href.includes('/auth/saml2/') ||
+                    href.includes('/local/oauthalternateloginurl/')
+                ) return false;
+                if (document.querySelector('a[href*="logout.php"], .usertext, .userinitials')) {{
+                    return true;
+                }}
+                const uid = document.querySelector('[data-userid]');
+                const val = uid ? String(uid.getAttribute('data-userid') || '').trim() : '';
+                return Boolean(val && val !== '0' && val !== '1');
+            }})()""",
+            wait_seconds=15.0,
+        )
+        after_url = await self.session.current_url()
+        after_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+        if has_mfa_or_captcha(after_url, after_html):
+            raise MoodleManualAuthRequiredError(
+                "2FA / MFA o CAPTCHA requerido tras el inicio de sesión",
+                challenge_url=after_url,
+            )
+        return bool(ok or await self._is_authenticated())
+
     async def authenticate(self) -> dict[str, Any]:
         if self.target.auth_mode is MoodleAuthMode.PERSISTENT_SESSION:
             # Check /my/ first so Moodle OAuth2 alternate-login plugins do not force an SSO redirect
@@ -354,6 +470,46 @@ class BrowserMoodleTransport:
 
             cur_url = await self.session.current_url()
             cur_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+            if has_mfa_or_captcha(cur_url, cur_html):
+                raise MoodleManualAuthRequiredError(
+                    "2FA / MFA o CAPTCHA requerido; inicia sesión manualmente",
+                    challenge_url=cur_url or probe_url,
+                )
+            if await self._try_fill_login_form(cur_url, cur_html):
+                return {"authenticated": True, "relogin": True}
+            if (
+                self.target.username
+                and self.target.password
+                and self.target.allowed_login_hosts
+                and "login/index.php" in (cur_url or "").casefold()
+            ):
+                clicked_sso = await self.session.evaluate(
+                    """(() => {
+                        const link = document.querySelector(
+                            'a[href*="auth/oauth2"], a[href*="auth/saml2"], '
+                            + 'a[href*="auth/cas"], a[href*="oauthalternateloginurl"]'
+                        );
+                        if (!link) return false;
+                        link.click();
+                        return true;
+                    })()"""
+                )
+                if clicked_sso:
+                    await self._wait_for_condition(
+                        "document.readyState !== 'loading' && "
+                        "Boolean(document.querySelector('input[type=password]') "
+                        "|| document.querySelector('a[href*=\"logout.php\"], .usertext'))",
+                        wait_seconds=12.0,
+                    )
+                    if await self._is_authenticated():
+                        return {"authenticated": True, "relogin": True}
+                    sso_url = await self.session.current_url()
+                    sso_html = str(
+                        await self.session.evaluate("document.documentElement.outerHTML") or ""
+                    )
+                    if await self._try_fill_login_form(sso_url, sso_html):
+                        return {"authenticated": True, "relogin": True}
+
             challenge = detect_auth_challenge(cur_url, cur_html)
             if challenge and challenge.error_code == "E_MANUAL_AUTH_REQUIRED":
                 raise MoodleManualAuthRequiredError(
@@ -376,53 +532,29 @@ class BrowserMoodleTransport:
 
         cur_url = await self.session.current_url()
         cur_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
+        if has_mfa_or_captcha(cur_url, cur_html):
+            raise MoodleManualAuthRequiredError(
+                "2FA / MFA o CAPTCHA requerido; inicia sesión manualmente",
+                challenge_url=cur_url or login_url,
+            )
+        if await self._try_fill_login_form(cur_url, cur_html):
+            return {"authenticated": True, "relogin": True}
+
         challenge = detect_auth_challenge(cur_url, cur_html)
         if challenge and challenge.error_code == "E_MANUAL_AUTH_REQUIRED":
             raise MoodleManualAuthRequiredError(
                 challenge.reason, challenge_url=challenge.challenge_url
             )
-        if self.target.auth_mode is MoodleAuthMode.PERSISTENT_SESSION and not (
-            self.target.username and self.target.password
-        ):
-            raise MoodleManualAuthRequiredError(
-                "La sesión persistente requiere autenticación manual (SSO / 2FA) en el navegador",
-                challenge_url=cur_url or login_url,
-            )
-
         if not (self.target.username and self.target.password):
-            raise MoodleAuthError("no local credentials or active session for Moodle target")
-
-        user_js = json.dumps(self.target.username, ensure_ascii=False)
-        pass_js = json.dumps(self.target.password.get_secret_value(), ensure_ascii=False)
-        submit_js = f"""(() => {{
-            const u = document.querySelector('#username, input[name=username]');
-            const p = document.querySelector('#password, input[name=password]');
-            const b = document.querySelector('#loginbtn, button[type=submit], input[type=submit]');
-            if (!u || !p || !b) return 'noform';
-            u.value = {user_js};
-            p.value = {pass_js};
-            b.click();
-            return 'submitted';
-        }})()"""
-        res = await self.session.evaluate(submit_js)
-        if res != "submitted":
             raise MoodleManualAuthRequiredError(
-                "Moodle login form not found (SSO o flujo personalizado); requiere login manual",
+                "La sesión requiere autenticación manual (SSO / 2FA) en el navegador",
                 challenge_url=cur_url or login_url,
             )
-        ok = await self._wait_for_condition(
-            "Boolean(!location.href.includes('login/index.php') || "
-            "document.querySelector('.usertext, a[href*=\"logout.php\"]'))",
-            wait_seconds=12.0,
+        raise MoodleManualAuthRequiredError(
+            "Moodle login form not found or host not authorized for auto-login; "
+            "requiere login manual",
+            challenge_url=cur_url or login_url,
         )
-        after_url = await self.session.current_url()
-        after_html = str(await self.session.evaluate("document.documentElement.outerHTML") or "")
-        post_ch = detect_auth_challenge(after_url, after_html)
-        if post_ch and post_ch.error_code == "E_MANUAL_AUTH_REQUIRED":
-            raise MoodleManualAuthRequiredError(post_ch.reason, challenge_url=post_ch.challenge_url)
-        if not ok:
-            raise MoodleAuthError("Moodle login did not complete before timeout")
-        return {"authenticated": True, "relogin": True}
 
     async def get_quiz_info(self, quiz_id: str) -> QuizInfo:
         url = f"{self._site}/mod/quiz/view.php?id={quiz_id}"
@@ -598,7 +730,10 @@ class BrowserMoodleTransport:
 
         modal_action = await self.session.evaluate(
             f"""(() => {{
-                if (location.href.includes('attempt.php') || document.querySelector('.que')) {{
+                if (
+                    location.pathname.endsWith('/attempt.php')
+                    || document.querySelector('.que')
+                ) {{
                     return 'already_in_attempt';
                 }}
                 const isVis = (el) => {{
@@ -710,7 +845,7 @@ class BrowserMoodleTransport:
         if data.get("is_login"):
             raise MoodleAuthError("session redirected to Moodle login page")
         questions = parse_extracted_dom(data, base_url=self._site)
-        if not questions and "attempt.php" in url and not data.get("is_summary"):
+        if not questions and "/attempt.php" in url and not data.get("is_summary"):
             # Guard against late-hydrated DOM right after navigation into attempt.php.
             appeared = await self._wait_for_condition(
                 "document.readyState !== 'loading' && Boolean(document.querySelector('.que'))",

@@ -82,6 +82,13 @@ class AuthChallenge:
     challenge_url: str | None = None
 
 
+def has_mfa_or_captcha(url: str, html: str) -> bool:
+    """Return True if the page contains MFA, 2FA, or CAPTCHA markers (never auto-submitted)."""
+    low_url = (url or "").casefold()
+    low_html = (html or "").casefold()
+    return any(m in low_url or m in low_html for m in _MFA_MARKERS)
+
+
 def detect_auth_challenge(
     url: str,
     html: str,
